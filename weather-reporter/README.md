@@ -1,6 +1,17 @@
 # weather-reporter
 
-A rich Python CLI weather reporting tool powered by the free, no-API-key [Open-Meteo](https://open-meteo.com/) Geocoding and Forecast APIs.
+A rich Python CLI **and standalone browser** weather reporting tool powered by the free, no-API-key [Open-Meteo](https://open-meteo.com/) Geocoding and Forecast APIs.
+
+## Browser Version (`web/`)
+
+A zero-build, single-page web app lives in [`web/`](./web):
+
+- Open `weather-reporter/web/index.html` directly in your browser, or serve locally:
+  ```bash
+  cd weather-reporter/web
+  python3 -m http.server 8000
+  ```
+- Includes live city autocomplete, browser geolocation (`Locate Me`), direct `Lat / Lon` lookup, instant Metric/Imperial switching, interactive SVG hourly temperature & rain chart, multi-day forecast with thermal range bars, light/dark theme toggle, saved cities, and one-click JSON/Markdown/Plain Text download.
 
 ## Features
 
