@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Collaborative Apps Depot — Scientific &amp; Lab Tools Hub</title>
+    <meta
+      name="description"
+      content="Zero-install, 100% client-side browser scientific analysis tools and collaborative applications. Runs offline on lab workstations, on GitHub Pages, and on Domino Data Lab."
+    />
+    <style>
+      :root {
+        --bg: #f4f6f9;
+        --surface: #ffffff;
+        --subtle: #f8fafc;
+        --border: #e2e8f0;
+        --border-strong: #cbd5e1;
+        --ink: #0f172a;
+        --ink-2: #334155;
+        --muted: #64748b;
+        --accent: #0f766e;
+        --accent-hover: #0d625b;
+        --accent-soft: #e6f4f1;
+        --radius: 12px;
+        --shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+        --shadow-hover: 0 10px 26px rgba(15, 23, 42, 0.1);
+        --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: var(--font-sans);
+        line-height: 1.5;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .hub-header {
+        background: var(--surface);
+        border-bottom: 1px solid var(--border);
+        padding: 20px 24px;
+      }
+
+      .hub-header-inner {
+        max-width: 1120px;
+        margin: 0 auto;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .brand-icon {
+        width: 40px;
+        height: 40px;
+        border-radius: 10px;
+        background: var(--accent);
+        color: #ffffff;
+        display: grid;
+        place-items: center;
+        flex-shrink: 0;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 19px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+      }
+
+      .brand-sub {
+        font-size: 12.5px;
+        color: var(--muted);
+      }
+
+      .hub-controls {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+
+      .search-input {
+        padding: 8px 12px;
+        border: 1px solid var(--border-strong);
+        border-radius: 8px;
+        font-family: var(--font-sans);
+        font-size: 13px;
+        width: 240px;
+        background: var(--subtle);
+        color: var(--ink);
+      }
+
+      .search-input:focus {
+        outline: none;
+        background: #ffffff;
+        border-color: var(--accent);
+        box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.16);
+      }
+
+      .hub-main {
+        max-width: 1120px;
+        margin: 0 auto;
+        padding: 26px 24px 48px;
+      }
+
+      .filter-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 18px;
+        flex-wrap: wrap;
+      }
+
+      .category-pills {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+
+      .cat-pill {
+        appearance: none;
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--ink-2);
+        font-family: var(--font-sans);
+        font-size: 12px;
+        font-weight: 600;
+        padding: 5px 12px;
+        border-radius: 99px;
+        cursor: pointer;
+        transition: all 0.14s;
+      }
+
+      .cat-pill:hover {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+
+      .cat-pill.active {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #ffffff;
+      }
+
+      .privacy-note {
+        font-size: 12px;
+        color: var(--muted);
+      }
+
+      .apps-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+        gap: 18px;
+      }
+
+      .app-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 20px;
+        box-shadow: var(--shadow);
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 16px;
+        transition: transform 0.15s, box-shadow 0.15s, border-color 0.15s;
+      }
+
+      .app-card:hover {
+        transform: translateY(-2px);
+        box-shadow: var(--shadow-hover);
+        border-color: rgba(15, 118, 110, 0.35);
+      }
+
+      .card-top {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .card-badge {
+        display: inline-block;
+        padding: 3px 9px;
+        border-radius: 99px;
+        font-size: 11px;
+        font-weight: 700;
+        background: var(--accent-soft);
+        color: var(--accent);
+      }
+
+      .card-version {
+        font-family: var(--font-mono);
+        font-size: 11px;
+        color: var(--muted);
+      }
+
+      .app-card h2 {
+        margin: 8px 0 6px;
+        font-size: 16.5px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+
+      .app-card p {
+        margin: 0;
+        font-size: 13px;
+        color: var(--ink-2);
+      }
+
+      .tag-list {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 12px;
+      }
+
+      .tag {
+        font-family: var(--font-mono);
+        font-size: 11px;
+        padding: 2px 7px;
+        border-radius: 5px;
+        background: var(--subtle);
+        border: 1px solid var(--border);
+        color: var(--muted);
+      }
+
+      .card-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding-top: 12px;
+        border-top: 1px solid var(--border);
+      }
+
+      .btn-launch {
+        flex: 1;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 9px 14px;
+        border-radius: 8px;
+        background: var(--accent);
+        color: #ffffff;
+        text-decoration: none;
+        font-size: 13px;
+        font-weight: 600;
+        transition: background 0.14s;
+      }
+
+      .btn-launch:hover {
+        background: var(--accent-hover);
+      }
+
+      .btn-secondary {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 9px 12px;
+        border-radius: 8px;
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--ink-2);
+        text-decoration: none;
+        font-size: 12.5px;
+        font-weight: 600;
+        transition: background 0.14s, border-color 0.14s;
+      }
+
+      .btn-secondary:hover {
+        background: var(--subtle);
+        border-color: #94a3b8;
+      }
+
+      .hub-footer {
+        max-width: 1120px;
+        margin: 12px auto 0;
+        padding: 18px 24px 36px;
+        border-top: 1px solid var(--border);
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+        font-size: 12px;
+        color: var(--muted);
+      }
+
+      .hub-footer a {
+        color: var(--accent);
+        text-decoration: none;
+        font-weight: 600;
+      }
+
+      .hub-footer a:hover {
+        text-decoration: underline;
+      }
+
+      .empty-state {
+        grid-column: 1 / -1;
+        text-align: center;
+        padding: 40px 20px;
+        color: var(--muted);
+        background: var(--surface);
+        border: 1px dashed var(--border-strong);
+        border-radius: var(--radius);
+      }
+    </style>
+  </head>
+  <body>
+    <header class="hub-header">
+      <div class="hub-header-inner">
+        <div class="brand">
+          <div class="brand-icon" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="3" width="7" height="7" rx="1.5" />
+              <rect x="14" y="3" width="7" height="7" rx="1.5" />
+              <rect x="3" y="14" width="7" height="7" rx="1.5" />
+              <rect x="14" y="14" width="7" height="7" rx="1.5" />
+            </svg>
+          </div>
+          <div>
+            <h1>Collaborative Apps Depot</h1>
+            <div class="brand-sub">Zero-install browser tools · Runs locally, on GitHub Pages, and on Domino Data Lab</div>
+          </div>
+        </div>
+
+        <div class="hub-controls">
+          <input
+            type="search"
+            id="appSearchInput"
+            class="search-input"
+            placeholder="Filter tools by name or assay…"
+            aria-label="Filter tools"
+          />
+        </div>
+      </div>
+    </header>
+
+    <main class="hub-main">
+      <div class="filter-bar">
+        <div id="categoryPills" class="category-pills" role="group" aria-label="Filter by category"></div>
+        <div class="privacy-note">All analysis runs 100% locally inside your browser — no lab data is uploaded.</div>
+      </div>
+
+      <section id="appsGrid" class="apps-grid" aria-label="Available browser applications"></section>
+    </main>
+
+    <footer class="hub-footer">
+      <div>Hosted from <strong>kmpq949/Collaborative-apps-depot</strong> · Compatible with Domino Data Lab (<code>app.sh</code>) &amp; offline workstations</div>
+      <div>
+        <a href="https://github.com/kmpq949/Collaborative-apps-depot" target="_blank" rel="noopener noreferrer">View GitHub Repository</a>
+      </div>
+    </footer>
+
+    <script>
+      (function () {
+        'use strict';
+
+        /**
+         * App Registry — Add new browser tools here so they automatically appear on
+         * the GitHub Pages hub, the shared Domino Data Lab hub, and offline workstations.
+         * Always use relative `launchPath` ending in `index.html` for file:// + proxy compatibility.
+         */
+        const APPS = [
+          {
+            id: 'elispot-analyzer',
+            name: 'SpotSight — EVOS M7000 ELISPOT Analyzer',
+            category: 'Assay & Microscopy',
+            version: 'v1.0',
+            description:
+              'Colorimetric brightfield 96-well ELISPOT analyzer for Thermo Fisher EVOS M7000 images. Features 8/16-bit TIFF decoding, auto circular well ROI, watershed splitting of confluent spots, interactive QC, donor-matched SFU/10⁶ stats, and Excel/CSV/PDF export.',
+            tags: ['EVOS M7000', '96-Well', 'TIFF/PNG/JPG', 'BCIP/NBT · AEC · TMB', 'Excel .xlsx'],
+            launchPath: './elispot-analyzer/index.html',
+            docsUrl: 'https://github.com/kmpq949/Collaborative-apps-depot/tree/main/elispot-analyzer',
+          },
+          {
+            id: 'weather-reporter',
+            name: 'Weather Reporter',
+            category: 'Utilities',
+            version: 'v1.0',
+            description:
+              'Standalone browser weather tool powered by Open-Meteo with current conditions, multi-day and hourly forecasts, metric/imperial units, and JSON/Markdown/text export.',
+            tags: ['Open-Meteo', 'Forecast', 'Zero-Install'],
+            launchPath: './weather-reporter/web/index.html',
+            docsUrl: 'https://github.com/kmpq949/Collaborative-apps-depot/tree/main/weather-reporter',
+          },
+        ];
+
+        let activeCategory = 'All';
+        let query = '';
+
+        const pillsEl = document.getElementById('categoryPills');
+        const gridEl = document.getElementById('appsGrid');
+        const searchEl = document.getElementById('appSearchInput');
+
+        const categories = ['All', ...Array.from(new Set(APPS.map((a) => a.category)))];
+
+        function esc(str) {
+          return String(str ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+        }
+
+        function renderPills() {
+          pillsEl.innerHTML = '';
+          categories.forEach((cat) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `cat-pill ${cat === activeCategory ? 'active' : ''}`;
+            btn.textContent = cat;
+            btn.addEventListener('click', () => {
+              activeCategory = cat;
+              renderPills();
+              renderGrid();
+            });
+            pillsEl.appendChild(btn);
+          });
+        }
+
+        function renderGrid() {
+          const q = query.trim().toLowerCase();
+          const filtered = APPS.filter((app) => {
+            if (activeCategory !== 'All' && app.category !== activeCategory) return false;
+            if (!q) return true;
+            return (
+              app.name.toLowerCase().includes(q) ||
+              app.description.toLowerCase().includes(q) ||
+              app.category.toLowerCase().includes(q) ||
+              app.tags.some((t) => t.toLowerCase().includes(q))
+            );
+          });
+
+          if (!filtered.length) {
+            gridEl.innerHTML = '<div class="empty-state">No tools match your search filter.</div>';
+            return;
+          }
+
+          gridEl.innerHTML = filtered
+            .map(
+              (app) => `
+              <article class="app-card">
+                <div>
+                  <div class="card-top">
+                    <span class="card-badge">${esc(app.category)}</span>
+                    <span class="card-version">${esc(app.version)}</span>
+                  </div>
+                  <h2>${esc(app.name)}</h2>
+                  <p>${esc(app.description)}</p>
+                  <div class="tag-list">
+                    ${app.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}
+                  </div>
+                </div>
+                <div class="card-actions">
+                  <a class="btn-launch" href="${esc(app.launchPath)}">Open Tool →</a>
+                  <a class="btn-secondary" href="${esc(app.docsUrl)}" target="_blank" rel="noopener noreferrer">Docs</a>
+                </div>
+              </article>
+            `
+            )
+            .join('');
+        }
+
+        searchEl.addEventListener('input', (e) => {
+          query = e.target.value;
+          renderGrid();
+        });
+
+        renderPills();
+        renderGrid();
+      })();
+    </script>
+  </body>
+</html>
