@@ -1,0 +1,9 @@
+{
+  "name": "spotsight-elispot-analyzer",
+  "version": "1.0.0",
+  "description": "Zero-install browser-based ELISPOT analyzer for Thermo Fisher EVOS M7000 brightfield colorimetric 96-well plate images.",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}

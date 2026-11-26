@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SpotSight — EVOS M7000 96-Well Colorimetric ELISPOT Analyzer</title>
+    <meta
+      name="description"
+      content="Zero-install browser-based ELISPOT analysis tool for Thermo Fisher EVOS M7000 brightfield colorimetric 96-well plate images. Features automated circular well ROI detection, watershed spot splitting, interactive QC overlays, negative-control subtraction, SFU per million cell normalization, and Excel/CSV/PDF export."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="css/styles.css" />
+  </head>
+  <body>
+    <!-- Hidden File Inputs -->
+    <input
+      type="file"
+      id="fileInputImages"
+      class="hidden"
+      multiple
+      accept=".tif,.tiff,.png,.jpg,.jpeg,.webp,.bmp,image/*"
+    />
+    <input type="file" id="fileInputFolder" class="hidden" webkitdirectory directory multiple />
+    <input type="file" id="fileInputSession" class="hidden" accept=".json,application/json" />
+    <input type="file" id="fileInputPlateMap" class="hidden" accept=".csv,text/csv" />
+
+    <!-- Drag-and-Drop Overlay -->
+    <div id="dropOverlay" class="drop-overlay hidden" role="dialog" aria-label="Drop EVOS well images">
+      <div class="drop-overlay-box">
+        <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="#0F766E" stroke-width="1.8">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="17 8 12 3 7 8" />
+          <line x1="12" y1="3" x2="12" y2="15" />
+        </svg>
+        <h2 style="margin: 12px 0 6px; font-size: 18px">Drop EVOS M7000 96-Well Images</h2>
+        <p style="margin: 0; color: #475569">Supports 8-bit/16-bit TIFF (.tif/.tiff), PNG, and JPEG — processed 100% locally in your browser.</p>
+      </div>
+    </div>
+
+    <!-- Top Navigation Bar -->
+    <header class="app-header">
+      <div class="brand-group">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+            <circle cx="12" cy="12" r="9" />
+            <circle cx="9.2" cy="9.8" r="1.7" fill="currentColor" stroke="none" />
+            <circle cx="14.8" cy="10.6" r="1.3" fill="currentColor" stroke="none" />
+            <circle cx="11.5" cy="14.6" r="2.0" fill="currentColor" stroke="none" />
+            <circle cx="15.5" cy="14.8" r="1.0" fill="currentColor" stroke="none" />
+          </svg>
+        </div>
+        <div class="brand-title-wrap">
+          <h1>SpotSight ELISPOT</h1>
+          <span class="brand-sub">EVOS M7000 · Brightfield Colorimetric · 96-Well</span>
+        </div>
+        <input
+          type="text"
+          id="plateNameInput"
+          class="plate-name-input"
+          value="Untitled_EVOS7000_Plate"
+          aria-label="Plate Name"
+          title="Click to rename plate"
+        />
+      </div>
+
+      <nav class="main-nav" aria-label="Workspace navigation">
+        <button type="button" class="nav-tab active" data-view="analyze" id="navAnalyze">1. Plate &amp; QC</button>
+        <button type="button" class="nav-tab" data-view="platemap" id="navPlateMap">2. Plate Map</button>
+        <button type="button" class="nav-tab" data-view="results" id="navResults">3. Results &amp; Stats</button>
+        <button type="button" class="nav-tab" data-view="report" id="navReport">4. Report &amp; Export</button>
+      </nav>
+
+      <div class="header-actions">
+        <button type="button" class="btn btn-primary" id="btnUploadImages" title="Select EVOS M7000 well images (.tif, .png, .jpg)">
+          Load Images
+        </button>
+        <button type="button" class="btn" id="btnUploadFolder" title="Select a folder exported by EVOS M7000">
+          Load Folder
+        </button>
+        <button type="button" class="btn btn-soft" id="btnLoadDemo" title="Generate a realistic synthetic 96-well BCIP/NBT EVOS M7000 dataset">
+          Load Demo Plate
+        </button>
+        <button type="button" class="btn" id="btnLoadSession" title="Restore a saved .json session">
+          Open Session
+        </button>
+      </div>
+    </header>
+
+    <main class="app-main">
+      <!-- Progress Status Banner -->
+      <div id="progressBanner" class="progress-banner hidden" role="status" aria-live="polite">
+        <span id="progressText">Analyzing plate…</span>
+        <div class="progress-track">
+          <div id="progressFill" class="progress-fill"></div>
+        </div>
+        <span id="progressCount" class="mono">0 / 96</span>
+      </div>
+
+      <!-- First-Run Onboarding Banner (auto-hides once images are loaded) -->
+      <section id="onboardingStrip" class="onboarding-strip" aria-label="Getting started">
+        <div>
+          <h2>Drop EVOS M7000 brightfield well images anywhere — 100% local, zero installation</h2>
+          <p>
+            Automatically parses EVOS filenames (e.g. <code class="mono">Scan_Plate_p00_0_A01f00d4.TIF</code> or
+            <code class="mono">B12_Stitched.tif</code>), decodes 8/16-bit TIFF, PNG, and JPEG, detects circular well membranes,
+            splits confluent spots, and computes SFU/10⁶ cells.
+          </p>
+        </div>
+        <div class="onboarding-actions">
+          <button type="button" class="btn btn-primary" id="btnOnboardingUpload">Select Well Images</button>
+          <button type="button" class="btn btn-soft" id="btnOnboardingDemo">Try Realistic 96-Well Demo</button>
+          <button type="button" class="btn btn-sm" id="btnDownloadSampleTiff">Download Sample EVOS .TIF</button>
+        </div>
+      </section>
+
+      <!-- =================================================================
+           VIEW 1: PLATE & INTERACTIVE QC INSPECTOR
+           ================================================================= -->
+      <section id="view-analyze" class="workspace-view active" aria-label="Plate overview and well inspector">
+        <div class="analyze-layout">
+          <!-- Left Column: 96-Well Plate + Detection Controls -->
+          <div>
+            <div class="panel">
+              <div class="panel-header">
+                <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+                  <h2 class="panel-title">96-Well Plate View</h2>
+                  <span id="plateStatusBadge" class="badge badge-negative mono">0 / 96 wells loaded</span>
+                </div>
+
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+                  <div class="segmented" role="group" aria-label="Plate display mode">
+                    <button type="button" class="active" data-plate-mode="heatmap" id="modeHeatmap">Heatmap</button>
+                    <button type="button" data-plate-mode="thumbnails" id="modeThumbnails">Thumbnails</button>
+                    <button type="button" data-plate-mode="groups" id="modeGroups">Groups</button>
+                  </div>
+                  <button type="button" class="btn btn-sm btn-primary" id="btnReanalyzeAll" title="Apply current detection parameters to all loaded wells">
+                    Apply to All Wells
+                  </button>
+                </div>
+              </div>
+
+              <div class="panel-body">
+                <div class="plate-wrapper">
+                  <div id="plateGrid" class="plate-grid" role="grid" aria-label="96-well ELISPOT plate"></div>
+                </div>
+
+                <div class="plate-legend-bar">
+                  <div class="heatmap-scale">
+                    <span>0 SFU</span>
+                    <div class="heatmap-gradient"></div>
+                    <span id="heatmapMaxLabel" class="mono">250+ SFU</span>
+                  </div>
+                  <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
+                    <span>Click any well to inspect · Arrow keys navigate A01–H12</span>
+                    <span style="display: inline-flex; align-items: center; gap: 4px">
+                      <span style="width: 8px; height: 8px; border-radius: 50%; background: #e11d48; display: inline-block"></span>
+                      TNTC
+                    </span>
+                    <span style="color: #b45309; font-weight: 600">Amber Ring = Flagged</span>
+                    <span style="color: #be123c; font-weight: 600">Strike = Excluded</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Detection Parameters Card -->
+            <div class="panel params-card">
+              <div class="panel-header">
+                <div>
+                  <h2 class="panel-title">Colorimetric Detection &amp; Segmentation Parameters</h2>
+                  <span style="font-size: 11.5px; color: var(--ink-muted)">
+                    Adjusting parameters previews live on the selected well (<span id="paramActiveWellLabel" class="mono">A01</span>). Click <strong>Apply to All Wells</strong> when satisfied.
+                  </span>
+                </div>
+                <button type="button" class="btn btn-xs" id="btnResetParams">Reset Defaults</button>
+              </div>
+              <div class="panel-body">
+                <div class="params-grid">
+                  <div class="param-item">
+                    <div class="param-label-row">
+                      <label for="paramStainPreset">Colorimetric Stain</label>
+                    </div>
+                    <select id="paramStainPreset" class="field-select">
+                      <option value="bcip_nbt">BCIP / NBT (Purple-Blue)</option>
+                      <option value="aec_red">AEC (Red-Brown)</option>
+                      <option value="tmb_blue">TMB (Blue-Cyan)</option>
+                      <option value="grayscale">Grayscale / Luminance</option>
+                    </select>
+                  </div>
+
+                  <div class="param-item">
+                    <div class="param-label-row">
+                      <label for="paramSensitivity">Delta-OD Threshold</label>
+                      <span id="valSensitivity" class="param-val">0.085</span>
+                    </div>
+                    <input type="range" id="paramSensitivity" min="0.030" max="0.320" step="0.005" value="0.085" />
+                  </div>
+
+                  <div class="param-item">
+                    <div class="param-label-row">
+                      <label for="paramRoiMargin">ROI Inset Margin</label>
+                      <span id="valRoiMargin" class="param-val">90%</span>
+                    </div>
+                    <input type="range" id="paramRoiMargin" min="72" max="98" step="1" value="90" />
+                  </div>
+
+                  <div class="param-item">
+                    <div class="param-label-row">
+                      <label for="paramMinArea">Min Spot Area (µm²)</label>
+                      <span id="valMinArea" class="param-val">450</span>
+                    </div>
+                    <input type="range" id="paramMinArea" min="100" max="5000" step="50" value="450" />
+                  </div>
+
+                  <div class="param-item">
+                    <div class="param-label-row">
+                      <label for="paramMaxArea">Max Spot Area (µm²)</label>
+                      <span id="valMaxArea" class="param-val">450,000</span>
+                    </div>
+                    <input type="range" id="paramMaxArea" min="20000" max="800000" step="10000" value="450000" />
+                  </div>
+
+                  <div class="param-item">
+                    <div class="param-label-row">
+                      <label for="paramCircularity">Min Circularity</label>
+                      <span id="valCircularity" class="param-val">0.35</span>
+                    </div>
+                    <input type="range" id="paramCircularity" min="0.10" max="0.85" step="0.05" value="0.35" />
+                  </div>
+
+                  <div class="param-item">
+                    <div class="param-label-row">
+                      <label for="paramSplitSens">Watershed Split</label>
+                      <span id="valSplitSens" class="param-val">0.45</span>
+                    </div>
+                    <input type="range" id="paramSplitSens" min="0.05" max="0.95" step="0.05" value="0.45" />
+                    <label class="param-toggle-row">
+                      <input type="checkbox" id="paramWatershedEnabled" checked />
+                      Split confluent spots
+                    </label>
+                  </div>
+
+                  <div class="param-item">
+                    <div class="param-label-row">
+                      <label for="paramWellDiam">Well Ø Calibration (µm)</label>
+                    </div>
+                    <input type="number" id="paramWellDiam" class="field-input mono" value="6400" min="1000" max="35000" step="100" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Column: Well Inspector Dock -->
+          <aside class="panel" aria-label="Selected well inspector">
+            <div class="panel-header">
+              <div style="display: flex; align-items: center; gap: 8px">
+                <h2 class="panel-title">Well <span id="inspectorWellId" class="mono">A01</span></h2>
+                <span id="inspectorGroupPill" class="badge badge-negative">Unassigned</span>
+              </div>
+              <div style="display: flex; align-items: center; gap: 4px">
+                <button type="button" class="btn btn-xs" id="btnPrevWell" title="Previous well (Left arrow)">←</button>
+                <button type="button" class="btn btn-xs" id="btnNextWell" title="Next well (Right arrow)">→</button>
+              </div>
+            </div>
+
+            <div class="panel-body">
+              <div class="inspector-canvas-stage" id="inspectorStage">
+                <canvas id="inspectorCanvas" width="440" height="440"></canvas>
+                <div id="inspectorEmptyOverlay" class="inspector-empty-overlay">
+                  <strong style="font-size: 14px; color: #f8fafc">No Image Loaded in <span id="emptyWellLabel" class="mono">A01</span></strong>
+                  <span style="font-size: 12px">Drop EVOS well images here or click <strong>Load Demo Plate</strong> above.</span>
+                </div>
+                <div id="inspectorHoverReadout" class="inspector-hover-readout hidden"></div>
+              </div>
+
+              <!-- View & Zoom Toolbar -->
+              <div class="inspector-toolbar">
+                <div class="segmented" role="group" aria-label="Canvas display layer">
+                  <button type="button" class="active" data-layer="overlay" id="layerOverlay">Overlay</button>
+                  <button type="button" data-layer="raw" id="layerRaw">Raw</button>
+                  <button type="button" data-layer="signal" id="layerSignal">Signal OD</button>
+                </div>
+                <div style="display: flex; align-items: center; gap: 4px">
+                  <label style="font-size: 11.5px; display: inline-flex; align-items: center; gap: 4px; color: var(--ink-secondary); cursor: pointer">
+                    <input type="checkbox" id="toggleEnhanceContrast" /> Enhance
+                  </label>
+                  <button type="button" class="btn btn-xs mono" id="btnZoomOut" title="Zoom out">−</button>
+                  <span id="zoomLevelLabel" class="mono" style="font-size: 11.5px; min-width: 34px; text-align: center">1.0×</span>
+                  <button type="button" class="btn btn-xs mono" id="btnZoomIn" title="Zoom in">+</button>
+                </div>
+              </div>
+
+              <!-- Interactive Spot / ROI Editing Mode Bar -->
+              <div class="tool-mode-bar" role="group" aria-label="Interactive editing tool">
+                <button type="button" class="btn btn-xs tool-btn-active" data-tool="inspect" id="toolInspect">Inspect / Edit ROI</button>
+                <button type="button" class="btn btn-xs" data-tool="add" id="toolAddSpot">+ Add Spot</button>
+                <button type="button" class="btn btn-xs" data-tool="remove" id="toolRemoveSpot">− Remove Spot</button>
+                <button type="button" class="btn btn-xs" id="btnResetWellRoi" title="Re-run automatic circular membrane ROI">Auto ROI</button>
+                <button type="button" class="btn btn-xs" id="btnUndoSpotEdit" title="Undo last manual add/remove" disabled>Undo</button>
+              </div>
+
+              <!-- Per-Well Quantitative Metrics -->
+              <div class="well-metrics-strip">
+                <div class="metric-box">
+                  <div class="metric-box-label">SFU Count</div>
+                  <div class="metric-box-val" id="metricSfu">—</div>
+                  <div class="metric-box-sub" id="metricSfuPerM">— / 10⁶</div>
+                </div>
+                <div class="metric-box">
+                  <div class="metric-box-label">Mean Spot Ø</div>
+                  <div class="metric-box-val" id="metricDiam">—</div>
+                  <div class="metric-box-sub" id="metricArea">— µm²</div>
+                </div>
+                <div class="metric-box">
+                  <div class="metric-box-label">Mean OD</div>
+                  <div class="metric-box-val" id="metricOd">—</div>
+                  <div class="metric-box-sub" id="metricCoverage">—% area</div>
+                </div>
+              </div>
+
+              <!-- QC Status & Well Notes -->
+              <div class="qc-action-row">
+                <span style="font-size: 11.5px; font-weight: 600; color: var(--ink-muted)">QC:</span>
+                <button type="button" class="qc-chip" data-qc="valid" id="qcValidBtn">Valid</button>
+                <button type="button" class="qc-chip" data-qc="flagged" id="qcFlaggedBtn">Flagged</button>
+                <button type="button" class="qc-chip" data-qc="excluded" id="qcExcludedBtn">Exclude</button>
+                <button type="button" class="btn btn-xs" id="btnRedetectWell" style="margin-left: auto">Re-detect Well</button>
+              </div>
+
+              <div style="margin-top: 10px">
+                <input
+                  type="text"
+                  id="wellNoteInput"
+                  class="field-input"
+                  placeholder="Add well QC note (e.g. membrane crease, bubble, artifact)…"
+                  aria-label="Well QC Note"
+                />
+              </div>
+              <div style="margin-top: 6px; font-size: 11px; color: var(--ink-muted); display: flex; justify-content: space-between; gap: 8px">
+                <span id="inspectorFilename" class="mono" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">No file</span>
+                <span id="inspectorCalibInfo" class="mono"></span>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- =================================================================
+           VIEW 2: 96-WELL PLATE MAP DESIGNER
+           ================================================================= -->
+      <section id="view-platemap" class="workspace-view" aria-label="Plate layout designer">
+        <div class="platemap-layout">
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Interactive 96-Well Layout Editor</h2>
+                <span style="font-size: 11.5px; color: var(--ink-muted)">
+                  Click or click-and-drag to select wells (hold Shift/Ctrl to add to selection), then assign Donor, Condition, Role, and Cells/Well.
+                </span>
+              </div>
+              <div style="display: flex; gap: 6px; flex-wrap: wrap">
+                <button type="button" class="btn btn-xs" id="btnSelectAllMap">Select All</button>
+                <button type="button" class="btn btn-xs" id="btnImportPlateMap">Import Map CSV</button>
+                <button type="button" class="btn btn-xs" id="btnExportPlateMap">Export Map CSV</button>
+              </div>
+            </div>
+            <div class="panel-body">
+              <div class="plate-wrapper">
+                <div id="plateMapGrid" class="plate-grid"></div>
+              </div>
+            </div>
+          </div>
+
+          <aside class="panel">
+            <div class="panel-header">
+              <h2 class="panel-title">Assign Selected Wells (<span id="mapSelectedCount" class="mono">0</span>)</h2>
+            </div>
+            <div class="panel-body">
+              <form id="plateMapForm" class="form-stack">
+                <div class="form-field">
+                  <label for="mapGroupInput">Condition / Antigen Group</label>
+                  <input type="text" id="mapGroupInput" class="field-input" placeholder="e.g. Peptide Pool A, Media (Neg Ctrl), PHA" />
+                </div>
+                <div class="form-field">
+                  <label for="mapDonorInput">Donor / Subject ID (optional — enables per-donor neg ctrl)</label>
+                  <input type="text" id="mapDonorInput" class="field-input" placeholder="e.g. Donor 01" />
+                </div>
+                <div class="form-field">
+                  <label for="mapRoleSelect">Well Role</label>
+                  <select id="mapRoleSelect" class="field-select">
+                    <option value="sample">Sample / Antigen Stimulated</option>
+                    <option value="negative">Negative Control (Media / DMSO)</option>
+                    <option value="positive">Positive Control (PHA / ConA / Anti-CD3)</option>
+                    <option value="blank">Blank / Unused</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label for="mapCellsInput">Cells Plated per Well (for SFU / 10⁶ normalization)</label>
+                  <input type="number" id="mapCellsInput" class="field-input mono" value="200000" min="1000" step="10000" />
+                </div>
+                <div style="display: flex; gap: 8px; margin-top: 4px">
+                  <button type="submit" class="btn btn-primary" style="flex: 1" id="btnApplyMapSelection">Apply to Selected</button>
+                  <button type="button" class="btn btn-danger-soft" id="btnClearSelectedMap">Clear</button>
+                </div>
+              </form>
+
+              <hr style="border: none; border-top: 1px solid var(--border-subtle); margin: 16px 0" />
+
+              <div>
+                <h3 style="margin: 0 0 8px; font-size: 12.5px; font-weight: 700; color: var(--ink-secondary)">Quick Plate Templates</h3>
+                <div style="display: flex; flex-direction: column; gap: 7px">
+                  <button type="button" class="btn btn-sm" id="tpl4x6Quad">4 Donors × 6 Conditions (Quadruplicates)</button>
+                  <button type="button" class="btn btn-sm" id="tplTriplicatesRow">Triplicates by Row (8 Rows × 4 Conditions)</button>
+                  <button type="button" class="btn btn-sm" id="tplTriplicatesCol">Triplicates by Column (Neg Ctrl Col 1–3, Pos Col 10–12)</button>
+                  <button type="button" class="btn btn-sm btn-danger-soft" id="tplClearAll">Clear Entire Plate Layout</button>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- =================================================================
+           VIEW 3: RESULTS, CHARTS & STATISTICAL TABLES
+           ================================================================= -->
+      <section id="view-results" class="workspace-view" aria-label="ELISPOT statistical results">
+        <!-- Assay QC KPI Strip -->
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Analyzed Wells</div>
+            <div class="kpi-value" id="kpiAnalyzed">0 / 96</div>
+            <div class="kpi-sub" id="kpiQcBreakdown">0 flagged · 0 excluded</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Total Counted Spots</div>
+            <div class="kpi-value" id="kpiTotalSpots">0</div>
+            <div class="kpi-sub" id="kpiTntcSub">0 TNTC wells</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Neg Control Mean</div>
+            <div class="kpi-value" id="kpiNegMean">—</div>
+            <div class="kpi-sub" id="kpiNegSub">SFU / well</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Pos Control Mean</div>
+            <div class="kpi-value" id="kpiPosMean">—</div>
+            <div class="kpi-sub" id="kpiPosSub">SFU / well</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Assay Z'-Factor</div>
+            <div class="kpi-value" id="kpiZPrime">—</div>
+            <div class="kpi-sub" id="kpiZPrimeStatus">Requires Pos &amp; Neg controls</div>
+          </div>
+        </div>
+
+        <!-- Charts Row -->
+        <div class="charts-grid">
+          <div class="panel">
+            <div class="panel-header">
+              <h2 class="panel-title">Replicate Response Plot (Mean ± SD + Individual Wells)</h2>
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+                <select id="chartDonorFilter" class="field-select" style="width: auto; padding: 4px 8px; font-size: 12px">
+                  <option value="ALL">All Donors</option>
+                </select>
+                <div class="segmented">
+                  <button type="button" class="active" data-chart-metric="netPerMillion" id="chartMetricNorm">Net SFU / 10⁶</button>
+                  <button type="button" data-chart-metric="raw" id="chartMetricRaw">Raw SFU</button>
+                </div>
+              </div>
+            </div>
+            <div class="panel-body chart-scroll" id="groupBarChartContainer"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h2 class="panel-title">Spot Size Distribution</h2>
+              <div class="segmented">
+                <button type="button" class="active" data-hist-scope="plate" id="histScopePlate">Whole Plate</button>
+                <button type="button" data-hist-scope="well" id="histScopeWell">Selected Well</button>
+              </div>
+            </div>
+            <div class="panel-body" id="spotHistogramContainer"></div>
+          </div>
+        </div>
+
+        <!-- Group Statistics Table -->
+        <div class="panel" style="margin-bottom: 16px">
+          <div class="panel-header">
+            <h2 class="panel-title">Group Summary Statistics (Negative-Control Subtracted &amp; Normalized)</h2>
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px">
+              <label style="display: inline-flex; align-items: center; gap: 5px">
+                <input type="checkbox" id="statDonorMatched" checked /> Match Neg Ctrl per Donor
+              </label>
+              <label style="display: inline-flex; align-items: center; gap: 4px">
+                Pos Call ≥
+                <input type="number" id="statMinNetPerM" class="field-input mono" value="50" style="width: 64px; padding: 3px 6px" />
+                SFU/10⁶ &amp; SI ≥
+                <input type="number" id="statMinSI" class="field-input mono" value="2.0" step="0.5" style="width: 54px; padding: 3px 6px" />
+              </label>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table" id="groupStatsTable">
+              <thead>
+                <tr>
+                  <th>Donor</th>
+                  <th>Condition / Group</th>
+                  <th>Role</th>
+                  <th>n</th>
+                  <th>Mean Raw SFU</th>
+                  <th>SD</th>
+                  <th>%CV</th>
+                  <th>Neg Bg</th>
+                  <th>Mean Net SFU</th>
+                  <th>Net SFU / 10⁶</th>
+                  <th>SI</th>
+                  <th>Call</th>
+                  <th>Mean Area (µm²)</th>
+                  <th>Total IOD</th>
+                </tr>
+              </thead>
+              <tbody id="groupStatsTbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Well-by-Well Table -->
+        <div class="panel">
+          <div class="panel-header">
+            <h2 class="panel-title">Well-by-Well Quantification (click any row to inspect)</h2>
+            <input
+              type="search"
+              id="wellTableSearch"
+              class="field-input"
+              placeholder="Filter by well, donor, group, or QC status…"
+              style="width: 260px"
+            />
+          </div>
+          <div class="table-wrap">
+            <table class="data-table" id="wellResultsTable">
+              <thead>
+                <tr>
+                  <th>Well</th>
+                  <th>Donor</th>
+                  <th>Group</th>
+                  <th>Role</th>
+                  <th>Cells/Well</th>
+                  <th>Raw SFU</th>
+                  <th>Net SFU</th>
+                  <th>Net SFU / 10⁶</th>
+                  <th>Mean Ø (µm)</th>
+                  <th>Mean OD</th>
+                  <th>Total IOD</th>
+                  <th>Area %</th>
+                  <th>QC Status</th>
+                  <th>Notes</th>
+                </tr>
+              </thead>
+              <tbody id="wellResultsTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- =================================================================
+           VIEW 4: REPORT & EXPORT
+           ================================================================= -->
+      <section id="view-report" class="workspace-view" aria-label="Laboratory report and data export">
+        <div class="export-actions-grid no-print">
+          <div class="export-card">
+            <div>
+              <h3>Excel Workbook (.xlsx)</h3>
+              <p>Multi-sheet workbook with Summary Stats, Well Results, 8×12 Plate Matrices, and Parameter Audit Log.</p>
+            </div>
+            <button type="button" class="btn btn-primary" id="btnExportXlsx">Download .xlsx Workbook</button>
+          </div>
+
+          <div class="export-card">
+            <div>
+              <h3>CSV Data Exports</h3>
+              <p>Clean flat CSV tables ready for GraphPad Prism, R, Python, or LIMS import.</p>
+            </div>
+            <div style="display: flex; gap: 6px; flex-wrap: wrap">
+              <button type="button" class="btn btn-sm" id="btnExportGroupCsv">Group Stats CSV</button>
+              <button type="button" class="btn btn-sm" id="btnExportWellCsv">Well CSV</button>
+              <button type="button" class="btn btn-sm" id="btnExportSpotCsv">All Spots CSV</button>
+            </div>
+          </div>
+
+          <div class="export-card">
+            <div>
+              <h3>Printable / PDF Lab Report</h3>
+              <p>Full 96-well montage with spot overlays, replicate plot, statistics, and GLP parameter audit trail.</p>
+            </div>
+            <button type="button" class="btn btn-soft" id="btnPrintPdf">Print / Save as PDF</button>
+          </div>
+
+          <div class="export-card">
+            <div>
+              <h3>Shareable Session File (.json)</h3>
+              <p>Save plate layout, detection settings, manual spot edits, and QC notes to share with colleagues.</p>
+            </div>
+            <div style="display: flex; gap: 6px; flex-wrap: wrap">
+              <button type="button" class="btn btn-sm" id="btnSaveSession">Save Session JSON</button>
+              <button type="button" class="btn btn-sm" id="btnDownloadSampleTiff2">Sample .TIF</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Printable Report Preview -->
+        <article class="report-sheet" id="printableReport">
+          <div class="report-header">
+            <div>
+              <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--accent)">
+                SpotSight ELISPOT Analysis Report · EVOS M7000 Brightfield
+              </div>
+              <h2 id="reportPlateTitle" style="margin: 4px 0 2px; font-size: 20px">Untitled_EVOS7000_Plate</h2>
+              <div id="reportMetaLine" style="font-size: 12px; color: var(--ink-muted)"></div>
+            </div>
+            <div style="text-align: right; font-size: 12px; color: var(--ink-secondary)" id="reportQcSummaryBox"></div>
+          </div>
+
+          <h3 style="margin: 0 0 6px; font-size: 13.5px">1. 96-Well Brightfield Montage with Detected Spot Overlays</h3>
+          <div id="reportMontageGrid" class="report-montage-grid"></div>
+
+          <h3 style="margin: 18px 0 8px; font-size: 13.5px">2. Replicate Response Summary</h3>
+          <div id="reportChartContainer"></div>
+
+          <h3 style="margin: 18px 0 8px; font-size: 13.5px">3. Group Statistical Summary</h3>
+          <table class="data-table" id="reportGroupTable">
+            <thead>
+              <tr>
+                <th>Donor</th>
+                <th>Group</th>
+                <th>n</th>
+                <th>Mean Raw SFU</th>
+                <th>SD</th>
+                <th>Neg Bg</th>
+                <th>Mean Net SFU</th>
+                <th>Net SFU / 10⁶</th>
+                <th>SI</th>
+                <th>Call</th>
+              </tr>
+            </thead>
+            <tbody id="reportGroupTbody"></tbody>
+          </table>
+
+          <h3 style="margin: 18px 0 8px; font-size: 13.5px">4. Analysis Parameters &amp; Reproducibility Audit Trail</h3>
+          <div id="reportParamsAudit" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 6px 16px; font-size: 12px; background: var(--bg-subtle); padding: 12px 14px; border-radius: 8px; border: 1px solid var(--border-subtle)"></div>
+        </article>
+      </section>
+    </main>
+
+    <!-- Unmatched Filename Manual Mapping Modal -->
+    <div id="mappingModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="mappingModalTitle">
+      <div class="modal-dialog">
+        <div class="panel-header">
+          <h2 class="panel-title" id="mappingModalTitle">Map Unrecognized Image Filenames to Wells</h2>
+        </div>
+        <div class="modal-body">
+          <p style="margin: 0 0 12px; font-size: 12.5px; color: var(--ink-secondary)">
+            Some uploaded files did not contain a recognizable 96-well ID (e.g. <code class="mono">A01</code>). Assign them below or auto-fill into remaining empty wells.
+          </p>
+          <div id="unmatchedList" style="display: flex; flex-direction: column; gap: 8px"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-sm" id="btnAutoFillUnmatched">Auto-Assign Sequential</button>
+          <button type="button" class="btn btn-sm" id="btnCancelUnmatched">Skip Unmatched</button>
+          <button type="button" class="btn btn-sm btn-primary" id="btnConfirmUnmatched">Import Mapped</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Classic script tags ensure 100% offline file:// compatibility without CORS errors -->
+    <script defer src="js/tiff-decoder.js"></script>
+    <script defer src="js/filename-parser.js"></script>
+    <script defer src="js/image-processor.js"></script>
+    <script defer src="js/demo-generator.js"></script>
+    <script defer src="js/stats-engine.js"></script>
+    <script defer src="js/xlsx-exporter.js"></script>
+    <script defer src="js/charts.js"></script>
+    <script defer src="js/app.js"></script>
+  </body>
+</html>
