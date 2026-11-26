@@ -1,23 +1,23 @@
 /**
  * ChromaQuant — Realistic 96-Well Sirius Red EVOS M7000 Demo Plate Generator
  *
- * Synthesizes a scientifically realistic Picrosirius Red collagen fibrosis assay
- * imaged on a Thermo Fisher EVOS M7000 brightfield microscope (96 wells, A01–H12):
+ * Calibrated directly against real Thermo Fisher EVOS M7000 4:3 brightfield Picrosirius Red
+ * microscopy (e.g., +TGF-β1 stimulated vs unstimulated fibroblasts):
+ *  - Authentic 4:3 full-FOV brightfield framing with cool neutral EVOS illumination (I0 ≈ 182–186)
+ *  - Translucent rose-pink / magenta-crimson polygonal & spindle-shaped cells with pale oval nuclei
+ *    and denser perinuclear Sirius Red collagen deposition obeying Beer-Lambert attenuation
  *  - Duplicate 7-pt Type I Collagen Standard Curve (200 -> 3.125 ug/mL) + Dye Blanks (H01–H02)
- *  - Vehicle (DMSO) Negative Control & TGF-b1 (10 ng/mL) Positive Control
- *  - Dose-response antifibrotic treatments (Pirfenidone, Nintedanib, ALK5i) + Donor IPF samples
- *  - Physical Beer-Lambert Sirius Red chromogen attenuation on spindle fibroblast monolayers
- *  - 3 realistic lab QC artifacts (C02 standard bubble/pooling outlier, E06 pipette scratch,
- *    B11 dye precipitate clump) so users can test click-to-exclude QC immediately.
+ *  - Vehicle (No TGF-β) Negative Control & TGF-β1 (10 ng/mL) Positive Control
+ *  - Antifibrotic dose-responses (Pirfenidone, Nintedanib, ALK5i) + Donor IPF fibroblast samples
+ *  - 3 realistic lab QC outliers (C02 air bubble + dye pooling, E06 pipette scratch, B11 dye clump)
  *
- * Pure JS pixel synthesis — runs identically in browser and Node.js tests.
+ * Pure JS pixel synthesis — runs identically in browser and Node.js unit tests.
  */
 (function (root) {
   'use strict';
 
   const ROWS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
 
-  // Deterministic Mulberry32 PRNG for reproducible demo plates
   function createRng(seed) {
     let a = seed >>> 0;
     return function () {
@@ -35,10 +35,6 @@
     return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
   }
 
-  /**
-   * True underlying collagen equivalent (ug/mL) for every demo group,
-   * reflecting realistic antifibrotic dose-response pharmacology.
-   */
   const DEMO_GROUP_TRUE_CONC = {
     'Blank (Unstained)': 0,
     'Vehicle (DMSO)': 11.5,
@@ -63,9 +59,6 @@
     'IPF-2 + Combo': 29.0,
   };
 
-  /**
-   * Intentional realistic QC artifact definitions on specific demo wells.
-   */
   const DEMO_ARTIFACTS = {
     C02: {
       type: 'bubble-pool',
@@ -73,7 +66,7 @@
     },
     E06: {
       type: 'scratch',
-      note: 'Simulated QC outlier: pipette-tip monolayer scratch removing ~55% of stained cells',
+      note: 'Simulated QC outlier: pipette-tip monolayer scratch removing stained cells',
     },
     B11: {
       type: 'precipitate',
@@ -82,55 +75,45 @@
   };
 
   /**
-   * Synthesizes a single EVOS M7000 brightfield Sirius Red well image (RGBA).
+   * Synthesizes a single 4:3 EVOS M7000 brightfield Sirius Red microscopy frame (RGBA).
    *
    * @param {Object} opts { conc: number, size?: number, seed?: number, artifact?: string|null }
    * @returns {{ rgba: Uint8ClampedArray, width: number, height: number }}
    */
   function generateSiriusRedWellImage(opts) {
-    const size = opts.size || 176;
-    const width = size;
-    const height = size;
+    const width = opts.size || 192;
+    const height = Math.max(48, Math.round(width * 0.75)); // Authentic 4:3 EVOS M7000 sensor ratio
     const conc = Math.max(0, Number(opts.conc) || 0);
     const rng = createRng(opts.seed || 42);
     const artifact = opts.artifact || null;
 
-    // 4PL-like collagen coverage & optical density response to concentration (0..200 ug/mL)
-    const norm = conc / (conc + 48); // smooth saturating Hill curve (EC50 ~ 48 ug/mL)
-    const fiberCount = conc <= 0.1 ? 0 : Math.round(14 + norm * 165);
-    const baseOD = conc <= 0.1 ? 0 : 0.11 + norm * 0.56;
+    // 4PL-like biological response calibrated to real EVOS M7000 Sirius Red OD (0.04–0.22 OD)
+    const norm = conc / (conc + 52);
+    const cellCount = conc <= 0.1 ? 0 : Math.round(8 + norm * 84);
+    const baseOD = conc <= 0.1 ? 0 : 0.058 + norm * 0.145;
 
-    // Optical depth buffer d(x, y) for Sirius Red chromogen + neutral dark artifact buffer
     const stainOD = new Float32Array(width * height);
     const darkOD = new Float32Array(width * height);
 
-    const cx = width * 0.5 + (rng() - 0.5) * 2.5;
-    const cy = height * 0.5 + (rng() - 0.5) * 2.5;
-    const wellRadius = width * 0.455;
-    const cellAreaRadius = wellRadius * 0.9;
-
-    // Draw spindle-shaped fibroblasts & Picrosirius Red collagen fiber bundles
+    const scale = width / 192;
     const clusterAngles = [rng() * Math.PI, rng() * Math.PI, rng() * Math.PI];
 
-    for (let f = 0; f < fiberCount; f++) {
-      // Uniform sampling inside well interior
-      const rDist = Math.sqrt(rng()) * cellAreaRadius * 0.94;
-      const theta = rng() * 2 * Math.PI;
-      const fx = cx + rDist * Math.cos(theta);
-      const fy = cy + rDist * Math.sin(theta);
-
-      // Local swirling fibroblast alignment
-      const baseAngle = clusterAngles[f % clusterAngles.length];
-      const angle = baseAngle + (rng() - 0.5) * 0.85;
+    // Draw realistic polygonal / spindle-shaped Sirius Red stained cells with pale nuclei
+    for (let c = 0; c < cellCount; c++) {
+      const fx = rng() * width;
+      const fy = rng() * height;
+      const angle = clusterAngles[c % clusterAngles.length] + (rng() - 0.5) * 1.15;
       const cosA = Math.cos(angle);
       const sinA = Math.sin(angle);
 
-      // Elongated spindle cell body / collagen bundle dimensions
-      const halfLen = (6 + rng() * 14) * (width / 176);
-      const halfWid = (1.6 + rng() * 2.8) * (width / 176);
-      const peak = baseOD * (0.62 + rng() * 0.72);
+      const halfLen = (7 + rng() * 14) * scale;
+      const halfWid = (2.4 + rng() * 4.8) * scale;
+      const peak = baseOD * (0.68 + rng() * 0.65);
+      // Slight asymmetry (polygonal tapered fibroblast silhouette)
+      const taper = (rng() - 0.5) * 0.45;
+      const hasPaleNucleus = halfWid > 3.2 * scale && rng() > 0.35;
 
-      const bound = Math.ceil(halfLen + 2);
+      const bound = Math.ceil(halfLen * 1.25 + 2);
       const x0 = Math.max(0, Math.floor(fx - bound));
       const x1 = Math.min(width - 1, Math.ceil(fx + bound));
       const y0 = Math.max(0, Math.floor(fy - bound));
@@ -144,42 +127,33 @@
         const rowOff = y * width;
         for (let x = x0; x <= x1; x++) {
           const dx = x - fx;
-          // Rotate into spindle frame
           const u = dx * cosA + dy * sinA;
           const v = -dx * sinA + dy * cosA;
-          const q = u * u * invL2 + v * v * invW2;
-          if (q < 1.35) {
-            const val = peak * Math.exp(-q * 1.65);
+          // Taper width along major axis to mimic real fibroblast lamellipodia
+          const wScale = Math.max(0.45, 1 + taper * (u / halfLen));
+          const q = u * u * invL2 + (v * v * invW2) / (wScale * wScale);
+          if (q < 1.25) {
+            let val = peak * Math.exp(-q * 1.55);
+            // Subtle pale oval nucleus with darker perinuclear ring (as seen in real Sirius Red EVOS images)
+            if (hasPaleNucleus && q < 0.14) {
+              val *= 0.68 + (q / 0.14) * 0.32;
+            } else if (hasPaleNucleus && q >= 0.14 && q < 0.32) {
+              val *= 1.12;
+            }
             stainOD[rowOff + x] += val;
           }
         }
       }
     }
 
-    // Subtle diffuse extracellular collagen matrix sheet at higher concentrations
-    if (conc > 8) {
-      const sheetOD = Math.max(0, norm - 0.14) * 0.14;
-      const phase1 = rng() * 6.28;
-      const phase2 = rng() * 6.28;
-      for (let y = 0; y < height; y++) {
-        const dy = y - cy;
-        const rowOff = y * width;
-        for (let x = 0; x < width; x++) {
-          const dx = x - cx;
-          if (dx * dx + dy * dy <= cellAreaRadius * cellAreaRadius) {
-            const wave = 0.55 + 0.45 * Math.sin(x * 0.08 + phase1) * Math.cos(y * 0.07 + phase2);
-            stainOD[rowOff + x] += sheetOD * wave;
-          }
-        }
-      }
-    }
+    const cx = width * 0.5;
+    const cy = height * 0.5;
 
-    // Apply intentional realistic lab artifacts when specified
+    // Realistic lab QC artifacts on flagged demo wells
     if (artifact === 'bubble-pool') {
-      // Prominent air bubble with dark refraction ring + heavy crimson dye pooling around rim
-      const bx = cx + width * 0.11;
+      const bx = cx + width * 0.12;
       const by = cy - height * 0.08;
-      const bRad = width * 0.17;
+      const bRad = Math.min(width, height) * 0.22;
       for (let y = 0; y < height; y++) {
         const dy = y - by;
         const rowOff = y * width;
@@ -187,99 +161,75 @@
           const dx = x - bx;
           const dist = Math.hypot(dx, dy);
           const ringDiff = Math.abs(dist - bRad);
-          if (ringDiff < width * 0.026) {
-            // Dark neutral refraction edge of air bubble
-            darkOD[rowOff + x] += 0.72 * Math.exp(-(ringDiff * ringDiff) / (width * 0.00055));
-            stainOD[rowOff + x] *= 0.15;
-          } else if (dist > bRad * 1.03 && dist < bRad * 1.55) {
-            // Pooled Sirius Red dye around meniscus outside the bubble (inflates signal!)
-            stainOD[rowOff + x] += 0.78 * Math.exp(-((dist - bRad * 1.18) ** 2) / (width * width * 0.0055));
+          if (ringDiff < width * 0.032) {
+            darkOD[rowOff + x] += 0.72 * Math.exp(-(ringDiff * ringDiff) / (width * 0.0012));
+            stainOD[rowOff + x] *= 0.12;
+          } else if (dist > bRad * 1.04 && dist < bRad * 1.62) {
+            stainOD[rowOff + x] += 0.36 * Math.exp(-((dist - bRad * 1.22) ** 2) / (width * width * 0.006));
           }
         }
       }
     } else if (artifact === 'scratch') {
-      // Pipette-tip scratch diagonal across well removing cell monolayer
       for (let y = 0; y < height; y++) {
         const rowOff = y * width;
         for (let x = 0; x < width; x++) {
-          const distLine = Math.abs((x - cx) * 0.75 + (y - cy) * 0.66) / width;
-          if (distLine < 0.18) {
-            stainOD[rowOff + x] *= 0.05;
+          const distLine = Math.abs((x - cx) * 0.72 + (y - cy) * 0.69) / width;
+          if (distLine < 0.2) {
+            stainOD[rowOff + x] *= 0.04;
           }
         }
       }
     } else if (artifact === 'precipitate') {
-      // Dense dye crystal/precipitate aggregate + dark speck
-      const px = cx - width * 0.12;
-      const py = cy + height * 0.07;
+      const px = cx - width * 0.14;
+      const py = cy + height * 0.08;
       for (let y = 0; y < height; y++) {
         const dy = y - py;
         const rowOff = y * width;
         for (let x = 0; x < width; x++) {
           const dx = x - px;
           const d = Math.hypot(dx, dy);
-          if (d < width * 0.2) {
-            stainOD[rowOff + x] += 0.95 * Math.exp(-(d * d) / (width * width * 0.011));
+          if (d < width * 0.19) {
+            stainOD[rowOff + x] += 0.48 * Math.exp(-(d * d) / (width * width * 0.01));
           }
-          if (d < width * 0.05) {
-            darkOD[rowOff + x] += 0.52;
+          if (d < width * 0.045) {
+            darkOD[rowOff + x] += 0.46;
           }
         }
       }
     }
 
-    // Render physical brightfield RGB transmittance with EVOS M7000 warm illumination & circular well rim
+    // Authentic EVOS M7000 cool neutral brightfield background (~182, 186, 182) with gentle shading
     const rgba = new Uint8ClampedArray(width * height * 4);
-    const illR0 = 242 + (rng() - 0.5) * 4;
-    const illG0 = 239 + (rng() - 0.5) * 4;
-    const illB0 = 235 + (rng() - 0.5) * 4;
-    const tiltX = (rng() - 0.5) * 14;
-    const tiltY = (rng() - 0.5) * 14;
-
+    const illR0 = 182 + (rng() - 0.5) * 4;
+    const illG0 = 186 + (rng() - 0.5) * 4;
+    const illB0 = 183 + (rng() - 0.5) * 4;
+    const tiltX = (rng() - 0.5) * 7;
+    const tiltY = (rng() - 0.5) * 7;
     const LN10 = Math.LN10;
 
     for (let y = 0; y < height; y++) {
-      const dy = y - cy;
+      const ny = (y - cy) / (height * 0.5);
       const rowOff = y * width;
       for (let x = 0; x < width; x++) {
-        const dx = x - cx;
-        const dist = Math.hypot(dx, dy);
-        const rFrac = dist / wellRadius;
+        const nx = (x - cx) / (width * 0.5);
+        const r2 = nx * nx + ny * ny;
         const idx = rowOff + x;
         const o = idx * 4;
 
-        // Smooth EVOS illumination vignette + mild directional gradient
-        const vignette = 1 - 0.095 * Math.min(rFrac * rFrac, 1.4);
-        const grad = (dx / width) * tiltX + (dy / height) * tiltY;
-        let r0 = illR0 * vignette + grad;
-        let g0 = illG0 * vignette + grad;
-        let b0 = illB0 * vignette + grad;
+        const vignette = 1 - 0.032 * Math.min(r2, 2.0);
+        const grad = nx * tiltX * 0.5 + ny * tiltY * 0.5;
+        const r0 = illR0 * vignette + grad;
+        const g0 = illG0 * vignette + grad;
+        const b0 = illB0 * vignette + grad;
 
-        // Outer circular plastic well rim / meniscus shadow
-        if (rFrac > 0.98) {
-          const rim = Math.min(1, (rFrac - 0.98) / 0.14);
-          const factor = 1 - 0.72 * rim;
-          r0 *= factor;
-          g0 *= factor;
-          b0 *= factor;
-        } else if (rFrac > 0.92) {
-          // Subtle meniscus ring
-          const m = (rFrac - 0.92) / 0.06;
-          const factor = 1 - 0.12 * m;
-          r0 *= factor;
-          g0 *= factor;
-          b0 *= factor;
-        }
-
-        // Physical Beer-Lambert Sirius Red chromogen attenuation:
-        // Sirius Red absorbs strongly in green (~540 nm) & blue, transmits red
-        const od = Math.min(2.2, stainOD[idx]);
+        // Calibrated to real EVOS M7000 Picrosirius Red RGB optical density spectrum
+        const od = Math.min(1.6, stainOD[idx]);
         const dk = darkOD[idx];
-        const tR = Math.exp(-LN10 * (0.11 * od + dk));
-        const tG = Math.exp(-LN10 * (0.94 * od + dk));
-        const tB = Math.exp(-LN10 * (0.74 * od + dk));
+        const tR = Math.exp(-LN10 * (0.24 * od + dk));
+        const tG = Math.exp(-LN10 * (1.02 * od + dk));
+        const tB = Math.exp(-LN10 * (0.76 * od + dk));
 
-        const noise = (rng() - 0.5) * 4.5;
+        const noise = (rng() - 0.5) * 2.4;
         rgba[o] = Math.max(0, Math.min(255, Math.round(r0 * tR + noise)));
         rgba[o + 1] = Math.max(0, Math.min(255, Math.round(g0 * tG + noise)));
         rgba[o + 2] = Math.max(0, Math.min(255, Math.round(b0 * tB + noise)));
@@ -290,12 +240,8 @@
     return { rgba, width, height };
   }
 
-  /**
-   * Generates a complete 96-well Sirius Red EVOS M7000 demo dataset matching PlateMap.createSiriusRedDemoTemplate().
-   * Returns { plateName, plateMap, wells: Array<{ wellId, filename, image, trueConc, artifactNote }> }.
-   */
   function generateDemoPlate(plateMap, imageSize) {
-    const size = imageSize || 168;
+    const size = imageSize || 192;
     const wells = [];
 
     for (let r = 0; r < 8; r++) {
@@ -318,8 +264,7 @@
           }
         }
 
-        // Realistic biological & technical replicate CV (~5–7%)
-        const jitter = baseConc > 0 ? 1 + gaussian(rng) * 0.052 : 1;
+        const jitter = baseConc > 0 ? 1 + gaussian(rng) * 0.05 : 1;
         const wellConc = Math.max(0, baseConc * jitter);
         const artifactDef = DEMO_ARTIFACTS[wellId] || null;
 

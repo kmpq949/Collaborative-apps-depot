@@ -702,7 +702,7 @@ body {
   overflow: hidden;
   display: grid;
   place-items: center;
-  aspect-ratio: 1 / 1;
+  aspect-ratio: 4 / 3;
   max-height: 330px;
   margin: 0 auto 12px;
   border: 1px solid var(--border-subtle);

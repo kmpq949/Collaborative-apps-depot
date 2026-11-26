@@ -203,18 +203,18 @@
                   <div class="field">
                     <label for="roiModeSelect">Well ROI Detection</label>
                     <select id="roiModeSelect">
-                      <option value="auto-circle" selected>Auto Circular Well Interior</option>
-                      <option value="full-fov">Full FOV (10×/20× Interior Tile)</option>
+                      <option value="auto-circle" selected>Auto (Well Circle or Full FOV)</option>
+                      <option value="full-fov">Full FOV (EVOS 4:3 Brightfield)</option>
                       <option value="manual-circle">Manual Centered Circle</option>
                     </select>
                   </div>
 
                   <div class="field">
                     <label for="roiMarginSlider">
-                      <span>ROI Edge Trim (Meniscus)</span>
-                      <span id="roiMarginVal" class="mono">8%</span>
+                      <span>ROI Edge Trim</span>
+                      <span id="roiMarginVal" class="mono">4%</span>
                     </label>
-                    <input type="range" id="roiMarginSlider" min="0" max="28" step="1" value="8" />
+                    <input type="range" id="roiMarginSlider" min="0" max="28" step="1" value="4" />
                   </div>
 
                   <div class="field">
@@ -236,12 +236,12 @@
 
                   <div class="field hidden" id="manualThreshField">
                     <label for="manualThreshInput">Manual Threshold (OD / AU)</label>
-                    <input type="number" id="manualThreshInput" step="0.01" min="0.001" value="0.08" />
+                    <input type="number" id="manualThreshInput" step="0.005" min="0.001" value="0.02" />
                   </div>
 
                   <div class="field">
                     <label for="minCellAreaInput">Min Cell Region (px)</label>
-                    <input type="number" id="minCellAreaInput" min="1" max="500" step="1" value="10" />
+                    <input type="number" id="minCellAreaInput" min="1" max="500" step="1" value="12" />
                   </div>
                 </div>
 

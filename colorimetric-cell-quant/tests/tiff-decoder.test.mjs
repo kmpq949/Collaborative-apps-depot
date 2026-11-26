@@ -12,9 +12,9 @@ test('encodes and decodes an 8-bit RGB Sirius Red EVOS TIFF losslessly', async (
 
   assert.equal(TD.isTiffBuffer(tiffBuf), true);
   const decoded = await TD.decodeTiff(tiffBuf);
-  assert.equal(decoded.width, 64);
-  assert.equal(decoded.height, 64);
-  assert.equal(decoded.rgba.length, 64 * 64 * 4);
+  assert.equal(decoded.width, img.width);
+  assert.equal(decoded.height, img.height);
+  assert.equal(decoded.rgba.length, img.width * img.height * 4);
 
   for (let i = 0; i < img.rgba.length; i++) {
     assert.equal(decoded.rgba[i], img.rgba[i]);

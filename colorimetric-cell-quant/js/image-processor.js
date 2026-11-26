@@ -28,8 +28,8 @@
       // Projects RGB optical density onto Sirius Red chromogen vector
       weights: { r: -1.05, g: 1.08, b: 0.22 },
       auWeights: { r: -0.75, g: 1.05, b: 0.25 },
-      defaultFloorOD: 0.045,
-      defaultFloorAU: 10.0,
+      defaultFloorOD: 0.018,
+      defaultFloorAU: 4.5,
       overlayColor: [190, 18, 60], // Sirius crimson
     },
     'sirius-red-green': {
@@ -39,8 +39,8 @@
       description: 'Classic single green-channel optical density (-log10(G / G0)) for Picrosirius Red staining.',
       weights: { r: 0.0, g: 1.0, b: 0.0 },
       auWeights: { r: 0.0, g: 1.0, b: 0.0 },
-      defaultFloorOD: 0.045,
-      defaultFloorAU: 10.0,
+      defaultFloorOD: 0.018,
+      defaultFloorAU: 4.5,
       overlayColor: [190, 18, 60],
     },
     'oil-red-o': {
@@ -50,8 +50,8 @@
       description: 'Red-orange chromogen absorbance optimized for intracellular neutral lipid quantification.',
       weights: { r: -0.95, g: 0.85, b: 0.42 },
       auWeights: { r: -0.7, g: 0.82, b: 0.42 },
-      defaultFloorOD: 0.045,
-      defaultFloorAU: 10.0,
+      defaultFloorOD: 0.025,
+      defaultFloorAU: 6.0,
       overlayColor: [217, 70, 23],
     },
     'crystal-violet': {
@@ -61,8 +61,8 @@
       description: 'Purple-magenta stain absorbance for whole-cell proliferation, cytotoxicity, and biomass assays.',
       weights: { r: 0.22, g: 0.98, b: -0.45 },
       auWeights: { r: 0.2, g: 0.95, b: -0.35 },
-      defaultFloorOD: 0.04,
-      defaultFloorAU: 9.0,
+      defaultFloorOD: 0.022,
+      defaultFloorAU: 5.5,
       overlayColor: [126, 34, 206],
     },
     'alizarin-red': {
@@ -72,8 +72,8 @@
       description: 'Orange-red calcium deposit quantification in osteogenic differentiation assays.',
       weights: { r: -0.88, g: 0.72, b: 0.56 },
       auWeights: { r: -0.65, g: 0.7, b: 0.52 },
-      defaultFloorOD: 0.05,
-      defaultFloorAU: 11.0,
+      defaultFloorOD: 0.028,
+      defaultFloorAU: 7.0,
       overlayColor: [180, 83, 9],
     },
     'alcian-blue': {
@@ -83,8 +83,8 @@
       description: 'Cyan-blue proteoglycan stain isolation via red-channel absorption minus blue transmittance.',
       weights: { r: 1.05, g: 0.18, b: -0.92 },
       auWeights: { r: 1.0, g: 0.2, b: -0.72 },
-      defaultFloorOD: 0.045,
-      defaultFloorAU: 10.0,
+      defaultFloorOD: 0.025,
+      defaultFloorAU: 6.0,
       overlayColor: [2, 132, 199],
     },
     'brightfield-od': {
@@ -94,8 +94,8 @@
       description: 'Luminance optical density for monochrome EVOS M7000 captures or neutral chromogens.',
       weights: { r: 0.299, g: 0.587, b: 0.114 },
       auWeights: { r: 0.299, g: 0.587, b: 0.114 },
-      defaultFloorOD: 0.04,
-      defaultFloorAU: 9.0,
+      defaultFloorOD: 0.022,
+      defaultFloorAU: 5.5,
       overlayColor: [15, 118, 110],
     },
   };
@@ -104,17 +104,17 @@
     stainPreset: 'sirius-red-deconv',
     signalScale: 'od', // 'od' (Beer-Lambert Optical Density) or 'au' (0-255 background-subtracted AU)
     backgroundMode: 'local-surface', // 'local-surface' | 'flat-well' | 'fixed-white'
-    roiMode: 'auto-circle', // 'auto-circle' | 'full-fov' | 'manual-circle'
-    roiMarginPct: 8, // inward trim (%) from detected well edge to avoid meniscus rim
+    roiMode: 'auto-circle', // 'auto-circle' (auto circular well OR full-FOV if no well wall) | 'full-fov' | 'manual-circle'
+    roiMarginPct: 4, // inward trim (%) from detected well rim or FOV border
     manualCxFrac: 0.5,
     manualCyFrac: 0.5,
     manualRadiusFrac: 0.42,
     thresholdMethod: 'auto-otsu', // 'auto-otsu' | 'auto-triangle' | 'manual'
     thresholdSensitivity: 1.0, // multiplier on auto threshold (0.4 .. 2.2)
-    manualThreshold: 0.08, // used when thresholdMethod === 'manual'
-    minCellAreaPx: 10, // minimum connected region area in working pixels
-    morphCleanup: true, // remove 1-px noise and close tiny gaps
-    maxWorkingSize: 280, // downscale large EVOS images for fast 96-well interactivity
+    manualThreshold: 0.02, // used when thresholdMethod === 'manual'
+    minCellAreaPx: 12, // minimum connected region area in working pixels
+    morphCleanup: true, // remove 1-px noise, close tiny gaps, fill pale nuclear holes
+    maxWorkingSize: 360, // crisp working resolution for 4:3 EVOS M7000 images (360x270)
   };
 
   function clamp(v, lo, hi) {
@@ -305,13 +305,19 @@
       }
     }
 
-    // No dark well border detected (e.g., 10x/20x EVOS interior FOV tile) — use clean centered circle
-    const minDim = Math.min(width, height);
+    // No dark well border detected (e.g., EVOS M7000 10x/20x 4:3 brightfield interior FOV)
+    // Use Full FOV rectangle with gentle border trim so cells near edges are preserved!
+    const padX = Math.round(width * Math.min(marginFrac * 0.4, 0.08));
+    const padY = Math.round(height * Math.min(marginFrac * 0.4, 0.08));
     return {
-      type: 'circle',
+      type: 'rect',
       cx: width / 2,
       cy: height / 2,
-      radius: Math.max(12, minDim * 0.5 * (1 - marginFrac)),
+      radius: Math.min(width, height) * 0.5,
+      x0: padX,
+      y0: padY,
+      x1: width - 1 - padX,
+      y1: height - 1 - padY,
       detectedRim: false,
     };
   }
@@ -724,6 +730,62 @@
   }
 
   /**
+   * Fills small enclosed background holes inside segmented whole cells (such as pale unstained nuclei)
+   * up to maxHolePx while leaving large extracellular background regions untouched.
+   */
+  function fillSmallHoles(mask, roiMask, width, height, maxHolePx) {
+    const total = width * height;
+    const visited = new Uint8Array(total);
+    const out = new Uint8Array(mask);
+    const queue = new Int32Array(total);
+    const comp = [];
+
+    for (let i = 0; i < total; i++) {
+      if (mask[i] || !roiMask[i] || visited[i]) continue;
+      let head = 0;
+      let tail = 0;
+      let touchesBorder = false;
+      queue[tail++] = i;
+      visited[i] = 1;
+      comp.length = 0;
+
+      while (head < tail) {
+        const cur = queue[head++];
+        comp.push(cur);
+        const x = cur % width;
+        const y = (cur - x) / width;
+
+        if (x === 0 || x === width - 1 || y === 0 || y === height - 1) {
+          touchesBorder = true;
+        }
+
+        const neighbors = [cur - 1, cur + 1, cur - width, cur + width];
+        for (let k = 0; k < 4; k++) {
+          const nb = neighbors[k];
+          if (nb < 0 || nb >= total) continue;
+          if ((k === 0 && x === 0) || (k === 1 && x === width - 1)) continue;
+          if (!roiMask[nb]) {
+            touchesBorder = true;
+            continue;
+          }
+          if (!mask[nb] && !visited[nb]) {
+            visited[nb] = 1;
+            queue[tail++] = nb;
+          }
+        }
+      }
+
+      if (!touchesBorder && comp.length <= maxHolePx) {
+        for (let k = 0; k < comp.length; k++) {
+          out[comp[k]] = 1;
+        }
+      }
+    }
+
+    return out;
+  }
+
+  /**
    * Main entry point: analyzes a single well brightfield image (RGBA Uint8ClampedArray).
    *
    * @param {Object} imageInput { rgba: Uint8ClampedArray|Uint8Array, width: number, height: number }
@@ -815,10 +877,9 @@
       const tri = computeTriangleThreshold(signal, roiMask, maxSignal);
       thresholdUsed = Math.max(noiseFloor, tri * sens);
     } else {
-      // Auto Otsu clamped above chromogen noise floor
+      // Auto Otsu blended gently downward so faint peripheral rose-pink cell cytoplasm is captured
       const otsu = computeOtsuThreshold(signal, roiMask, maxSignal);
-      // Blend Otsu down gently so faint peripheral cell cytoplasm is included in whole-cell mask
-      thresholdUsed = Math.max(noiseFloor, otsu * 0.72 * sens);
+      thresholdUsed = Math.max(noiseFloor, otsu * 0.45 * sens);
     }
 
     // Build initial binary whole-cell mask
@@ -831,6 +892,7 @@
 
     if (params.morphCleanup) {
       cellMask = morphOpenClose(cellMask, roiMask, width, height);
+      cellMask = fillSmallHoles(cellMask, roiMask, width, height, 60);
     }
     if (params.minCellAreaPx > 1) {
       cellMask = filterSmallComponents(cellMask, width, height, params.minCellAreaPx);
@@ -948,7 +1010,11 @@
     const out = new Uint8ClampedArray(width * height * 4);
     const preset = STAIN_PRESETS[stainPreset] || STAIN_PRESETS['sirius-red-deconv'];
     const [ovR, ovG, ovB] = preset.overlayColor;
-    const normMax = signalScale === 'au' ? 140 : 0.85;
+    let peakSig = 0;
+    for (let i = 0; i < signalMap.length; i += 4) {
+      if (roiMask[i] && signalMap[i] > peakSig) peakSig = signalMap[i];
+    }
+    const normMax = signalScale === 'au' ? Math.max(45, Math.min(180, peakSig * 0.95)) : Math.max(0.16, Math.min(0.85, peakSig * 0.95));
 
     for (let y = 0; y < height; y++) {
       const rowOff = y * width;
