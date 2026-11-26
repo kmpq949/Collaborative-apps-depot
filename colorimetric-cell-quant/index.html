@@ -1,0 +1,785 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ChromaQuant — EVOS M7000 96-Well Whole-Cell Colorimetric Quantifier</title>
+    <meta
+      name="description"
+      content="Zero-install browser-based whole-cell colorimetric brightfield signal quantification for Thermo Fisher EVOS M7000 96-well plates (Sirius Red collagen staining & chromogenic assays). Features background subtraction, whole-cell Mean and Integrated Intensity, interactive 96-well plate map designer, click-to-exclude QC, live standard curve with residual view, and multi-sheet Excel/CSV/PDF export."
+    />
+    <link rel="stylesheet" href="css/styles.css" />
+  </head>
+  <body>
+    <!-- Hidden File Inputs -->
+    <input
+      type="file"
+      id="fileInputImages"
+      class="hidden"
+      multiple
+      accept=".tif,.tiff,.png,.jpg,.jpeg,.webp,.bmp,image/*"
+    />
+    <input type="file" id="fileInputFolder" class="hidden" webkitdirectory directory multiple />
+    <input type="file" id="fileInputSession" class="hidden" accept=".json,application/json" />
+    <input type="file" id="fileInputPlateMap" class="hidden" accept=".csv,text/csv" />
+
+    <!-- Drag-and-Drop Overlay -->
+    <div id="dropOverlay" class="drop-overlay hidden" role="dialog" aria-label="Drop EVOS M7000 well images">
+      <div class="drop-overlay-box">
+        <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#9F1239" stroke-width="1.8">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="17 8 12 3 7 8" />
+          <line x1="12" y1="3" x2="12" y2="15" />
+        </svg>
+        <h2 style="margin: 12px 0 6px; font-size: 18px">Drop EVOS M7000 96-Well Images</h2>
+        <p style="margin: 0; color: #475569">
+          Supports 8/16-bit TIFF (.tif/.tiff), PNG, and JPEG — single stitched wells or multi-field captures.<br />
+          Processed 100% locally in your browser.
+        </p>
+      </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- Top Navigation Bar -->
+    <header class="app-header">
+      <div class="brand-group">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M7 14c2-4 5-6 10-4" stroke-linecap="round" />
+            <path d="M6.5 10.5c3.5-1.5 7 0 11 3.5" stroke-linecap="round" />
+            <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" />
+          </svg>
+        </div>
+        <div class="brand-title-wrap">
+          <h1>ChromaQuant</h1>
+          <span class="brand-sub">EVOS M7000 · Whole-Cell Brightfield Colorimetric · 96-Well</span>
+        </div>
+        <input
+          type="text"
+          id="plateNameInput"
+          class="plate-name-input"
+          value="SiriusRed_EVOS7000_Plate"
+          aria-label="Plate Name"
+          title="Click to rename plate"
+        />
+      </div>
+
+      <nav class="main-nav" aria-label="Workspace navigation">
+        <button type="button" class="nav-tab active" data-view="analyze" id="navAnalyze">1. Plate &amp; Well QC</button>
+        <button type="button" class="nav-tab" data-view="platemap" id="navPlateMap">2. Plate Map</button>
+        <button type="button" class="nav-tab" data-view="curve" id="navCurve">3. Standard Curve &amp; Residuals</button>
+        <button type="button" class="nav-tab" data-view="report" id="navReport">4. Results &amp; Export</button>
+      </nav>
+
+      <div class="header-actions">
+        <button type="button" class="btn btn-primary" id="btnUploadImages" title="Select EVOS M7000 well images (.tif, .png, .jpg)">
+          Load Images
+        </button>
+        <button type="button" class="btn" id="btnUploadFolder" title="Select a folder exported by EVOS M7000">
+          Load Folder
+        </button>
+        <button type="button" class="btn btn-soft" id="btnLoadDemo" title="Generate a realistic 96-well Sirius Red EVOS M7000 collagen plate">
+          Load Sirius Red Demo
+        </button>
+        <button type="button" class="btn" id="btnLoadSession" title="Restore a saved .json analysis session">
+          Open Session
+        </button>
+      </div>
+    </header>
+
+    <main class="app-main">
+      <!-- Progress Banner -->
+      <div id="progressBanner" class="progress-banner hidden" role="status" aria-live="polite">
+        <span id="progressText">Analyzing EVOS M7000 plate…</span>
+        <div class="progress-track">
+          <div id="progressFill" class="progress-fill"></div>
+        </div>
+        <span id="progressCount" class="mono">0 / 96</span>
+      </div>
+
+      <!-- First-Run Onboarding Banner -->
+      <section id="onboardingStrip" class="onboarding-strip" aria-label="Getting started">
+        <div>
+          <h2>Whole-Cell Colorimetric Brightfield Quantification (Sirius Red &amp; EVOS M7000)</h2>
+          <p>
+            Drop EVOS M7000 96-well images (<code class="mono">..._A01f00d4.TIF</code>, stitched <code class="mono">.tif/.png/.jpg</code>)
+            for local brightfield background subtraction, whole-cell Mean &amp; Integrated Intensity, interactive standard curve with residual QC, and Excel/CSV/PDF export.
+          </p>
+        </div>
+        <div class="onboarding-actions">
+          <button type="button" class="btn btn-primary" id="btnOnboardingUpload">Select EVOS Images</button>
+          <button type="button" class="btn btn-soft" id="btnOnboardingDemo">Load Realistic 96-Well Sirius Red Demo</button>
+          <button type="button" class="btn btn-sm" id="btnDownloadSampleTiff">Download Sample EVOS .TIF</button>
+        </div>
+      </section>
+
+      <!-- =================================================================
+           VIEW 1: PLATE OVERVIEW & WHOLE-CELL QC INSPECTOR
+           ================================================================= -->
+      <section id="view-analyze" class="workspace-view active" aria-label="Plate overview and well inspector">
+        <div class="analyze-layout">
+          <!-- Left Column: 96-Well Plate + Analysis Settings -->
+          <div>
+            <div class="panel">
+              <div class="panel-header">
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+                  <h2 class="panel-title">96-Well Plate Overview</h2>
+                  <span id="plateStatusBadge" class="badge badge-neutral mono">0 / 96 loaded</span>
+                  <span id="plateQcBadge" class="badge badge-valid hidden">0 excluded</span>
+                </div>
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+                  <select id="plateMetricSelect" aria-label="Plate heatmap metric" style="padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border-strong); font-size: 11.5px; font-weight: 600">
+                    <option value="integrated">Whole-Cell Integrated Int.</option>
+                    <option value="mean">Whole-Cell Mean Int.</option>
+                    <option value="conc">Interpolated Conc</option>
+                    <option value="area">Whole-Cell Area (%)</option>
+                  </select>
+                  <div class="segmented" role="group" aria-label="Plate display mode">
+                    <button type="button" class="active" data-plate-mode="heatmap" id="modeHeatmap">Heatmap</button>
+                    <button type="button" data-plate-mode="thumbnails" id="modeThumbnails">Thumbnails</button>
+                    <button type="button" data-plate-mode="roles" id="modeRoles">Roles</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="panel-body">
+                <div class="plate-wrapper">
+                  <div id="plateGrid" class="plate-grid" role="grid" aria-label="96-well plate grid"></div>
+                </div>
+                <div class="plate-legend-bar">
+                  <div class="heatmap-ramp">
+                    <span id="rampMinLabel" class="mono">0</span>
+                    <span class="ramp-swatch" aria-hidden="true"></span>
+                    <span id="rampMaxLabel" class="mono">1.0</span>
+                  </div>
+                  <span>Click any well to inspect · <strong>Shift+Click</strong> (or right-click) to quick-exclude/restore replicate</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Analysis & Background Subtraction Parameters -->
+            <div class="panel">
+              <div class="panel-header">
+                <h2 class="panel-title">Background Subtraction &amp; Whole-Cell Quantification Settings</h2>
+                <button type="button" class="btn btn-sm btn-primary" id="btnReanalyzeAll">
+                  Apply to All Wells
+                </button>
+              </div>
+              <div class="panel-body">
+                <div class="form-grid">
+                  <div class="field">
+                    <label for="stainPresetSelect">Stain / Chromogen Channel</label>
+                    <select id="stainPresetSelect">
+                      <option value="sirius-red-deconv" selected>Sirius Red (Color Deconvolution)</option>
+                      <option value="sirius-red-green">Sirius Red (Green 540 nm OD)</option>
+                      <option value="oil-red-o">Oil Red O (Lipid Droplets)</option>
+                      <option value="crystal-violet">Crystal Violet / SRB (Biomass)</option>
+                      <option value="alizarin-red">Alizarin Red S (Calcification)</option>
+                      <option value="alcian-blue">Alcian Blue (GAGs)</option>
+                      <option value="brightfield-od">Universal Grayscale Brightfield OD</option>
+                    </select>
+                  </div>
+
+                  <div class="field">
+                    <label for="signalScaleSelect">Intensity Scale</label>
+                    <select id="signalScaleSelect">
+                      <option value="od" selected>Optical Density (OD, Beer-Lambert)</option>
+                      <option value="au">Background-Subtracted AU (0–255)</option>
+                    </select>
+                  </div>
+
+                  <div class="field">
+                    <label for="bgModeSelect">Brightfield Background Model</label>
+                    <select id="bgModeSelect">
+                      <option value="local-surface" selected>Local Shading Surface (EVOS 6×6)</option>
+                      <option value="flat-well">Flat Per-Well 94th Percentile</option>
+                      <option value="fixed-white">Fixed Reference White (I₀ = 245)</option>
+                    </select>
+                  </div>
+
+                  <div class="field">
+                    <label for="roiModeSelect">Well ROI Detection</label>
+                    <select id="roiModeSelect">
+                      <option value="auto-circle" selected>Auto Circular Well Interior</option>
+                      <option value="full-fov">Full FOV (10×/20× Interior Tile)</option>
+                      <option value="manual-circle">Manual Centered Circle</option>
+                    </select>
+                  </div>
+
+                  <div class="field">
+                    <label for="roiMarginSlider">
+                      <span>ROI Edge Trim (Meniscus)</span>
+                      <span id="roiMarginVal" class="mono">8%</span>
+                    </label>
+                    <input type="range" id="roiMarginSlider" min="0" max="28" step="1" value="8" />
+                  </div>
+
+                  <div class="field">
+                    <label for="threshMethodSelect">Whole-Cell Segmentation</label>
+                    <select id="threshMethodSelect">
+                      <option value="auto-otsu" selected>Auto Otsu (Adaptive)</option>
+                      <option value="auto-triangle">Auto Triangle (Sparse Cells)</option>
+                      <option value="manual">Manual Signal Threshold</option>
+                    </select>
+                  </div>
+
+                  <div class="field" id="sensitivityField">
+                    <label for="threshSensSlider">
+                      <span>Mask Sensitivity</span>
+                      <span id="threshSensVal" class="mono">1.00×</span>
+                    </label>
+                    <input type="range" id="threshSensSlider" min="0.4" max="2.0" step="0.05" value="1.0" />
+                  </div>
+
+                  <div class="field hidden" id="manualThreshField">
+                    <label for="manualThreshInput">Manual Threshold (OD / AU)</label>
+                    <input type="number" id="manualThreshInput" step="0.01" min="0.001" value="0.08" />
+                  </div>
+
+                  <div class="field">
+                    <label for="minCellAreaInput">Min Cell Region (px)</label>
+                    <input type="number" id="minCellAreaInput" min="1" max="500" step="1" value="10" />
+                  </div>
+                </div>
+
+                <div style="display: flex; align-items: center; gap: 18px; margin-top: 12px; flex-wrap: wrap">
+                  <label class="check-row">
+                    <input type="checkbox" id="morphCleanupCheck" checked />
+                    Morphological noise cleanup (3×3 open/close)
+                  </label>
+                  <label class="check-row">
+                    <input type="checkbox" id="subtractBlankCheck" checked />
+                    Subtract Plate Blank wells from net signal
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Column: Interactive Well Inspector -->
+          <div class="panel">
+            <div class="panel-header">
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+                <h2 class="panel-title">Well Inspector · <span id="inspectorWellId" class="mono">—</span></h2>
+                <span id="inspectorRoleBadge" class="role-pill role-empty">—</span>
+                <span id="inspectorStatusBadge" class="badge badge-neutral">No image</span>
+              </div>
+              <button type="button" class="btn btn-sm btn-danger" id="btnToggleExcludeWell" disabled>
+                Exclude Well
+              </button>
+            </div>
+
+            <div class="panel-body">
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; flex-wrap: wrap">
+                <div class="segmented" role="group" aria-label="Inspector overlay mode">
+                  <button type="button" data-overlay="original" id="ovOriginal">Original</button>
+                  <button type="button" class="active" data-overlay="mask-overlay" id="ovMask">Cell Mask</button>
+                  <button type="button" data-overlay="signal-heatmap" id="ovHeatmap">Signal Map</button>
+                  <button type="button" data-overlay="background" id="ovBg">Bg I₀</button>
+                  <button type="button" data-overlay="split" id="ovSplit">Split</button>
+                </div>
+                <label class="check-row" style="font-size: 11.5px">
+                  <input type="checkbox" id="showRoiRingCheck" checked />
+                  ROI Ring
+                </label>
+              </div>
+
+              <div class="inspector-canvas-wrap">
+                <canvas id="inspectorCanvas" class="inspector-canvas" width="260" height="260"></canvas>
+              </div>
+
+              <div id="inspectorMetaLine" class="muted" style="font-size: 11.5px; margin-bottom: 10px">
+                Select a well on the 96-well plate to inspect whole-cell segmentation and background-subtracted signal.
+              </div>
+
+              <div class="kpi-grid">
+                <div class="kpi-card">
+                  <div class="kpi-label">Whole-Cell Mean</div>
+                  <div id="kpiMeanInt" class="kpi-value">—</div>
+                  <div id="kpiMeanSub" class="kpi-sub">Net: —</div>
+                </div>
+                <div class="kpi-card">
+                  <div class="kpi-label">Whole-Cell Integrated</div>
+                  <div id="kpiIntDen" class="kpi-value">—</div>
+                  <div id="kpiIntSub" class="kpi-sub">Net: —</div>
+                </div>
+                <div class="kpi-card">
+                  <div class="kpi-label">Stained Cell Area</div>
+                  <div id="kpiAreaPct" class="kpi-value">—</div>
+                  <div id="kpiAreaPx" class="kpi-sub">— px</div>
+                </div>
+                <div class="kpi-card">
+                  <div class="kpi-label">Interpolated Conc</div>
+                  <div id="kpiConc" class="kpi-value">—</div>
+                  <div id="kpiRange" class="kpi-sub">—</div>
+                </div>
+              </div>
+
+              <div class="field" style="margin-bottom: 10px">
+                <label for="excludeReasonInput">QC Note / Exclusion Reason</label>
+                <div style="display: flex; gap: 6px">
+                  <input
+                    type="text"
+                    id="excludeReasonInput"
+                    placeholder="e.g., Air bubble, pipette scratch, dye precipitate…"
+                    style="flex: 1"
+                  />
+                  <button type="button" class="btn btn-sm" id="btnSaveExcludeReason">Save Note</button>
+                </div>
+              </div>
+
+              <div id="inspectorFlagsBox" style="display: flex; gap: 6px; flex-wrap: wrap"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =================================================================
+           VIEW 2: INTERACTIVE 96-WELL PLATE MAP DESIGNER
+           ================================================================= -->
+      <section id="view-platemap" class="workspace-view" aria-label="Interactive 96-well plate map designer">
+        <div class="platemap-layout">
+          <div class="panel">
+            <div class="panel-header">
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+                <h2 class="panel-title">Interactive 96-Well Plate Map Designer</h2>
+                <span id="mapSelectionBadge" class="badge badge-accent mono">0 wells selected</span>
+              </div>
+              <div style="display: flex; gap: 6px; flex-wrap: wrap">
+                <button type="button" class="btn btn-sm" id="btnMapSelectAll">Select All</button>
+                <button type="button" class="btn btn-sm" id="btnMapClearSelection">Clear Selection</button>
+                <button type="button" class="btn btn-sm" id="btnImportPlateMap">Import CSV</button>
+                <button type="button" class="btn btn-sm" id="btnExportPlateMap">Export CSV</button>
+              </div>
+            </div>
+            <div class="panel-body">
+              <div class="plate-wrapper">
+                <div id="plateMapGrid" class="plate-grid" role="grid" aria-label="Editable 96-well plate map"></div>
+              </div>
+              <div class="plate-legend-bar">
+                <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center">
+                  <span class="role-pill role-standard">STD Standard</span>
+                  <span class="role-pill role-sample">SMP Sample</span>
+                  <span class="role-pill role-positive">POS Pos Ctrl</span>
+                  <span class="role-pill role-negative">NEG Neg Ctrl</span>
+                  <span class="role-pill role-blank">BLK Blank</span>
+                  <span class="role-pill role-empty">Empty</span>
+                </div>
+                <span>Drag across wells or click Row (A–H) / Col (1–12) headers to select blocks</span>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <!-- Assign Selected Wells Panel -->
+            <div class="panel">
+              <div class="panel-header">
+                <h2 class="panel-title">Assign Selected Wells</h2>
+                <div style="display: flex; align-items: center; gap: 6px">
+                  <label for="concUnitInput" style="font-size: 11.5px; font-weight: 600; color: var(--ink-muted)">Units:</label>
+                  <input
+                    type="text"
+                    id="concUnitInput"
+                    value="µg/mL"
+                    style="width: 72px; padding: 3px 6px; border: 1px solid var(--border-strong); border-radius: 5px; font-size: 12px"
+                  />
+                </div>
+              </div>
+              <div class="panel-body">
+                <div class="form-grid" style="grid-template-columns: 1fr 1fr">
+                  <div class="field">
+                    <label for="mapRoleSelect">Well Role</label>
+                    <select id="mapRoleSelect">
+                      <option value="sample">Sample</option>
+                      <option value="standard">Standard</option>
+                      <option value="positive">Positive Control</option>
+                      <option value="negative">Negative Control</option>
+                      <option value="blank">Blank (Background)</option>
+                      <option value="empty">Empty</option>
+                    </select>
+                  </div>
+
+                  <div class="field">
+                    <label for="mapGroupInput">Group / Condition Name</label>
+                    <input type="text" id="mapGroupInput" placeholder="e.g., Pirfenidone 1.5 mM" />
+                  </div>
+
+                  <div class="field">
+                    <label for="mapConcInput">Standard Concentration</label>
+                    <input type="number" id="mapConcInput" step="any" min="0" placeholder="e.g., 100" />
+                  </div>
+
+                  <div class="field">
+                    <label for="mapDilutionInput">Sample Dilution Factor</label>
+                    <input type="number" id="mapDilutionInput" step="any" min="0.01" value="1" />
+                  </div>
+                </div>
+
+                <div style="display: flex; gap: 8px; margin-top: 12px">
+                  <button type="button" class="btn btn-primary" id="btnApplyWellMeta" style="flex: 1">
+                    Apply to Selected Wells
+                  </button>
+                  <button type="button" class="btn" id="btnClearSelectedWells">Set Empty</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Serial Dilution Generator -->
+            <div class="panel">
+              <div class="panel-header">
+                <h2 class="panel-title">Serial Dilution Standard Generator</h2>
+              </div>
+              <div class="panel-body">
+                <div class="form-grid" style="grid-template-columns: 1fr 1fr">
+                  <div class="field">
+                    <label for="serialTopConcInput">Top Concentration</label>
+                    <input type="number" id="serialTopConcInput" step="any" min="0.001" value="200" />
+                  </div>
+                  <div class="field">
+                    <label for="serialFactorInput">Dilution Factor (e.g., 2×)</label>
+                    <input type="number" id="serialFactorInput" step="any" min="1.1" value="2" />
+                  </div>
+                  <div class="field">
+                    <label for="serialDirSelect">Direction</label>
+                    <select id="serialDirSelect">
+                      <option value="down">Down Rows (A → H)</option>
+                      <option value="across">Across Columns (1 → 12)</option>
+                    </select>
+                  </div>
+                  <div class="field" style="justify-content: flex-end">
+                    <label class="check-row" style="margin-top: 16px">
+                      <input type="checkbox" id="serialZeroLastCheck" checked />
+                      Last step = Blank (0)
+                    </label>
+                  </div>
+                </div>
+                <button type="button" class="btn btn-soft" id="btnApplySerialDilution" style="width: 100%; margin-top: 10px">
+                  Fill Serial Dilution into Selected Wells
+                </button>
+              </div>
+            </div>
+
+            <!-- Quick Templates -->
+            <div class="panel">
+              <div class="panel-header">
+                <h2 class="panel-title">Quick Plate Map Templates</h2>
+              </div>
+              <div class="panel-body" style="display: flex; flex-direction: column; gap: 8px">
+                <button type="button" class="btn" id="btnTemplateSiriusRed">
+                  Sirius Red Collagen Assay (Dup Std Col 1–2 + Controls + 18 Samples)
+                </button>
+                <button type="button" class="btn" id="btnTemplateTriplicate">
+                  Triplicate Standards (Col 1–3) + Triplicate Row Samples
+                </button>
+                <button type="button" class="btn btn-danger" id="btnTemplateResetEmpty">
+                  Clear Entire Plate Map
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =================================================================
+           VIEW 3: LIVE STANDARD CURVE & RESIDUAL QC VIEW
+           ================================================================= -->
+      <section id="view-curve" class="workspace-view" aria-label="Live standard curve and residual view">
+        <!-- Curve Controls Bar -->
+        <div class="panel">
+          <div class="panel-body" style="display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap">
+            <div class="field" style="min-width: 195px">
+              <label for="curveModelSelect">Regression Model</label>
+              <select id="curveModelSelect">
+                <option value="4pl" selected>4-Parameter Logistic (4PL)</option>
+                <option value="linear">Linear Regression (OLS)</option>
+                <option value="quadratic">Quadratic (2nd-Order Polynomial)</option>
+                <option value="log-linear">Log-Linear (Semi-Log)</option>
+              </select>
+            </div>
+
+            <div class="field" style="min-width: 225px">
+              <label for="curveMetricSelect">Quantification Metric (Y-Axis)</label>
+              <select id="curveMetricSelect">
+                <option value="wholeCellIntegratedIntensity" selected>Whole-Cell Integrated Intensity</option>
+                <option value="wholeCellMeanIntensity">Whole-Cell Mean Intensity</option>
+                <option value="normalizedIntegratedIntensity">Normalized Integrated (per 10k ROI px)</option>
+                <option value="wellMeanIntensity">Well-Wide Background-Subtracted Mean</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label>Concentration Axis</label>
+              <div class="segmented" role="group" aria-label="X axis scale">
+                <button type="button" class="active" data-xscale="log" id="btnXLog">Log₁₀</button>
+                <button type="button" data-xscale="linear" id="btnXLinear">Linear</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label>Residual View Mode</label>
+              <div class="segmented" role="group" aria-label="Residual display mode">
+                <button type="button" class="active" data-resmode="raw" id="btnResRaw">Raw (Obs − Fit)</button>
+                <button type="button" data-resmode="pct-error" id="btnResPct">% Bias (±15% Band)</button>
+              </div>
+            </div>
+
+            <button type="button" class="btn btn-sm" id="btnRestoreAllStandards" style="margin-left: auto">
+              Restore All Standards
+            </button>
+          </div>
+        </div>
+
+        <!-- Curve Fit KPIs -->
+        <div class="kpi-grid" style="grid-template-columns: repeat(auto-fit, minmax(155px, 1fr))">
+          <div class="kpi-card">
+            <div class="kpi-label">Goodness of Fit (R²)</div>
+            <div id="curveKpiR2" class="kpi-value">—</div>
+            <div id="curveKpiAdjR2" class="kpi-sub">Adj R²: —</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Fit Error (RMSE)</div>
+            <div id="curveKpiRmse" class="kpi-value">—</div>
+            <div id="curveKpiSyx" class="kpi-sub">Sy.x: —</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Recovery Spec (80–120%)</div>
+            <div id="curveKpiPass" class="kpi-value">—</div>
+            <div id="curveKpiIncluded" class="kpi-sub">0 included · 0 excluded</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Assay Window (Z')</div>
+            <div id="curveKpiZPrime" class="kpi-value">—</div>
+            <div id="curveKpiSB" class="kpi-sub">Pos/Neg S/B: —</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Dynamic Range</div>
+            <div id="curveKpiRange" class="kpi-value">—</div>
+            <div id="curveKpiBlank" class="kpi-sub">Blank baseline: —</div>
+          </div>
+        </div>
+
+        <div class="curve-layout">
+          <!-- Left: Live Standard Curve + Synchronized Residual View -->
+          <div>
+            <div class="panel">
+              <div class="panel-header">
+                <h2 class="panel-title">Live Standard Curve — Click Any Point to Exclude / Restore</h2>
+                <span id="curveEquationBadge" class="mono muted" style="font-size: 11px">—</span>
+              </div>
+              <div class="panel-body">
+                <div id="stdCurveChartHost" class="chart-box"></div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2 class="panel-title">Live Residual View (Click Outlier to Exclude &amp; Refit)</h2>
+                <span class="muted" style="font-size: 11.5px">Synchronized with standard curve &amp; plate QC</span>
+              </div>
+              <div class="panel-body">
+                <div id="residualChartHost" class="chart-box"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Interactive Standard Replicates QC Table -->
+          <div class="panel">
+            <div class="panel-header">
+              <h2 class="panel-title">Standard Replicates Back-Calculation &amp; QC</h2>
+              <span class="badge badge-neutral">Click Toggle to Exclude</span>
+            </div>
+            <div class="panel-body" style="padding: 0">
+              <div class="table-scroll" style="max-height: 590px">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Well</th>
+                      <th class="num">Conc</th>
+                      <th class="num">Observed</th>
+                      <th class="num">Residual</th>
+                      <th class="num">% Rec</th>
+                      <th>QC</th>
+                    </tr>
+                  </thead>
+                  <tbody id="stdTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =================================================================
+           VIEW 4: SAMPLE RESULTS, REPLICATE QC & PRINTABLE REPORT / EXPORTS
+           ================================================================= -->
+      <section id="view-report" class="workspace-view" aria-label="Sample results and export">
+        <!-- Export Toolbar -->
+        <div class="panel no-print">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">Export Results &amp; Reports (100% Offline)</h2>
+              <span class="muted" style="font-size: 11.5px">Multi-sheet Excel workbook (.xlsx), CSV tables, printable PDF report, and shareable JSON session</span>
+            </div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap">
+              <button type="button" class="btn btn-primary" id="btnExportXlsx">Download Multi-Sheet .xlsx</button>
+              <button type="button" class="btn" id="btnExportWellCsv">Well Data .csv</button>
+              <button type="button" class="btn" id="btnExportGroupCsv">Group Summary .csv</button>
+              <button type="button" class="btn btn-soft" id="btnPrintPdf">Print / Save PDF Report</button>
+              <button type="button" class="btn" id="btnSaveSession">Save Session .json</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Interactive Group Bar Chart + Replicate QC Toggle Table (hidden when printing so clean report prints instead) -->
+        <div class="panel no-print">
+          <div class="panel-header">
+            <h2 class="panel-title">Sample &amp; Control Group Comparison (Click Any Replicate Dot to Exclude/Restore)</h2>
+            <div class="segmented" role="group" aria-label="Bar chart metric">
+              <button type="button" class="active" data-barmetric="conc" id="btnBarConc">Interpolated Conc</button>
+              <button type="button" data-barmetric="integrated" id="btnBarInt">Integrated Int.</button>
+              <button type="button" data-barmetric="mean" id="btnBarMean">Mean Int.</button>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div id="groupBarChartHost" class="chart-box"></div>
+          </div>
+        </div>
+
+        <div class="panel no-print">
+          <div class="panel-header">
+            <h2 class="panel-title">Interactive Sample &amp; Control Replicate QC Table</h2>
+            <div style="display: flex; gap: 8px; align-items: center">
+              <input
+                type="search"
+                id="sampleFilterInput"
+                placeholder="Filter by well or condition…"
+                style="padding: 4px 9px; border: 1px solid var(--border-strong); border-radius: 6px; font-size: 12px"
+              />
+              <button type="button" class="btn btn-sm" id="btnRestoreAllSamples">Restore All Samples</button>
+            </div>
+          </div>
+          <div class="panel-body" style="padding: 0">
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Well</th>
+                    <th>Role</th>
+                    <th>Group / Condition</th>
+                    <th class="num">Whole-Cell Mean</th>
+                    <th class="num">Whole-Cell Integrated</th>
+                    <th class="num">Area (%)</th>
+                    <th class="num">Interp. Conc</th>
+                    <th>Range / Flags</th>
+                    <th>QC Action</th>
+                  </tr>
+                </thead>
+                <tbody id="sampleReplicateTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Printable Publication-Ready Laboratory Report -->
+        <article id="printableReport" class="report-sheet" aria-label="Printable laboratory assay report">
+          <div class="report-header">
+            <div>
+              <h2>Whole-Cell Colorimetric Assay Quantification Report</h2>
+              <div id="reportSubtitle" class="muted" style="font-size: 12px">
+                EVOS M7000 Brightfield Imaging · ChromaQuant Local Analyzer
+              </div>
+            </div>
+            <div style="text-align: right; font-size: 11.5px" class="mono">
+              <div id="reportPlateName" style="font-weight: 700; font-size: 13px">—</div>
+              <div id="reportTimestamp" class="muted">—</div>
+              <div id="reportStainSummary" class="muted">—</div>
+            </div>
+          </div>
+
+          <div class="report-section">
+            <h3>1. Assay QC &amp; Standard Curve Summary</h3>
+            <div id="reportKpiGrid" class="kpi-grid"></div>
+            <div class="report-charts-pair">
+              <div id="reportStdCurveHost" class="chart-box"></div>
+              <div id="reportResidualHost" class="chart-box"></div>
+            </div>
+          </div>
+
+          <div class="report-section">
+            <h3>2. Sample &amp; Control Group Summary Statistics</h3>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Role</th>
+                    <th>Group / Condition</th>
+                    <th class="num">n (Valid/Tot)</th>
+                    <th class="num">Whole-Cell Mean ± SD</th>
+                    <th class="num">Whole-Cell Integrated ± SD</th>
+                    <th class="num">Cell Area %</th>
+                    <th class="num">CV%</th>
+                    <th class="num">Conc ± SD</th>
+                    <th class="num">Fold vs Neg</th>
+                    <th class="num">% Inhib</th>
+                    <th class="num">p-value</th>
+                  </tr>
+                </thead>
+                <tbody id="reportGroupTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="report-section">
+            <h3>3. Standard Curve Back-Calculation &amp; Method Provenance</h3>
+            <div id="reportProvenanceBox" style="font-size: 11.5px; color: var(--ink-secondary); margin-bottom: 10px"></div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Well</th>
+                    <th class="num">Nominal Conc</th>
+                    <th class="num">Observed</th>
+                    <th class="num">Fitted</th>
+                    <th class="num">Residual</th>
+                    <th class="num">% Recovery</th>
+                    <th>QC Status</th>
+                  </tr>
+                </thead>
+                <tbody id="reportStdTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="signoff-grid">
+            <div>
+              <div class="signoff-line"></div>
+              <div>Analyst Signature &amp; Date</div>
+            </div>
+            <div>
+              <div class="signoff-line"></div>
+              <div>QC Reviewer Signature &amp; Date</div>
+            </div>
+            <div>
+              <div class="signoff-line"></div>
+              <div>ELN / Study Reference ID</div>
+            </div>
+          </div>
+        </article>
+      </section>
+    </main>
+
+    <!-- Classic defer scripts for 100% offline file:// + GitHub Pages + Domino compatibility -->
+    <script defer src="js/filename-parser.js"></script>
+    <script defer src="js/tiff-decoder.js"></script>
+    <script defer src="js/image-processor.js"></script>
+    <script defer src="js/curve-engine.js"></script>
+    <script defer src="js/plate-map.js"></script>
+    <script defer src="js/charts.js"></script>
+    <script defer src="js/demo-generator.js"></script>
+    <script defer src="js/xlsx-exporter.js"></script>
+    <script defer src="js/app.js"></script>
+  </body>
+</html>

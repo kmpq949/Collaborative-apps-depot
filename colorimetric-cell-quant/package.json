@@ -1,0 +1,9 @@
+{
+  "name": "chromaq-colorimetric-cell-quant",
+  "version": "1.0.0",
+  "description": "Zero-install browser-based whole-cell colorimetric brightfield signal quantifier (Sirius Red & chromogenic stains) for Thermo Fisher EVOS M7000 96-well plate imaging.",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}
