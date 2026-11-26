@@ -34,13 +34,17 @@ A **zero-install, 100% browser-based** colorimetric ELISPOT analysis application
 2. Double-click [`index.html`](./index.html) to open it in Chrome, Edge, Firefox, or Safari.
 3. Click **Load Demo Plate** to explore a realistic 96-well BCIP/NBT PBMC ELISPOT dataset immediately, or drag and drop your EVOS M7000 well images anywhere onto the page.
 
-### Option 2: Share with Colleagues
-- **Static Hosting**: Deploy the `elispot-analyzer/` directory to GitHub Pages, Netlify, or an internal lab intranet — every image stays 100% local in each user's browser and is never transmitted over the network.
+### Option 2: Share with Colleagues (GitHub Pages)
+- **Live Browser Link**: Open directly at `https://kmpq949.github.io/Collaborative-apps-depot/elispot-analyzer/` — every image stays 100% local in each user's browser and is never transmitted over the network.
 - **Local HTTP Server** (optional):
   ```bash
   cd elispot-analyzer
   python3 -m http.server 8080
   ```
+
+### Option 3: Publish as a Domino Data Lab App
+- Create a **Git-based** Domino project pointing to `https://github.com/kmpq949/Collaborative-apps-depot.git` (uses root [`app.sh`](../app.sh)) or upload `elispot-analyzer/` to a **DFS** project (uses [`elispot-analyzer/app.sh`](./app.sh)).
+- Go to **Publish → App** using any standard Domino Python environment and the smallest CPU hardware tier (`app.sh` serves static files on `0.0.0.0:8888`).
 
 ## EVOS M7000 Recommended Export Settings
 - **Imaging Mode**: Transmitted Brightfield (Color camera or RGB brightfield channel)
