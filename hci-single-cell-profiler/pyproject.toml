@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hci-single-cell-profiler"
+version = "0.1.0"
+description = "Local high-content imaging single-cell profiler for large (>1 GB) IN Carta and Operetta Harmony CSV exports"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+dependencies = [
+    "duckdb>=1.0.0",
+    "pyarrow>=15.0.0",
+    "numpy>=1.26.0",
+    "scipy>=1.12.0",
+    "scikit-learn>=1.4.0",
+    "matplotlib>=3.8.0",
+    "openpyxl>=3.1.0",
+    "PySide6>=6.6.0",
+    "umap-learn>=0.5.5",
+    "psutil>=5.9.0",
+]
+
+[project.optional-dependencies]
+phate = [
+    "phate>=1.0.11",
+]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.4.0",
+]
+packaging = [
+    "pyinstaller>=6.5.0",
+]
+
+[project.scripts]
+hci-single-cell-profiler = "hci_profiler.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501"]

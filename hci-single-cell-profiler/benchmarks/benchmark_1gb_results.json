@@ -1,0 +1,43 @@
+{
+  "hardware": {
+    "platform": "Linux-6.18.57-x86_64-with-glibc2.39",
+    "processor": "x86_64",
+    "cpu_count_logical": 2,
+    "total_ram_gb": 7.77
+  },
+  "dataset": {
+    "path": "/tmp/hci_bench_1gb_8n7_hwj9/synthetic_large_single_cell.csv",
+    "size_bytes": 1132872386,
+    "size_gb": 1.0551,
+    "rows": 4200000,
+    "features": 32,
+    "generation_seconds": 143.95
+  },
+  "import": {
+    "elapsed_seconds": 62.66,
+    "peak_tree_rss_mb": 1003.7,
+    "parquet_cache_mb": 783.77,
+    "compression_ratio": 1.38,
+    "progress_events_received": 69
+  },
+  "responsiveness_and_queries": {
+    "concurrent_csv_browse_latencies_ms": [
+      9.73,
+      3.56,
+      8.77,
+      6.62,
+      9.04
+    ],
+    "max_concurrent_browse_ms": 9.73,
+    "well_page_query_latency_ms": 219.27,
+    "well_a01_object_count": 11021,
+    "all_384_wells_median_agg_latency_ms": 300.44,
+    "n_wells_aggregated": 384,
+    "reopen_from_cache_latency_ms": 9.63
+  },
+  "cancellation_safety": {
+    "cancelled_cleanly": true,
+    "cache_intact_after_cancel": true,
+    "staging_files_remaining": 0
+  }
+}
