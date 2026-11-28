@@ -1,0 +1,37 @@
+name: ND2 Deconvolution Studio Web CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'nd2-deconvolution-studio/**'
+      - '.github/workflows/nd2-deconvolution-studio-ci.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'nd2-deconvolution-studio/**'
+      - '.github/workflows/nd2-deconvolution-studio-ci.yml'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: [20, 22]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - name: Syntax check JavaScript files
+        working-directory: nd2-deconvolution-studio
+        run: node --check js/*.js
+
+      - name: Run unit tests
+        working-directory: nd2-deconvolution-studio
+        run: npm test

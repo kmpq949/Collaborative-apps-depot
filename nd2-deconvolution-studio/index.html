@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ND2 Deconvolution Studio (nd2studio v1.0.0) — Browser Scientific Workstation</title>
+    <meta
+      name="description"
+      content="Zero-install browser and desktop suite for batch 2D/3D deconvolution and AI restoration (Clarify, Denoise, Enhance, Convert, Segment, GA3 Pipelines, and JOBS feedback) of Nikon ND2 microscopy data."
+    />
+    <link rel="stylesheet" href="css/styles.css" />
+    <script defer src="js/nd2-parser.js"></script>
+    <script defer src="js/psf-deconv.js"></script>
+    <script defer src="js/ai-restore.js"></script>
+    <script defer src="js/exporters.js"></script>
+    <script defer src="js/app.js"></script>
+  </head>
+  <body>
+    <header class="app-header">
+      <div class="brand-row">
+        <a href="../index.html" class="btn" title="Back to Collaborative Apps Depot Hub">← Lab Hub</a>
+        <span class="brand-badge">nd2studio v1.0</span>
+        <div>
+          <h1 class="app-title">ND2 Deconvolution Studio</h1>
+          <div class="app-subtitle">
+            Batch 2D/3D Deconvolution &amp; AI Image Restoration for Nikon ND2 / OME-TIFF Microscopy
+          </div>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button type="button" id="btnLoadDemo" class="btn btn-primary" title="Load synthetic 3D widefield, spinning-disk, and SoRa ND2 datasets">
+          Load Demo ND2 Batch
+        </button>
+        <label class="btn" for="fileUploadInput" title="Load local .nd2, .tif, or .tiff files (processed 100% locally in browser memory)">
+          + Add ND2 / TIFF Files
+        </label>
+        <input type="file" id="fileUploadInput" multiple accept=".nd2,.tif,.tiff,.png,.jpg" style="display:none" />
+        <label class="btn" for="csvUploadInput" title="Load a CSV plate-map manifest">
+          Load CSV Plate-Map
+        </label>
+        <input type="file" id="csvUploadInput" accept=".csv" style="display:none" />
+        <span id="gpuStatusBadge" class="gpu-badge" title="Active browser WebGPU/WebGL2 &amp; Float32 compute engine status">
+          Compute: WebGL2 / Float32 Ready
+        </span>
+      </div>
+    </header>
+
+    <nav class="tabs-nav" role="tablist" aria-label="ND2 Deconvolution Studio Workflow Tabs">
+      <button type="button" class="tab-btn active" data-tab="tabData">1. Data (F1)</button>
+      <button type="button" class="tab-btn" data-tab="tabViewer">2. Viewer (F1/F7/F12)</button>
+      <button type="button" class="tab-btn" data-tab="tabDeconv">3. Deconvolution (F2)</button>
+      <button type="button" class="tab-btn" data-tab="tabAiTools">4. AI Tools (F3–F7)</button>
+      <button type="button" class="tab-btn" data-tab="tabTrain">5. Train &amp; Recipes (F8)</button>
+      <button type="button" class="tab-btn" data-tab="tabPipelines">6. Pipelines (F9)</button>
+      <button type="button" class="tab-btn" data-tab="tabBatch">7. Batch Queue (F10)</button>
+      <button type="button" class="tab-btn" data-tab="tabReports">8. Reports &amp; GT (F8/F10)</button>
+      <button type="button" class="tab-btn" data-tab="tabSettings">9. Settings &amp; API (F11/F12)</button>
+    </nav>
+
+    <main class="main-container">
+      <!-- TAB 1: DATA (F1) -->
+      <section id="tabData" class="tab-panel active">
+        <div class="grid-2col">
+          <div class="panel-card">
+            <h2>ND2 / OME-TIFF File Browser &amp; Plate-Map Table (F1)</h2>
+            <div class="toolbar-row">
+              <input
+                type="search"
+                id="datasetFilterInput"
+                placeholder="Filter by filename, modality, objective, channel, or well…"
+                style="flex:1"
+              />
+              <button type="button" id="btnSendAllToBatch" class="btn btn-success">
+                Send All to Batch Queue →
+              </button>
+            </div>
+            <div class="data-table-wrap">
+              <table class="data-table" id="datasetTable">
+                <thead>
+                  <tr>
+                    <th>Filename [Well]</th>
+                    <th>Size (KB)</th>
+                    <th>Dims (P,T,C,Z,Y,X)</th>
+                    <th>Pixel XY/Z (µm)</th>
+                    <th>Objective</th>
+                    <th>NA / RI</th>
+                    <th>Modality</th>
+                    <th>Channels</th>
+                    <th>Bits</th>
+                  </tr>
+                </thead>
+                <tbody id="datasetTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div>
+            <div class="panel-card">
+              <h3>Lazy MIP Thumbnail &amp; Sub-Selection</h3>
+              <div class="canvas-box">
+                <canvas id="dataThumbCanvas" class="viewport-canvas" width="220" height="220"></canvas>
+                <div id="activeDatasetLabel" style="font-size:12px;color:var(--muted)">No dataset selected</div>
+                <button type="button" id="btnOpenInViewer" class="btn btn-primary">
+                  Open Selected in 4D Swipe Viewer →
+                </button>
+              </div>
+            </div>
+
+            <div class="panel-card">
+              <h3>Non-Destructive Optics Metadata Editor &amp; Sub-Selection</h3>
+              <div class="form-grid">
+                <div class="form-field">
+                  <label for="optNaInput">Numerical Aperture (NA)</label>
+                  <input type="number" id="optNaInput" step="0.05" min="0.1" max="1.7" value="1.40" />
+                </div>
+                <div class="form-field">
+                  <label for="optRiInput">Immersion RI</label>
+                  <input type="number" id="optRiInput" step="0.005" min="1.0" max="1.8" value="1.515" />
+                </div>
+                <div class="form-field">
+                  <label for="optPxXyInput">Pixel Size XY (µm)</label>
+                  <input type="number" id="optPxXyInput" step="0.005" min="0.01" max="10" value="0.108" />
+                </div>
+                <div class="form-field">
+                  <label for="optPxZInput">Z Step (µm)</label>
+                  <input type="number" id="optPxZInput" step="0.01" min="0.02" max="20" value="0.250" />
+                </div>
+                <div class="form-field">
+                  <label for="optModalitySelect">Modality</label>
+                  <select id="optModalitySelect">
+                    <option value="widefield">widefield</option>
+                    <option value="spinning_disk">spinning_disk (CSU-W1)</option>
+                    <option value="point_confocal">point_confocal</option>
+                    <option value="sora">sora (Super-Resolution Disk)</option>
+                    <option value="unknown">unknown</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label for="subZRangeInput">Z Range (start–end)</label>
+                  <input type="text" id="subZRangeInput" value="0-5" />
+                </div>
+              </div>
+              <div class="toolbar-row">
+                <button type="button" id="btnApplyOpticsFile" class="btn">Apply Override to Selected File</button>
+                <button type="button" id="btnApplyOpticsBatch" class="btn">Apply Override to Whole Batch</button>
+              </div>
+              <h3>Pre-Batch Nyquist &amp; Metadata Validation</h3>
+              <pre id="validationWarningsBox" class="metrics-pre">All datasets passed optical and Nyquist sampling checks.</pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: VIEWER (F1 / F7 / F12) -->
+      <section id="tabViewer" class="tab-panel">
+        <div class="grid-2col">
+          <div class="panel-card">
+            <h2>Synchronized Before / After Swipe Viewer (F12)</h2>
+            <div class="toolbar-row">
+              <label for="viewerProjSelect">Projection:</label>
+              <select id="viewerProjSelect">
+                <option value="mip">Maximum Intensity Projection (MIP)</option>
+                <option value="zslice">Single Z-Slice</option>
+              </select>
+              <label for="viewerZSlider">Z-Slice:</label>
+              <input type="range" id="viewerZSlider" min="0" max="4" value="2" />
+              <span id="viewerZLabel">Z: 3/5</span>
+              <label for="viewerLutSelect">LUT:</label>
+              <select id="viewerLutSelect">
+                <option value="fire">Fire</option>
+                <option value="green">Green (FITC/GFP)</option>
+                <option value="cyan">Cyan (DAPI)</option>
+                <option value="magenta">Magenta (TRITC)</option>
+                <option value="gray">Grayscale</option>
+              </select>
+            </div>
+            <div class="canvas-box">
+              <canvas id="viewerSwipeCanvas" class="viewport-canvas" width="420" height="420"></canvas>
+              <div style="width:100%;display:flex;align-items:center;gap:10px">
+                <span>Before (Raw)</span>
+                <input type="range" id="viewerSwipeSlider" min="0" max="100" value="50" style="flex:1" />
+                <span>After (Restored)</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <h2>Interactive Annotation &amp; Threshold Bootstrapping (F7)</h2>
+            <p style="color:var(--muted);margin-top:0">
+              Trace training labels directly on the canvas or bootstrap initial masks from Otsu thresholding for AI segmentation.
+            </p>
+            <div class="form-grid">
+              <div class="form-field">
+                <label for="annClassInput">Active Label Class ID</label>
+                <input type="number" id="annClassInput" min="1" max="8" value="1" />
+              </div>
+              <div class="form-field">
+                <label for="annBrushRadiusInput">Brush Radius (px)</label>
+                <input type="number" id="annBrushRadiusInput" min="1" max="25" value="4" />
+              </div>
+            </div>
+            <div class="toolbar-row">
+              <button type="button" id="btnBootstrapOtsu" class="btn btn-primary">
+                Bootstrap Labels (Otsu Threshold)
+              </button>
+              <button type="button" id="btnPaintSeedStroke" class="btn">
+                Paint Brightest Structure Seed
+              </button>
+              <button type="button" id="btnClearAnnotations" class="btn">
+                Clear Annotations
+              </button>
+            </div>
+            <pre id="viewerAnnotationStats" class="metrics-pre">Labeled pixels: 0 | Ready for interactive tracing or threshold bootstrap.</pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: DECONVOLUTION (F2) -->
+      <section id="tabDeconv" class="tab-panel">
+        <div class="grid-2col">
+          <div class="panel-card">
+            <h2>Classical 2D/3D Deconvolution &amp; PSF Synthesis (F2)</h2>
+            <div class="form-grid">
+              <div class="form-field">
+                <label for="psfSourceSelect">PSF Source</label>
+                <select id="psfSourceSelect">
+                  <option value="theoretical">Theoretical from Metadata (Born &amp; Wolf / Gibson–Lanni / Confocal)</option>
+                  <option value="measured">Measured PSF (Auto Sub-Resolution Bead Extraction)</option>
+                  <option value="calibrated">In-Situ PSF Calibration (Fit Puncta in Active Image)</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label for="psfModelSelect">Optical Diffraction Model</label>
+                <select id="psfModelSelect">
+                  <option value="gibson_lanni">Gibson–Lanni (RI Mismatch &amp; Depth)</option>
+                  <option value="born_wolf">Born &amp; Wolf Scalar Diffraction</option>
+                  <option value="spinning_disk">Spinning-Disk Confocal (Ex × Em × Pinhole)</option>
+                  <option value="sora">SoRa Super-Resolution Spinning-Disk</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label for="deconvAlgoSelect">Deconvolution Algorithm</label>
+                <select id="deconvAlgoSelect">
+                  <option value="automatic">Automatic (SNR-Driven Solver, Iterations &amp; TV)</option>
+                  <option value="richardson_lucy">Richardson–Lucy (RL)</option>
+                  <option value="rl_tv">Richardson–Lucy + Total Variation (RL-TV)</option>
+                  <option value="landweber">Landweber Iterative</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label for="deconvIterInput">Max Iterations</label>
+                <input type="number" id="deconvIterInput" min="1" max="200" value="18" />
+              </div>
+              <div class="form-field">
+                <label for="deconvTvInput">TV Regularization Weight (λ)</label>
+                <input type="number" id="deconvTvInput" step="0.0005" min="0" max="0.2" value="0.0020" />
+              </div>
+              <div class="form-field">
+                <label for="deconvBgSelect">Background Subtraction</label>
+                <select id="deconvBgSelect">
+                  <option value="auto">Auto (Percentile Floor)</option>
+                  <option value="none">None</option>
+                  <option value="constant">Constant</option>
+                </select>
+              </div>
+            </div>
+            <div class="toolbar-row">
+              <button type="button" id="btnSynthesizePsf" class="btn">1. Synthesize / Calibrate PSF</button>
+              <button type="button" id="btnRunDeconv" class="btn btn-success">2. ▶ Run Deconvolution</button>
+              <button type="button" id="btnExportDeconvTiff" class="btn btn-primary">3. Download OME-TIFF (Float32)</button>
+            </div>
+            <h3>Deconvolution Quality Control (Flux Conservation, FRC Resolution &amp; Contrast Gain)</h3>
+            <pre id="deconvQcBox" class="metrics-pre">Click "Run Deconvolution" to compute restored stack, flux error (&lt; 1%), and FRC resolution.</pre>
+          </div>
+
+          <div class="panel-card">
+            <h3>PSF Kernel, Deconvolved Preview &amp; Peak Line Profile</h3>
+            <div class="toolbar-row">
+              <canvas id="psfPreviewCanvas" class="viewport-canvas" width="120" height="120" title="Normalized 2D PSF Kernel"></canvas>
+              <canvas id="deconvPreviewCanvas" class="viewport-canvas" width="260" height="260" title="Deconvolved Output MIP"></canvas>
+            </div>
+            <canvas id="deconvProfileCanvas" class="viewport-canvas" width="400" height="130"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: AI TOOLS (F3–F7) -->
+      <section id="tabAiTools" class="tab-panel">
+        <div class="grid-2col">
+          <div class="panel-card">
+            <h2>AI Image Restoration &amp; Segmentation Modules (F3–F7)</h2>
+            <div class="form-grid">
+              <div class="form-field">
+                <label for="aiToolSelect">AI Workflow Module</label>
+                <select id="aiToolSelect">
+                  <option value="clarify">F3 — Out-of-Focus Blur Removal (Zero-Setting Widefield Defocus Removal)</option>
+                  <option value="denoise">F4 — Shot-Noise Denoising (Anscombe VST + Pretrained DenoiseNet)</option>
+                  <option value="enhance">F5 — Low-Exposure Restoration (Trained CARE U-Net)</option>
+                  <option value="convert">F6 — Cross-Channel Prediction (Phase/DIC → Synthetic Fluorescence)</option>
+                  <option value="segment">F7 — AI Semantic + Instance Segmentation (U-Net + Watershed + CSV)</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label for="aiStrengthInput">Advanced Strength / Threshold</label>
+                <input type="number" id="aiStrengthInput" step="0.05" min="0.1" max="1.5" value="0.85" />
+              </div>
+            </div>
+            <div class="toolbar-row">
+              <button type="button" id="btnRunAiTool" class="btn btn-primary">▶ Run Selected AI Tool</button>
+              <button type="button" id="btnExportAiCsv" class="btn">Download Object Measurements CSV (F7)</button>
+            </div>
+            <h3>AI Inference &amp; Intensity Quantitation Diagnostics</h3>
+            <pre id="aiDiagnosticsBox" class="metrics-pre">Select an AI tool and click Run to inspect relative intensity preservation and object counts.</pre>
+          </div>
+
+          <div class="panel-card">
+            <h3>AI Restored / Segmented Output Preview</h3>
+            <div class="canvas-box">
+              <canvas id="aiPreviewCanvas" class="viewport-canvas" width="320" height="320"></canvas>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: TRAIN & RECIPES (F8) -->
+      <section id="tabTrain" class="tab-panel">
+        <div class="grid-2col">
+          <div class="panel-card">
+            <h2>Unified AI Network Trainer &amp; Model Recipe Registry (F8)</h2>
+            <div class="form-grid">
+              <div class="form-field">
+                <label for="trainTaskSelect">Training Task</label>
+                <select id="trainTaskSelect">
+                  <option value="enhance">F5 — Low-Exposure → Full-Exposure CARE U-Net</option>
+                  <option value="convert">F6 — Transmitted Phase/DIC → Fluorescence Channel Prediction</option>
+                  <option value="segment">F7 — Semantic + Instance Segmentation U-Net</option>
+                  <option value="denoise_n2v">F4 — Self-Supervised Noise2Void Fine-Tune</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label for="trainRecipeNameInput">Recipe Archive Name</label>
+                <input type="text" id="trainRecipeNameInput" value="care_restoration_v1" />
+              </div>
+              <div class="form-field">
+                <label for="trainEpochsInput">Epochs</label>
+                <input type="number" id="trainEpochsInput" min="2" max="100" value="10" />
+              </div>
+              <div class="form-field">
+                <label for="trainLrInput">Learning Rate</label>
+                <input type="number" id="trainLrInput" step="0.0005" value="0.002" />
+              </div>
+            </div>
+            <div class="toolbar-row">
+              <button type="button" id="btnRunTraining" class="btn btn-success">▶ Train Network &amp; Build .nd2recipe</button>
+              <button type="button" id="btnDownloadRecipe" class="btn btn-primary">Download .nd2recipe Archive</button>
+            </div>
+            <pre id="trainSummaryBox" class="metrics-pre">Configure training task and click Train Network to view live loss curves and confidence score.</pre>
+          </div>
+
+          <div class="panel-card">
+            <h3>Live Training / Validation Loss Curve &amp; Confidence Score</h3>
+            <div class="canvas-box">
+              <canvas id="trainCurveCanvas" class="viewport-canvas" width="420" height="240"></canvas>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 6: PIPELINES (F9) -->
+      <section id="tabPipelines" class="tab-panel">
+        <div class="panel-card">
+          <h2>GA3-Style Visual DAG Pipeline Builder (F9)</h2>
+          <div class="toolbar-row">
+            <select id="pipelineNodeTypeSelect">
+              <option value="preprocess">preprocess (Background Subtract / Flat-Field)</option>
+              <option value="deconv">deconv (Automatic / RL-TV Deconvolution)</option>
+              <option value="clarify">clarify (Out-of-Focus Blur Removal)</option>
+              <option value="denoise">denoise (Shot-Noise Anscombe VST)</option>
+              <option value="enhance">enhance (Low-Exposure CARE Restoration)</option>
+              <option value="convert">convert (Cross-Channel Prediction)</option>
+              <option value="segment">segment (AI U-Net + Watershed Segmentation)</option>
+              <option value="measure">measure (Morphometric &amp; Intensity Stats)</option>
+            </select>
+            <button type="button" id="btnAddPipelineNode" class="btn">+ Add Node to DAG</button>
+            <button type="button" id="btnLoadDefaultGa3" class="btn">Load Default GA3 Recipe</button>
+            <button type="button" id="btnClearPipeline" class="btn">Reset Pipeline</button>
+            <button type="button" id="btnRunPipelineNow" class="btn btn-success">▶ Execute Pipeline on Active Dataset</button>
+            <button type="button" id="btnDownloadPipelineJson" class="btn btn-primary">Export Pipeline JSON</button>
+          </div>
+          <div id="pipelineDagContainer" class="pipeline-dag"></div>
+          <h3 style="margin-top:12px">Pipeline Specification &amp; Execution Output</h3>
+          <pre id="pipelineSpecBox" class="metrics-pre"></pre>
+        </div>
+      </section>
+
+      <!-- TAB 7: BATCH QUEUE (F10) -->
+      <section id="tabBatch" class="tab-panel">
+        <div class="panel-card">
+          <h2>Batch Processing Queue &amp; HTML Report Generator (F10)</h2>
+          <div class="form-grid">
+            <div class="form-field">
+              <label for="batchJobNameInput">Batch Job Name</label>
+              <input type="text" id="batchJobNameInput" value="Batch_Automatic_Deconv" />
+            </div>
+            <div class="form-field">
+              <label for="batchPipelineSelect">Pipeline Preset</label>
+              <select id="batchPipelineSelect">
+                <option value="default_decon">default_decon (Automatic Deconvolution)</option>
+                <option value="clarify_denoise">clarify_denoise (Out-of-Focus Removal + Shot-Noise Denoise)</option>
+                <option value="full_ga3_recipe">full_ga3_recipe (Preprocess → Deconv → Denoise → Segment → Measure)</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="batchTemplateInput">Output Naming Template</label>
+              <input type="text" id="batchTemplateInput" value="{stem}_{pipeline}_{channel}.ome.tif" />
+            </div>
+          </div>
+          <div class="toolbar-row">
+            <button type="button" id="btnRunBatchQueue" class="btn btn-success">▶ Run Batch Queue</button>
+            <button type="button" id="btnDownloadBatchReport" class="btn btn-primary">Download HTML Batch Report</button>
+            <span id="batchStatusLabel" style="color:var(--muted)">Ready</span>
+          </div>
+          <div class="data-table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Item #</th>
+                  <th>Input Dataset</th>
+                  <th>Output Filename</th>
+                  <th>Status</th>
+                  <th>Duration (s)</th>
+                  <th>PSNR / SSIM / Flux Error / Objects</th>
+                </tr>
+              </thead>
+              <tbody id="batchTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 8: REPORTS & GROUND-TRUTH VALIDATION (F8 / F10) -->
+      <section id="tabReports" class="tab-panel">
+        <div class="grid-2col">
+          <div class="panel-card">
+            <h2>Ground-Truth Restoration &amp; Segmentation Validation Comparator (F8)</h2>
+            <p style="color:var(--muted);margin-top:0">
+              Compare restored or segmented output against ground-truth reference phantoms: PSNR, SSIM, NRMSE, FRC resolution, Dice, IoU, and Object F1.
+            </p>
+            <div class="toolbar-row">
+              <button type="button" id="btnRunGtComparison" class="btn btn-primary">
+                Run Ground-Truth Validation on Active Dataset
+              </button>
+            </div>
+            <pre id="gtValidationMetricsBox" class="metrics-pre">Click "Run Ground-Truth Validation" to compute restoration and segmentation accuracy metrics.</pre>
+          </div>
+
+          <div class="panel-card">
+            <h3>Absolute Error Difference Map (|Restored − Ground Truth|)</h3>
+            <div class="canvas-box">
+              <canvas id="gtDiffCanvas" class="viewport-canvas" width="280" height="280"></canvas>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 9: SETTINGS & AUTOMATION HOOKS (F11 / F12) -->
+      <section id="tabSettings" class="tab-panel">
+        <div class="grid-2col">
+          <div class="panel-card">
+            <h2>Acquisition-Feedback Automation Hooks (JOBS Equivalent — F11)</h2>
+            <p style="color:var(--muted);margin-top:0">
+              Generate real-time target-cell stage coordinates (µm &amp; px) from AI segmentation to drive closed-loop smart microscopy acquisition, or export/restore full workstation session state.
+            </p>
+            <div class="toolbar-row">
+              <button type="button" id="btnGenerateJobsFeedback" class="btn btn-primary">
+                Generate Target-Cell Coordinates JSON (F11)
+              </button>
+              <button type="button" id="btnExportSessionJson" class="btn">
+                Save Session (.json)
+              </button>
+            </div>
+            <pre id="jobsFeedbackBox" class="metrics-pre">Click "Generate Target-Cell Coordinates JSON" to run Clarify + Denoise + Segment and output stage coordinates.</pre>
+          </div>
+
+          <div class="panel-card">
+            <h2>Python Desktop &amp; CLI Companion Package (`nd2studio`)</h2>
+            <p style="color:var(--muted);margin-top:0">
+              For multi-gigabyte 5D/6D Zarr/Dask streaming, native CUDA PyTorch acceleration, and local FastAPI server hosting, run the companion Python package:
+            </p>
+            <pre class="metrics-pre">pip install -e ".[gpu]"
+nd2studio
+nd2studio batch --input sample_data --pipeline default_decon.yaml --out outputs
+nd2studio serve --host 127.0.0.1 --port 8765</pre>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="log-footer">
+      <div class="panel-card">
+        <h3>Activity &amp; Quantitation Audit Log</h3>
+        <pre id="activityLogBox" class="metrics-pre" style="max-height:110px">ND2 Deconvolution Studio initialized. 100% client-side execution — no microscopy data leaves your browser.</pre>
+      </div>
+    </footer>
+  </body>
+</html>

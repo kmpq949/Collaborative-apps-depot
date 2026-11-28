@@ -1,0 +1,9 @@
+{
+  "name": "nd2-deconvolution-studio-web",
+  "version": "1.0.0",
+  "description": "Zero-install browser workstation for batch 2D/3D deconvolution and AI restoration (Clarify, Denoise, Enhance, Convert, Segment, GA3 Pipelines, and JOBS feedback) of Nikon ND2 and OME-TIFF microscopy data.",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}
