@@ -5,17 +5,21 @@ on:
     branches: [main]
     paths:
       - "weather-reporter/**"
+      - "index.html"
+      - "app.sh"
       - ".github/workflows/weather-reporter-ci.yml"
   pull_request:
     branches: [main]
     paths:
       - "weather-reporter/**"
+      - "index.html"
+      - "app.sh"
       - ".github/workflows/weather-reporter-ci.yml"
   workflow_dispatch:
 
 jobs:
-  lint-and-test:
-    name: Python ${{ matrix.python-version }}
+  python-cli:
+    name: Python CLI (${{ matrix.python-version }})
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -55,3 +59,50 @@ jobs:
           weather-reporter --version
           weather-reporter --help
           python -m weather_reporter --version
+
+  browser-app:
+    name: Browser App (Node ${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: weather-reporter
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ["20", "22"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - name: Syntax check browser JavaScript
+        run: npm run check
+
+      - name: Run browser unit tests
+        run: npm test
+
+      - name: Verify DOM element IDs and Domino launcher scripts
+        run: |
+          node -e '
+            const fs = require("fs");
+            const html = fs.readFileSync("index.html", "utf8");
+            const js = fs.readFileSync("js/app.js", "utf8");
+            const htmlIds = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
+            const missing = [...js.matchAll(/getElementById\("([^"]+)"\)/g)]
+              .map(m => m[1])
+              .filter(id => !htmlIds.has(id));
+            if (missing.length) {
+              console.error("Missing DOM IDs in index.html:", missing);
+              process.exit(1);
+            }
+            console.log("All DOM IDs verified.");
+          '
+          bash -n app.sh
+          bash -n ../app.sh
+          test -x app.sh
+          test -x ../app.sh

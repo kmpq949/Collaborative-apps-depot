@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Weather Reporter — Open-Meteo Forecast Tool</title>
+  <meta
+    name="description"
+    content="Zero-install browser weather reporting tool powered by Open-Meteo with current conditions, multi-day & hourly forecasts, metric/imperial units, offline demo, and CSV/JSON/Markdown/PDF export."
+  />
+  <link rel="stylesheet" href="css/styles.css" />
+  <script defer src="js/weather-core.js"></script>
+  <script defer src="js/app.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">☀</span>
+        <div>
+          <h1 class="brand-title">Weather Reporter</h1>
+          <p class="brand-subtitle">Open-Meteo · 100% Client-Side · Offline &amp; Shareable</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <a href="../index.html" class="hub-link" title="Return to Lab Apps Hub">← Lab Apps Hub</a>
+
+        <div class="segmented" role="group" aria-label="Unit system">
+          <button type="button" id="unit-metric" class="seg-btn active" data-unit="metric">°C Metric</button>
+          <button type="button" id="unit-imperial" class="seg-btn" data-unit="imperial">°F Imperial</button>
+        </div>
+
+        <button type="button" id="theme-toggle" class="icon-btn" title="Toggle light/dark theme" aria-label="Toggle theme">
+          <span id="theme-icon" aria-hidden="true">◐</span>
+        </button>
+      </div>
+    </header>
+
+    <section class="search-section" aria-label="Location search">
+      <form id="search-form" class="search-bar" autocomplete="off">
+        <div class="search-input-wrap">
+          <label for="city-input" class="sr-only">Search city or location</label>
+          <input
+            id="city-input"
+            type="search"
+            placeholder="Search city (e.g., San Francisco, Tokyo, Portland, Oregon)..."
+            aria-autocomplete="list"
+            aria-controls="suggestions-list"
+          />
+          <ul id="suggestions-list" class="suggestions hidden" role="listbox"></ul>
+        </div>
+        <button type="submit" id="search-submit" class="btn btn-primary">Forecast</button>
+        <button type="button" id="geolocate-btn" class="btn btn-secondary" title="Use browser geolocation">
+          Locate Me
+        </button>
+        <button type="button" id="coords-toggle" class="btn btn-secondary" aria-expanded="false" aria-controls="coords-panel">
+          Lat / Lon
+        </button>
+        <button type="button" id="load-demo-btn" class="btn btn-ghost" title="Load synthetic offline demo forecast">
+          Load Demo
+        </button>
+      </form>
+
+      <form id="coords-panel" class="coords-panel hidden">
+        <div class="field">
+          <label for="lat-input">Latitude (-90 to 90)</label>
+          <input id="lat-input" type="number" step="any" min="-90" max="90" placeholder="37.7749" required />
+        </div>
+        <div class="field">
+          <label for="lon-input">Longitude (-180 to 180)</label>
+          <input id="lon-input" type="number" step="any" min="-180" max="180" placeholder="-122.4194" required />
+        </div>
+        <div class="field">
+          <label for="custom-name-input">Label (optional)</label>
+          <input id="custom-name-input" type="text" placeholder="e.g., Field Site A" />
+        </div>
+        <button type="submit" class="btn btn-primary">Load Coordinates</button>
+      </form>
+
+      <div class="quick-cities-row">
+        <div id="quick-cities" class="quick-cities" aria-label="Quick switch cities"></div>
+        <div id="status-badge" class="status-badge" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <div id="error-banner" class="alert hidden" role="alert"></div>
+
+    <main id="report-container" class="report-main">
+      <!-- Current Conditions Hero -->
+      <section class="hero-card" aria-label="Current weather">
+        <div class="hero-header">
+          <div>
+            <h2 id="location-name" class="location-name">Loading forecast…</h2>
+            <p id="location-meta" class="location-meta"></p>
+          </div>
+          <div class="hero-controls">
+            <button type="button" id="pin-city-btn" class="btn btn-ghost btn-sm" title="Save or remove city from quick list">
+              ☆ Save
+            </button>
+            <button type="button" id="refresh-btn" class="btn btn-ghost btn-sm" title="Refresh live forecast">
+              ↻ Refresh
+            </button>
+            <button type="button" id="print-btn" class="btn btn-ghost btn-sm" title="Print or save PDF report">
+              ⎙ Print / PDF
+            </button>
+          </div>
+        </div>
+
+        <div class="current-layout">
+          <div class="current-primary">
+            <div id="current-icon" class="current-icon" aria-hidden="true">⛅</div>
+            <div>
+              <div id="current-temp" class="current-temp">--°</div>
+              <div id="current-condition" class="current-condition">--</div>
+              <div id="current-feels" class="current-feels">Feels like --</div>
+            </div>
+          </div>
+
+          <dl class="metrics-grid" id="current-metrics"></dl>
+        </div>
+      </section>
+
+      <!-- Hourly Forecast -->
+      <section class="panel-card" aria-label="Hourly forecast">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Hourly Forecast</h2>
+            <p class="panel-subtitle" id="hourly-subtitle">Upcoming temperature &amp; precipitation chance</p>
+          </div>
+          <div class="panel-controls">
+            <label for="hours-select" class="sr-only">Hours to display</label>
+            <select id="hours-select" class="select-control">
+              <option value="12">Next 12 hours</option>
+              <option value="24" selected>Next 24 hours</option>
+              <option value="48">Next 48 hours</option>
+              <option value="72">Next 72 hours</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="hourly-chart" class="chart-wrap" aria-label="Hourly temperature chart"></div>
+
+        <div class="table-scroll">
+          <table class="data-table" id="hourly-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Condition</th>
+                <th class="num" id="hourly-temp-hdr">Temp</th>
+                <th class="num">Feels</th>
+                <th class="num">Humidity</th>
+                <th class="num">Precip</th>
+                <th class="num" id="hourly-wind-hdr">Wind</th>
+                <th class="num">UV</th>
+              </tr>
+            </thead>
+            <tbody id="hourly-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Multi-Day Forecast -->
+      <section class="panel-card" aria-label="Multi-day forecast">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title" id="daily-title">Multi-Day Forecast</h2>
+            <p class="panel-subtitle">Daily thermal spread, rainfall, wind &amp; daylight</p>
+          </div>
+          <div class="panel-controls">
+            <label for="days-select" class="sr-only">Forecast days</label>
+            <select id="days-select" class="select-control">
+              <option value="3">3 days</option>
+              <option value="5">5 days</option>
+              <option value="7" selected>7 days</option>
+              <option value="10">10 days</option>
+              <option value="16">16 days</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="table-scroll">
+          <table class="data-table" id="daily-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Condition</th>
+                <th class="num" id="daily-temp-hdr">Low / High</th>
+                <th>Range</th>
+                <th class="num">Precip</th>
+                <th class="num" id="daily-wind-hdr">Wind Max</th>
+                <th class="num">UV Max</th>
+                <th>Sunrise / Sunset</th>
+              </tr>
+            </thead>
+            <tbody id="daily-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Export & Session Sharing -->
+      <section class="panel-card export-card" aria-label="Export and session sharing">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Export &amp; Session Sharing</h2>
+            <p class="panel-subtitle">100% client-side exports matching the <code>weather-reporter</code> CLI schema</p>
+          </div>
+          <div class="export-actions">
+            <button type="button" id="export-json-btn" class="btn btn-secondary btn-sm">JSON Report</button>
+            <button type="button" id="export-daily-csv-btn" class="btn btn-secondary btn-sm">Daily CSV</button>
+            <button type="button" id="export-hourly-csv-btn" class="btn btn-secondary btn-sm">Hourly CSV</button>
+            <button type="button" id="export-md-btn" class="btn btn-secondary btn-sm">Markdown</button>
+            <button type="button" id="export-txt-btn" class="btn btn-secondary btn-sm">Plain Text</button>
+            <button type="button" id="export-session-btn" class="btn btn-secondary btn-sm">Save Session</button>
+            <button type="button" id="import-session-btn" class="btn btn-secondary btn-sm">Restore Session</button>
+            <input type="file" id="import-session-input" accept=".json,application/json" class="hidden" />
+            <button type="button" id="copy-json-btn" class="btn btn-ghost btn-sm">Copy JSON</button>
+          </div>
+        </div>
+        <details class="preview-details">
+          <summary>Preview JSON payload</summary>
+          <pre id="json-preview" class="code-preview"></pre>
+        </details>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo.com</a></span>
+      <span id="generated-at"></span>
+    </footer>
+  </div>
+</body>
+</html>

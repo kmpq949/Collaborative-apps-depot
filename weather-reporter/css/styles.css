@@ -1,4 +1,4 @@
-/* Weather Reporter Web — Function-Driven Atmospheric Design System */
+/* Weather Reporter — Zero-CDN Responsive & Print-Ready Design System */
 
 :root {
   --bg: hsl(210 25% 97%);
@@ -7,7 +7,7 @@
   --border: hsl(214 20% 87%);
   --border-strong: hsl(214 18% 76%);
   --text: hsl(218 28% 14%);
-  --text-muted: hsl(215 15% 45%);
+  --text-muted: hsl(215 15% 44%);
   --accent: hsl(204 82% 40%);
   --accent-hover: hsl(204 85% 34%);
   --accent-soft: hsl(204 85% 94%);
@@ -18,12 +18,12 @@
   --warning: hsl(36 90% 44%);
   --danger: hsl(4 74% 50%);
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
-  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.06);
+  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
   --radius-sm: 8px;
   --radius-md: 14px;
   --radius-lg: 18px;
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
 }
 
 [data-theme="dark"] {
@@ -44,7 +44,7 @@
   --warning: hsl(38 92% 58%);
   --danger: hsl(4 82% 62%);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
-  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.35);
 }
 
 *,
@@ -80,7 +80,7 @@ body {
 }
 
 .app-shell {
-  max-width: 1080px;
+  max-width: 1100px;
   margin: 0 auto;
   padding: 20px 16px 40px;
   display: flex;
@@ -132,6 +132,24 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hub-link {
+  text-decoration: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.hub-link:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
 }
 
 /* Segmented unit toggle */
@@ -186,7 +204,7 @@ body {
   font: inherit;
   font-size: 13px;
   font-weight: 600;
-  padding: 9px 14px;
+  padding: 8px 13px;
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
   cursor: pointer;
@@ -245,7 +263,7 @@ body {
 
 .search-input-wrap {
   position: relative;
-  flex: 1 1 280px;
+  flex: 1 1 260px;
 }
 
 .search-input-wrap input {
@@ -306,6 +324,7 @@ body {
 .suggestion-sub {
   font-size: 12px;
   color: var(--text-muted);
+  font-family: var(--font-mono);
 }
 
 .coords-panel {
@@ -385,13 +404,12 @@ body {
 }
 
 .alert {
-  padding: 12px 14px;
+  padding: 11px 14px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--danger);
-  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
-  color: var(--danger);
+  border: 1px solid var(--warning);
+  background: var(--surface);
+  color: var(--text);
   font-size: 13px;
-  font-weight: 500;
 }
 
 /* Main Cards */
@@ -437,6 +455,7 @@ body {
 .hero-controls {
   display: flex;
   gap: 4px;
+  flex-wrap: wrap;
 }
 
 .current-layout {
@@ -632,23 +651,23 @@ body {
 }
 
 .uv-low {
-  background: color-mix(in srgb, var(--success) 15%, transparent);
+  background: rgba(34, 139, 90, 0.14);
   color: var(--success);
 }
 
 .uv-mod {
-  background: color-mix(in srgb, var(--warning) 18%, transparent);
+  background: rgba(217, 136, 15, 0.16);
   color: var(--warning);
 }
 
 .uv-high {
-  background: color-mix(in srgb, var(--warm) 18%, transparent);
+  background: rgba(230, 118, 22, 0.18);
   color: var(--warm);
 }
 
 .uv-vhigh,
 .uv-ext {
-  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  background: rgba(220, 53, 53, 0.16);
   color: var(--danger);
 }
 
@@ -714,5 +733,29 @@ body {
   .hero-card,
   .panel-card {
     padding: 16px;
+  }
+}
+
+/* Printable / PDF Weather Report */
+@media print {
+  body {
+    background: #fff;
+    color: #000;
+  }
+
+  .topbar-actions,
+  .search-section,
+  .hero-controls,
+  .panel-controls,
+  .export-card,
+  .alert {
+    display: none !important;
+  }
+
+  .hero-card,
+  .panel-card {
+    box-shadow: none;
+    border: 1px solid #ccc;
+    break-inside: avoid;
   }
 }

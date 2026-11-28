@@ -1,0 +1,10 @@
+{
+  "name": "weather-reporter-web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Zero-install browser weather reporting tool powered by Open-Meteo",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "check": "node --check js/weather-core.js && node --check js/app.js"
+  }
+}

@@ -1,41 +1,40 @@
 # weather-reporter
 
-A rich Python CLI **and standalone browser** weather reporting tool powered by the free, no-API-key [Open-Meteo](https://open-meteo.com/) Geocoding and Forecast APIs.
+A zero-install **browser weather app** and **Python CLI** powered by the free, no-API-key [Open-Meteo](https://open-meteo.com/) Geocoding and Forecast APIs.
 
-## Browser Version (`web/`)
+- **Live Shareable Browser App:** https://kmpq949.github.io/Collaborative-apps-depot/weather-reporter/
+- **Shared Lab Apps Hub:** https://kmpq949.github.io/Collaborative-apps-depot/
 
-A zero-build, single-page web app lives in [`web/`](./web):
+## Browser Version (Zero-Install & Offline Compatible)
 
-- Open `weather-reporter/web/index.html` directly in your browser, or serve locally:
-  ```bash
-  cd weather-reporter/web
-  python3 -m http.server 8000
-  ```
-- Includes live city autocomplete, browser geolocation (`Locate Me`), direct `Lat / Lon` lookup, instant Metric/Imperial switching, interactive SVG hourly temperature & rain chart, multi-day forecast with thermal range bars, light/dark theme toggle, saved cities, and one-click JSON/Markdown/Plain Text download.
+The browser version lives directly at `weather-reporter/index.html` using 100% client-side HTML, CSS, and vanilla JavaScript with zero external CDN dependencies and relative asset paths:
 
-## Features
+- **Shareable Online (GitHub Pages):** Open https://kmpq949.github.io/Collaborative-apps-depot/weather-reporter/ in any modern browser.
+- **Offline Lab Workstation (`file://`):** Clone or download this repository and double-click `weather-reporter/index.html` directly—no server, Python, or Node.js required. Click **Load Demo** when offline to explore synthetic forecasts or **Restore Session** to load a colleague's `.json` snapshot.
+- **Domino Data Lab:**
+  - Shared Hub: Sync/Restart the root `app.sh` App to access Weather Reporter from the Lab Apps Hub.
+  - Standalone App: Set `APP_SUBDIR=weather-reporter` with root `app.sh`, or launch `weather-reporter/app.sh` directly (serves on `0.0.0.0:8888`).
 
-- **Rich Terminal Reports**: Color-coded current conditions panel, multi-day forecast table with visual temperature range bars, UV risk badges, sunrise/sunset times, and hourly forecast breakdown.
-- **Multi-Day & Hourly Forecasts**: Up to 16 days of daily forecasts (`--days`) and up to 168 upcoming hours (`--hourly` / `--hours`).
-- **Metric & Imperial Units**: Seamless switching between metric (`°C`, `km/h`, `mm`, `hPa`, `m`) and imperial (`°F`, `mph`, `in`, `inHg`, `ft`) via `--units`.
-- **Flexible Location Lookup**: Search by city name (`"Tokyo"`), `"City, Region"` (`"Portland, Oregon"`), country filter (`--country US`), direct coordinates (`--lat` / `--lon`), or disambiguate candidates with `--search`.
-- **JSON & File Export**: Pipe structured JSON directly to stdout (`--json`) or export to `.json`, `.md`, or `.txt` files (`--output`) with automatic format detection.
-- **Zero API Keys Required**: Powered entirely by Open-Meteo's open weather API.
+### Browser Features
 
-## Installation
+- Live city autocomplete (including `"City, Region"` disambiguation), browser geolocation (`Locate Me`), and direct `Lat / Lon` lookup.
+- Instant `°C Metric` ↔ `°F Imperial` switching (`°C/°F`, `km/h`/`mph`, `mm`/`in`, `hPa`/`inHg`, `m`/`ft`).
+- Current conditions panel, interactive SVG hourly temperature & precipitation chart (12–72h), and multi-day forecast (3–16 days) with proportional thermal range bars and UV badges.
+- **Exports & Sharing:** Download JSON report, Daily/Hourly CSV, Markdown (`.md`), Plain Text (`.txt`), **Print / PDF** report, and **Save / Restore Session (`.json`)**.
+- Light/dark theme toggle and saved quick-switch cities (`localStorage`).
+
+---
+
+## Python CLI Version
+
+### Installation
 
 ```bash
 cd weather-reporter
 pip install -e ".[dev]"
 ```
 
-Or install without development dependencies:
-
-```bash
-pip install .
-```
-
-## Usage
+### Usage
 
 ```bash
 # Default 5-day metric report
@@ -51,45 +50,23 @@ weather-reporter "Springfield" --search --country US
 # Query by exact coordinates
 weather-reporter --lat 35.6762 --lon 139.6503 --name "Tokyo"
 
-# Output structured JSON to stdout (great for piping to jq)
+# Output structured JSON to stdout or export to .json / .md / .txt
 weather-reporter "London" --json --hourly --hours 6
-
-# Export reports to JSON, Markdown, or plain text files
-weather-reporter "Paris" --output reports/paris.json
 weather-reporter "Paris" --days 7 --hourly --output reports/paris.md
-weather-reporter "Paris" --output reports/paris.txt
-
-# Run as a Python module
-python -m weather_reporter "Berlin" --days 3
 ```
 
-### CLI Options
+---
 
-| Option | Description | Default |
-| --- | --- | --- |
-| `LOCATION` | City or `"City, Region"` to look up | — |
-| `--lat`, `--lon` | Direct decimal coordinates | — |
-| `--name` | Display name for coordinate queries | Coordinates |
-| `-c, --country` | Filter geocoding by country name or ISO-2 code | — |
-| `-d, --days` | Number of daily forecast days (`1-16`) | `5` |
-| `-H, --hourly` | Include hourly forecast table | `False` |
-| `--hours` | Number of upcoming hourly entries (`1-168`, implies `--hourly`) | `24` |
-| `-u, --units` | Unit system: `metric` or `imperial` | `metric` |
-| `-j, --json` | Output structured JSON | `False` |
-| `-f, --format` | Output format: `rich`, `json`, `markdown`, `text` | `rich` |
-| `-o, --output` | Write report to file (infers format from `.json`, `.md`, `.txt`) | — |
-| `--search` | List matching locations without fetching weather | `False` |
-| `--limit` | Maximum results for `--search` (`1-20`) | `5` |
-| `--no-current` | Omit current conditions section | `False` |
-| `--no-daily` | Omit multi-day forecast section | `False` |
-| `--no-color` | Disable ANSI colors | `False` |
-| `--timeout` | HTTP request timeout in seconds | `15.0` |
+## Development & Automated Tests
 
-## Development & Testing
-
-Run linting and tests from inside `weather-reporter/`:
+From inside `weather-reporter/`:
 
 ```bash
+# Browser app syntax & zero-dependency Node unit tests
+npm run check
+npm test
+
+# Python CLI lint, format check & pytest coverage
 ruff check src tests
 ruff format --check src tests
 pytest --cov=weather_reporter --cov-report=term-missing
