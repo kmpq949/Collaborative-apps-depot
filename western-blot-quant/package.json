@@ -1,0 +1,9 @@
+{
+  "name": "blotquant-western-blot-quant",
+  "version": "1.0.0",
+  "description": "Zero-install, 100% client-side Western blot automatic lane & band identification and background-subtracted densitometry studio.",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}

@@ -1,0 +1,44 @@
+name: western-blot-quant CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "western-blot-quant/**"
+      - ".github/workflows/western-blot-quant-ci.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "western-blot-quant/**"
+      - ".github/workflows/western-blot-quant-ci.yml"
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Node ${{ matrix.node-version }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: western-blot-quant
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ["20", "22"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - name: Syntax check JS modules
+        run: for f in js/*.js; do node --check "$f"; done
+
+      - name: Check Domino app.sh syntax
+        run: bash -n app.sh
+
+      - name: Run unit tests
+        run: npm test

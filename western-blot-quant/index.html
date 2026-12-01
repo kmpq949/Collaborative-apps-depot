@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>BlotQuant — Western Blot Auto-Band Identification &amp; Densitometry</title>
+    <meta
+      name="description"
+      content="Zero-install, 100% client-side Western blot analyzer. Automatically detects lanes and bands from raw 8/16-bit TIFF, PNG, or JPG blots, performs background-subtracted densitometry (Rolling Ball, Local Flanking, Valley Envelope, Manual ROI), loading-control normalization, fold-change stats, and multi-sheet Excel/CSV/PDF export."
+    />
+    <link rel="stylesheet" href="css/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+            <rect x="3" y="3" width="18" height="18" rx="2.5" />
+            <line x1="6.5" y1="8.5" x2="10.5" y2="8.5" stroke-width="2.8" stroke-linecap="round" />
+            <line x1="13.5" y1="8.5" x2="17.5" y2="8.5" stroke-width="2.8" stroke-linecap="round" />
+            <line x1="6.5" y1="15.5" x2="10.5" y2="15.5" stroke-width="3.2" stroke-linecap="round" />
+            <line x1="13.5" y1="15.5" x2="17.5" y2="15.5" stroke-width="2.2" stroke-linecap="round" />
+          </svg>
+        </div>
+        <div>
+          <h1>BlotQuant</h1>
+          <div class="brand-sub">Automatic Western Blot Band Identification &amp; Background-Subtracted Quantification</div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <input
+          type="file"
+          id="fileInput"
+          accept=".tif,.tiff,.png,.jpg,.jpeg,.webp,.bmp,image/*"
+          hidden
+        />
+        <button type="button" id="btnUpload" class="btn btn-primary">Upload Raw Blot</button>
+
+        <select id="demoSelect" class="select" aria-label="Select demo Western blot">
+          <option value="chemidoc-dose-response">Demo: ChemiDoc ECL Dose-Response (16-bit)</option>
+          <option value="licor-fluorescence">Demo: LI-COR Fluorescent Knockdown</option>
+          <option value="high-bg-saturation">Demo: Uneven Bg &amp; Saturation QC (8-bit)</option>
+        </select>
+        <button type="button" id="btnLoadDemo" class="btn">Load Demo</button>
+
+        <div class="divider-v" aria-hidden="true"></div>
+
+        <button type="button" id="btnAutoDetect" class="btn btn-primary">Auto-Detect</button>
+
+        <div class="divider-v" aria-hidden="true"></div>
+
+        <button type="button" id="btnExportXlsx" class="btn">Excel (.xlsx)</button>
+        <button type="button" id="btnExportCsv" class="btn">CSV</button>
+        <button type="button" id="btnExportPng" class="btn">Blot PNG</button>
+        <button type="button" id="btnPrint" class="btn">PDF / Print</button>
+        <button type="button" id="btnSaveSession" class="btn btn-subtle" title="Save session JSON">Save</button>
+        <input type="file" id="sessionFileInput" accept=".json,application/json" hidden />
+        <button type="button" id="btnLoadSession" class="btn btn-subtle" title="Load saved session JSON">Load</button>
+      </div>
+    </header>
+
+    <main class="workbench">
+      <!-- LEFT / PRIMARY IMAGING & CHARTS COLUMN -->
+      <section class="stage-column" aria-label="Blot imaging and densitometry stage">
+        <div class="panel stage-panel">
+          <div class="stage-toolbar">
+            <!-- Row 1: Interaction Tools, Polarity, Channel, LUT -->
+            <div class="toolbar-row">
+              <div class="toolbar-group">
+                <span class="toolbar-label">Tool</span>
+                <div class="seg-group" role="group" aria-label="Canvas interaction tool">
+                  <button type="button" id="toolSelect" class="seg-btn active" data-tool="select">Select / Edit</button>
+                  <button type="button" id="toolAddBand" class="seg-btn" data-tool="add-band">+ Add Band</button>
+                  <button type="button" id="toolCropRoi" class="seg-btn" data-tool="crop-roi">Crop ROI</button>
+                  <button type="button" id="toolBgRoi" class="seg-btn" data-tool="bg-roi">Bg ROI</button>
+                </div>
+              </div>
+
+              <div class="toolbar-group">
+                <label class="toolbar-label" for="polaritySelect">Polarity</label>
+                <select id="polaritySelect" class="dark-select">
+                  <option value="auto">Auto</option>
+                  <option value="dark-on-light">Dark on Light (ECL/Film)</option>
+                  <option value="bright-on-dark">Bright on Dark (Fluor)</option>
+                </select>
+
+                <label class="toolbar-label" for="channelSelect">Ch</label>
+                <select id="channelSelect" class="dark-select">
+                  <option value="gray">Gray / Lum</option>
+                  <option value="red">Red (700nm)</option>
+                  <option value="green">Green (800nm)</option>
+                  <option value="blue">Blue</option>
+                </select>
+
+                <label class="toolbar-label" for="lutSelect">LUT</label>
+                <select id="lutSelect" class="dark-select">
+                  <option value="gray">Grayscale</option>
+                  <option value="inverted">Inverted</option>
+                  <option value="fire">Fire Thermal</option>
+                  <option value="viridis">Viridis</option>
+                  <option value="saturation">Saturation QC</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Row 2: Display Contrast (visual only), Rotate/Deskew, Overlays, Zoom -->
+            <div class="toolbar-row">
+              <div class="toolbar-group">
+                <span class="dark-range-wrap" title="Visual display contrast only — raw pixel quantification is never altered">
+                  Contrast
+                  <input type="range" id="displayContrastRange" min="0" max="45" step="1" value="1" />
+                </span>
+                <span class="dark-range-wrap" title="Visual display gamma only">
+                  γ
+                  <input type="range" id="displayGammaRange" min="0.4" max="2.4" step="0.05" value="1" />
+                </span>
+                <button type="button" id="btnResetDisplay" class="dark-btn" title="Reset visual display">Reset</button>
+
+                <button type="button" id="btnRotLeft" class="dark-btn" title="Rotate 90° CCW">↺ 90°</button>
+                <button type="button" id="btnRotRight" class="dark-btn" title="Rotate 90° CW">↻ 90°</button>
+                <button type="button" id="btnAutoDeskew" class="dark-btn" title="Automatically straighten tilted blot">Straighten</button>
+                <span class="dark-range-wrap" title="Fine rotation deskew">
+                  <input type="range" id="deskewRange" min="-12" max="12" step="0.1" value="0" />
+                  <span id="deskewValue" class="mono-val">0.0°</span>
+                </span>
+              </div>
+
+              <div class="toolbar-group">
+                <label class="dark-check"><input type="checkbox" id="chkShowLanes" checked /> Lanes</label>
+                <label class="dark-check"><input type="checkbox" id="chkShowBands" checked /> Bands</label>
+                <label class="dark-check"><input type="checkbox" id="chkShowLabels" checked /> Labels</label>
+                <label class="dark-check"><input type="checkbox" id="chkShowBgZones" /> Bg Zones</label>
+                <label class="dark-check"><input type="checkbox" id="chkShowSat" checked /> Sat QC</label>
+
+                <button type="button" id="btnZoomOut" class="dark-btn" aria-label="Zoom out">−</button>
+                <button type="button" id="btnZoomFit" class="dark-btn">Fit</button>
+                <button type="button" id="btnZoomIn" class="dark-btn" aria-label="Zoom in">+</button>
+                <span id="zoomLabel" class="mono-val">100%</span>
+              </div>
+            </div>
+          </div>
+
+          <div id="canvasViewport" class="canvas-viewport">
+            <canvas id="blotCanvas" width="900" height="440"></canvas>
+            <div id="dropOverlay" class="drop-overlay">Drop Raw Western Blot Image (TIFF / PNG / JPG)</div>
+          </div>
+
+          <div class="stage-statusbar">
+            <div class="status-left">
+              <span id="statusFileMeta" class="mono-readout">Ready — loading demo blot…</span>
+              <span id="statusCursor" class="mono-readout">x: —, y: —</span>
+            </div>
+            <div class="status-right">
+              <div id="selectedBandBar" class="selected-band-bar">
+                <span id="selectedBandSummary">Band selected</span>
+                <button type="button" id="btnPropagateBand" class="dark-btn" title="Place matching vertical band window across all sample lanes">Match All Lanes</button>
+                <button type="button" id="btnDeleteBand" class="dark-btn" title="Delete selected band (Del)">Delete</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Lower Tabbed Analytics: 1D Densitometry Profile & Quantification Chart -->
+        <div class="panel">
+          <div class="tabs-header">
+            <div class="tab-list" role="tablist">
+              <button type="button" id="tabBtnProfile" class="tab-btn active" role="tab" aria-selected="true">
+                1D Lane Densitometry Profile
+              </button>
+              <button type="button" id="tabBtnChart" class="tab-btn" role="tab" aria-selected="false">
+                Quantification &amp; Fold-Change Plot
+              </button>
+            </div>
+            <span id="profileInfoBadge" class="badge badge-muted">Click any lane or peak to inspect</span>
+          </div>
+
+          <div id="panelProfile" class="tab-pane active">
+            <div class="chart-controls">
+              <div class="chart-controls-left">
+                <button type="button" id="btnPrevLane" class="btn btn-sm">← Prev</button>
+                <select id="profileLaneSelect" class="select select-sm" aria-label="Select lane profile"></select>
+                <button type="button" id="btnNextLane" class="btn btn-sm">Next →</button>
+              </div>
+              <div class="chart-controls-right">
+                <span class="brand-sub">Shaded regions show exact background-subtracted net signal area</span>
+              </div>
+            </div>
+            <div class="chart-canvas-wrap">
+              <canvas id="profileCanvas" width="840" height="225"></canvas>
+            </div>
+          </div>
+
+          <div id="panelChart" class="tab-pane">
+            <div class="chart-controls">
+              <div class="chart-controls-left">
+                <label class="field-label" for="chartRowSelect">Target:</label>
+                <select id="chartRowSelect" class="select select-sm"></select>
+
+                <label class="field-label" for="chartMetricSelect">Metric:</label>
+                <select id="chartMetricSelect" class="select select-sm">
+                  <option value="foldChange">Fold Change (vs Ctrl)</option>
+                  <option value="normalized">Normalized Ratio</option>
+                  <option value="netVolume">Net Volume (Bg-Sub)</option>
+                </select>
+
+                <label class="field-label" for="chartViewSelect">View:</label>
+                <select id="chartViewSelect" class="select select-sm">
+                  <option value="grouped">Grouped (Mean ± SD)</option>
+                  <option value="lanes">Individual Lanes</option>
+                </select>
+              </div>
+              <div class="chart-controls-right">
+                <button type="button" id="btnExportChartPng" class="btn btn-sm">Download Chart PNG</button>
+              </div>
+            </div>
+            <div class="chart-canvas-wrap">
+              <canvas id="quantChartCanvas" width="840" height="225"></canvas>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT PRECISION INSPECTOR COLUMN -->
+      <aside class="panel inspector-panel" aria-label="Detection, lanes, and quantification inspector">
+        <div class="tabs-header">
+          <div class="tab-list" role="tablist">
+            <button type="button" id="tabBtnDetect" class="tab-btn active" role="tab" aria-selected="true">Detect &amp; Bg</button>
+            <button type="button" id="tabBtnLanes" class="tab-btn" role="tab" aria-selected="false">Lanes &amp; Norm</button>
+            <button type="button" id="tabBtnResults" class="tab-btn" role="tab" aria-selected="false">Results &amp; Stats</button>
+          </div>
+        </div>
+
+        <div class="inspector-body">
+          <!-- TAB 1: DETECT & BACKGROUND -->
+          <div id="inspectorDetect" class="tab-pane active">
+            <div class="section-block">
+              <h2 class="section-title">Background Subtraction</h2>
+              <div class="form-grid">
+                <div class="field">
+                  <label class="field-label" for="bgMethodSelect">Subtraction Method</label>
+                  <select id="bgMethodSelect" class="select">
+                    <option value="rolling-ball">Rolling Ball (1D Opening — ImageJ / Image Lab)</option>
+                    <option value="local-flanking">Local Band Flanking (Top/Bottom — LI-COR)</option>
+                    <option value="valley-envelope">Valley Envelope (Rubber-Band Baseline)</option>
+                    <option value="manual-roi">Manual Blank-Membrane ROI</option>
+                  </select>
+                </div>
+
+                <div id="bgMethodHint" class="hint-box">
+                  Scale-invariant 1D Rolling Ball tracks curved membrane background gradients beneath bands across 8-bit and 16-bit images.
+                </div>
+
+                <div id="rollingBallControls" class="field">
+                  <div class="field-label">
+                    <label for="rollingBallRange">Rolling Ball Radius</label>
+                    <span id="rollingBallVal" class="field-val">34 px</span>
+                  </div>
+                  <input type="range" id="rollingBallRange" min="10" max="110" step="2" value="34" />
+                </div>
+
+                <div id="flankingControls" class="form-grid-2" style="display: none">
+                  <div class="field">
+                    <div class="field-label">
+                      <label for="flankMarginRange">Flank Height</label>
+                      <span id="flankMarginVal" class="field-val">6 px</span>
+                    </div>
+                    <input type="range" id="flankMarginRange" min="2" max="20" step="1" value="6" />
+                  </div>
+                  <div class="field">
+                    <div class="field-label">
+                      <label for="flankGapRange">Edge Gap</label>
+                      <span id="flankGapVal" class="field-val">2 px</span>
+                    </div>
+                    <input type="range" id="flankGapRange" min="0" max="10" step="1" value="2" />
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label class="field-label" for="quantModeSelect">Intensity Metric</label>
+                  <select id="quantModeSelect" class="select">
+                    <option value="linear">Linear Bg-Subtracted Volume (Digital CCD/CMOS/Fluor)</option>
+                    <option value="od">Optical Density log10(I_bg / I) (X-Ray Film)</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="section-block">
+              <h2 class="section-title">Lane &amp; Band Auto-Detection</h2>
+              <div class="form-grid">
+                <div class="form-grid-2">
+                  <div class="field">
+                    <label class="field-label" for="laneModeSelect">Lane Layout</label>
+                    <select id="laneModeSelect" class="select">
+                      <option value="auto">Auto-Detect Lanes</option>
+                      <option value="manual">Fixed Lane Count</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="manualLaneCountInput">Lane Count</label>
+                    <input type="number" id="manualLaneCountInput" class="input" min="1" max="32" value="10" disabled />
+                  </div>
+                </div>
+
+                <div class="field">
+                  <div class="field-label">
+                    <label for="laneWidthRange">Lane Width Ratio</label>
+                    <span id="laneWidthVal" class="field-val">78%</span>
+                  </div>
+                  <input type="range" id="laneWidthRange" min="45" max="94" step="2" value="78" />
+                </div>
+
+                <div class="field">
+                  <div class="field-label">
+                    <label for="snrRange">Band SNR Threshold</label>
+                    <span id="snrVal" class="field-val">3.5 σ</span>
+                  </div>
+                  <input type="range" id="snrRange" min="1.5" max="10" step="0.25" value="3.5" />
+                </div>
+
+                <div class="form-grid-2">
+                  <div class="field">
+                    <div class="field-label">
+                      <label for="smoothRange">Profile Smooth σ</label>
+                      <span id="smoothVal" class="field-val">1.6 px</span>
+                    </div>
+                    <input type="range" id="smoothRange" min="0.5" max="4.5" step="0.1" value="1.6" />
+                  </div>
+                  <div class="field">
+                    <div class="field-label">
+                      <label for="minSepRange">Min Band Split</label>
+                      <span id="minSepVal" class="field-val">8 px</span>
+                    </div>
+                    <input type="range" id="minSepRange" min="4" max="36" step="1" value="8" />
+                  </div>
+                </div>
+
+                <div class="field">
+                  <div class="field-label">
+                    <label for="minHeightRange">Min Band Height</label>
+                    <span id="minHeightVal" class="field-val">5 px</span>
+                  </div>
+                  <input type="range" id="minHeightRange" min="3" max="24" step="1" value="5" />
+                </div>
+
+                <div class="action-stack">
+                  <button type="button" id="btnRedetectAll" class="btn btn-primary">Re-Detect Lanes &amp; Bands</button>
+                  <button type="button" id="btnRedetectBands" class="btn">Re-Detect Bands Only</button>
+                </div>
+                <div class="action-stack">
+                  <button type="button" id="btnResetRoi" class="btn btn-sm btn-subtle">Reset Crop ROI</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 2: LANES, TARGET ROWS & NORMALIZATION -->
+          <div id="inspectorLanes" class="tab-pane">
+            <div class="section-block">
+              <h2 class="section-title">Housekeeping Normalization &amp; Reference</h2>
+              <div class="form-grid">
+                <div class="field">
+                  <label class="field-label" for="normModeSelect">Normalization Method</label>
+                  <select id="normModeSelect" class="select">
+                    <option value="row">Housekeeping / Loading Control Row</option>
+                    <option value="total-lane">Total Lane Signal (Stain-Free / Ponceau)</option>
+                    <option value="none">None (Raw Bg-Subtracted Volume)</option>
+                  </select>
+                </div>
+
+                <div id="loadingRowField" class="field">
+                  <label class="field-label" for="loadingRowSelect">Loading Control Band Row</label>
+                  <select id="loadingRowSelect" class="select"></select>
+                </div>
+
+                <div class="form-grid-2">
+                  <div class="field">
+                    <label class="field-label" for="refTypeSelect">Fold-Change Ref</label>
+                    <select id="refTypeSelect" class="select">
+                      <option value="group">Control Group</option>
+                      <option value="lane">Single Lane</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="refTargetSelect">Control Baseline (1.0×)</label>
+                    <select id="refTargetSelect" class="select"></select>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="section-block">
+              <h2 class="section-title">Target Band Rows</h2>
+              <div id="rowEditorList" class="row-editor-list"></div>
+            </div>
+
+            <div class="section-block">
+              <h2 class="section-title">
+                Lanes &amp; Sample Groups
+                <button type="button" id="btnAddLane" class="btn btn-xs">+ Add Lane</button>
+              </h2>
+              <div class="table-wrap" style="max-height: 250px; overflow-y: auto">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>Sample</th>
+                      <th>Group</th>
+                      <th title="MW Ladder lane">Lad</th>
+                      <th title="Exclude lane from stats">Excl</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody id="laneEditorBody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="section-block">
+              <h2 class="section-title">MW Ladder Calibration (Optional)</h2>
+              <div class="form-grid">
+                <div class="field">
+                  <label class="field-label" for="ladderPresetSelect">Marker Preset</label>
+                  <select id="ladderPresetSelect" class="select select-sm">
+                    <option value="custom">Custom kDa Values</option>
+                    <option value="biorad-dual-color">Bio-Rad Precision Plus Dual Color</option>
+                    <option value="thermo-pageruler-plus">Thermo PageRuler Plus</option>
+                    <option value="thermo-seeblue-plus2">Invitrogen SeeBlue Plus2</option>
+                    <option value="neb-broad-range">NEB Broad Range Prestained</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="ladderKdaInput">Marker Bands (kDa, top → bottom)</label>
+                  <input
+                    type="text"
+                    id="ladderKdaInput"
+                    class="input input-sm"
+                    placeholder="e.g. 150, 100, 75, 50, 37, 25"
+                  />
+                </div>
+                <div id="ladderFitStatus" class="hint-box">Mark a lane as Ladder to calibrate apparent molecular weights (kDa).</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 3: RESULTS & STATS -->
+          <div id="inspectorResults" class="tab-pane">
+            <div class="kpi-grid">
+              <div class="kpi-card">
+                <div class="kpi-label">Lanes</div>
+                <div id="kpiLanes" class="kpi-value">0</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">Bands</div>
+                <div id="kpiBands" class="kpi-value">0</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">Saturated</div>
+                <div id="kpiSaturated" class="kpi-value">0</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">Bg Mode</div>
+                <div id="kpiBgMethod" class="kpi-value" style="font-size: 11.5px; margin-top: 5px">Ball</div>
+              </div>
+            </div>
+
+            <div class="section-block">
+              <div class="chart-controls">
+                <h2 class="section-title" style="margin: 0">Quantified Bands</h2>
+                <div class="chart-controls-right">
+                  <select id="resultsRowFilter" class="select select-sm" aria-label="Filter results by target row">
+                    <option value="all">All Target Rows</option>
+                  </select>
+                </div>
+              </div>
+              <div class="table-wrap" style="max-height: 295px; overflow-y: auto">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Lane</th>
+                      <th>Target</th>
+                      <th class="num">Raw Vol</th>
+                      <th class="num">Bg Vol</th>
+                      <th class="num">Net Vol</th>
+                      <th class="num">Fold</th>
+                      <th class="num">SNR</th>
+                      <th class="num">kDa</th>
+                      <th>QC</th>
+                    </tr>
+                  </thead>
+                  <tbody id="resultsTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="section-block">
+              <h2 class="section-title">Group Summary Statistics (Welch t-test vs Ctrl)</h2>
+              <div class="table-wrap" style="max-height: 230px; overflow-y: auto">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Target</th>
+                      <th>Group</th>
+                      <th class="num">n</th>
+                      <th class="num">Fold ± SD</th>
+                      <th class="num">%CV</th>
+                      <th class="num">p-value</th>
+                    </tr>
+                  </thead>
+                  <tbody id="groupStatsTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <footer class="app-footer">
+      <div>
+        <strong>BlotQuant</strong> — 100% client-side Western blot densitometry. All raw blot images stay strictly in your browser memory.
+      </div>
+      <div>
+        <a href="../index.html">← Lab Apps Hub</a> ·
+        <a href="https://github.com/kmpq949/Collaborative-apps-depot/tree/main/western-blot-quant" target="_blank" rel="noopener noreferrer">GitHub Source &amp; Docs</a>
+      </div>
+    </footer>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <!-- Classic defer scripts for offline file:// compatibility (zero CDN / bundler dependencies) -->
+    <script defer src="js/tiff-decoder.js"></script>
+    <script defer src="js/image-ops.js"></script>
+    <script defer src="js/blot-engine.js"></script>
+    <script defer src="js/demo-generator.js"></script>
+    <script defer src="js/charts.js"></script>
+    <script defer src="js/exporter.js"></script>
+    <script defer src="js/app.js"></script>
+  </body>
+</html>
