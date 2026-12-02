@@ -1,0 +1,12 @@
+{
+  "name": "crystal-violet-plate-analyzer",
+  "version": "1.0.0",
+  "description": "CrystalPlate — Zero-install browser segmentation and quantitative analysis studio for Crystal Violet 6-well and 12-well plates (confluency, integrated OD, clonogenic colony counting, IC50 dose-response, and multi-sheet Excel export).",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

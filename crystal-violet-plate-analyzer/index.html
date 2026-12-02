@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CrystalPlate — 6-Well &amp; 12-Well Crystal Violet Plate Analyzer</title>
+    <meta
+      name="description"
+      content="Zero-install browser tool to segment and quantify crystal violet stained 6-well and 12-well plates. Auto well detection, Beer–Lambert crystal violet unmixing, % area confluency, integrated OD, watershed colony counting, Welch t-test, 4PL IC50 curves, and Excel export."
+    />
+    <link rel="stylesheet" href="css/styles.css" />
+    <script defer src="js/tiff-decoder.js"></script>
+    <script defer src="js/plate-geometry.js"></script>
+    <script defer src="js/cv-engine.js"></script>
+    <script defer src="js/stats-engine.js"></script>
+    <script defer src="js/demo-generator.js"></script>
+    <script defer src="js/charts.js"></script>
+    <script defer src="js/exporter.js"></script>
+    <script defer src="js/app.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand-group">
+        <a class="hub-back" href="../index.html" title="Back to Collaborative Apps Depot Hub">← Lab Hub</a>
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+              <rect x="2.5" y="4.5" width="19" height="15" rx="2.5" />
+              <circle cx="7.5" cy="9.2" r="2.1" />
+              <circle cx="12" cy="9.2" r="2.1" />
+              <circle cx="16.5" cy="9.2" r="2.1" />
+              <circle cx="7.5" cy="14.8" r="2.1" />
+              <circle cx="12" cy="14.8" r="2.1" />
+              <circle cx="16.5" cy="14.8" r="2.1" />
+            </svg>
+          </div>
+          <div>
+            <h1>CrystalPlate</h1>
+            <div class="brand-sub">6-Well &amp; 12-Well Crystal Violet Segmentation &amp; Quantification Studio</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="segmented" id="topFormatToggle" role="group" aria-label="Plate format">
+          <button type="button" data-format="6-well" class="active">6-Well</button>
+          <button type="button" data-format="12-well">12-Well</button>
+        </div>
+
+        <input type="file" id="fileInput" accept="image/png,image/jpeg,image/webp,image/tiff,.tif,.tiff" hidden />
+        <button type="button" id="btnUpload" class="btn btn-teal-soft">Upload Plate Image</button>
+
+        <button type="button" id="btnDemo6" class="btn" title="Load synthetic 6-well clonogenic colony formation demo">Demo: 6-Well</button>
+        <button type="button" id="btnDemo12" class="btn" title="Load synthetic 12-well cytotoxicity monolayer demo">Demo: 12-Well</button>
+
+        <span class="divider-v" aria-hidden="true"></span>
+
+        <input type="file" id="sessionInput" accept=".json,application/json" hidden />
+        <button type="button" id="btnSaveSession" class="btn btn-sm" title="Save grid, parameters, and plate map as JSON">Save JSON</button>
+        <button type="button" id="btnLoadSession" class="btn btn-sm" title="Restore a saved CrystalPlate JSON session">Load JSON</button>
+
+        <span class="divider-v" aria-hidden="true"></span>
+
+        <button type="button" id="btnExportXlsx" class="btn btn-primary">Export .xlsx</button>
+        <button type="button" id="btnExportCsv" class="btn btn-sm">CSV</button>
+        <button type="button" id="btnExportPng" class="btn btn-sm">PNG</button>
+        <button type="button" id="btnPrint" class="btn btn-sm">Print / PDF</button>
+      </div>
+    </header>
+
+    <main class="workbench">
+      <!-- Left Controls Sidebar -->
+      <aside class="sidebar" aria-label="Analysis controls">
+        <!-- Panel 1: Plate Grid & Well Alignment -->
+        <section class="panel">
+          <div class="panel-head">
+            <h2>1. Plate Grid &amp; Alignment</h2>
+            <button type="button" id="btnResetGrid" class="btn btn-sm">Reset</button>
+          </div>
+          <div class="panel-body">
+            <div class="row-2">
+              <div>
+                <label class="field-label" for="plateFormatSelect">Plate Format</label>
+                <select id="plateFormatSelect" class="select">
+                  <option value="6-well">6-Well (2 × 3)</option>
+                  <option value="12-well">12-Well (3 × 4)</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label" for="orientationSelect">Orientation</label>
+                <select id="orientationSelect" class="select">
+                  <option value="landscape">Landscape</option>
+                  <option value="portrait">Portrait</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="row-2">
+              <button type="button" id="btnAutoDetect" class="btn btn-teal-soft">Auto-Detect Wells</button>
+              <label class="check-row" style="justify-content: flex-start; padding-left: 4px;">
+                <input type="checkbox" id="chkRefinePerWell" />
+                <span>Per-well snap</span>
+              </label>
+            </div>
+
+            <div>
+              <div class="field-label">
+                <label for="sliderWellRadius">Well Radius</label>
+                <span id="valWellRadius" class="field-val">120 px</span>
+              </div>
+              <input type="range" id="sliderWellRadius" min="15" max="420" step="1" value="120" />
+            </div>
+
+            <div>
+              <div class="field-label">
+                <label for="sliderMarginPct">Inner Well Margin Exclusion</label>
+                <span id="valMarginPct" class="field-val">9%</span>
+              </div>
+              <input type="range" id="sliderMarginPct" min="0" max="30" step="1" value="9" />
+            </div>
+
+            <div>
+              <div class="field-label">
+                <label for="sliderPitchScale">Grid Pitch Spacing</label>
+                <span id="valPitchScale" class="field-val">270 px</span>
+              </div>
+              <input type="range" id="sliderPitchScale" min="35" max="900" step="1" value="270" />
+            </div>
+
+            <div class="row-2">
+              <div>
+                <div class="field-label">
+                  <label for="sliderAngleDeg">Grid Tilt</label>
+                  <span id="valAngleDeg" class="field-val">0.0°</span>
+                </div>
+                <input type="range" id="sliderAngleDeg" min="-15" max="15" step="0.1" value="0" />
+              </div>
+              <div>
+                <label class="field-label" for="inputWellDiameterMm">Well Ø (mm)</label>
+                <input type="number" id="inputWellDiameterMm" class="input mono" step="0.1" min="5" max="60" value="34.8" />
+              </div>
+            </div>
+
+            <div class="hint-box">
+              <strong>Tip:</strong> Switch canvas mode to <strong>Adjust Grid</strong> to drag the plate grid, or <strong>Move Well</strong> to fine-tune any individual well for camera perspective.
+            </div>
+          </div>
+        </section>
+
+        <!-- Panel 2: Crystal Violet Optical Extraction & Segmentation -->
+        <section class="panel">
+          <div class="panel-head">
+            <h2>2. Stain &amp; Segmentation</h2>
+          </div>
+          <div class="panel-body">
+            <div>
+              <label class="field-label" for="opticalModeSelect">Optical Stain Channel</label>
+              <select id="opticalModeSelect" class="select">
+                <option value="cv-spectral">Crystal Violet Spectral OD (Shadow-Rejected)</option>
+                <option value="green-od">Green Channel Beer–Lambert OD (590 nm)</option>
+                <option value="gray-od">Grayscale Optical Density (Monochrome)</option>
+                <option value="darkfield">Inverted / Dark Background</option>
+              </select>
+            </div>
+
+            <div>
+              <label class="field-label" for="bgModeSelect">Background Normalization</label>
+              <select id="bgModeSelect" class="select">
+                <option value="adaptive-hybrid">Adaptive Hybrid (Confluent-Safe)</option>
+                <option value="per-well">Per-Well Local P92</option>
+                <option value="blank-wells">Blank Wells Reference</option>
+                <option value="plate-global">Plate-Global Uniform P92</option>
+              </select>
+            </div>
+
+            <div>
+              <label class="field-label" for="thresholdMethodSelect">Threshold Method</label>
+              <select id="thresholdMethodSelect" class="select">
+                <option value="otsu">Auto Otsu (Plate-Pooled)</option>
+                <option value="triangle">Auto Triangle (Sparse Colonies)</option>
+                <option value="adaptive">Adaptive Local Mean</option>
+                <option value="manual">Manual OD Threshold</option>
+              </select>
+            </div>
+
+            <div id="manualThresholdGroup" style="display: none;">
+              <div class="field-label">
+                <label for="sliderManualThreshold">Manual OD Threshold</label>
+                <span id="valManualThreshold" class="field-val">0.14</span>
+              </div>
+              <input type="range" id="sliderManualThreshold" min="0.02" max="0.90" step="0.01" value="0.14" />
+            </div>
+
+            <div id="offsetThresholdGroup">
+              <div class="field-label">
+                <label for="sliderThresholdOffset">Threshold Fine-Tune Offset</label>
+                <span id="valThresholdOffset" class="field-val">+0.00</span>
+              </div>
+              <input type="range" id="sliderThresholdOffset" min="-0.20" max="0.25" step="0.01" value="0" />
+            </div>
+
+            <div>
+              <div class="field-label">
+                <label for="sliderMinAreaMm2">Min Colony Area (mm²)</label>
+                <span id="valMinAreaMm2" class="field-val">0.25 mm²</span>
+              </div>
+              <input type="range" id="sliderMinAreaMm2" min="0.05" max="5.0" step="0.05" value="0.25" />
+            </div>
+
+            <label class="check-row">
+              <input type="checkbox" id="chkDespeckle" checked />
+              <span>Despeckle 1-px sensor noise</span>
+            </label>
+
+            <label class="check-row">
+              <input type="checkbox" id="chkSplitColonies" checked />
+              <span>Split touching colonies (Watershed)</span>
+            </label>
+
+            <div id="watershedSensGroup">
+              <div class="field-label">
+                <label for="sliderWatershedSens">Watershed Split Sensitivity</label>
+                <span id="valWatershedSens" class="field-val">5</span>
+              </div>
+              <input type="range" id="sliderWatershedSens" min="1" max="10" step="1" value="5" />
+            </div>
+          </div>
+        </section>
+
+        <!-- Panel 3: Display Overlay -->
+        <section class="panel">
+          <div class="panel-head">
+            <h2>3. Visual Overlay</h2>
+          </div>
+          <div class="panel-body">
+            <div>
+              <span class="field-label">Canvas Layer</span>
+              <div class="segmented" id="viewModeBar" style="width: 100%;">
+                <button type="button" data-view="composite" class="active" style="flex: 1;">Mask</button>
+                <button type="button" data-view="heatmap" style="flex: 1;">OD Map</button>
+                <button type="button" data-view="binary" style="flex: 1;">Binary</button>
+                <button type="button" data-view="raw" style="flex: 1;">Raw</button>
+              </div>
+            </div>
+
+            <div>
+              <div class="field-label">
+                <label for="sliderMaskOpacity">Mask Overlay Opacity</label>
+                <span id="valMaskOpacity" class="field-val">45%</span>
+              </div>
+              <input type="range" id="sliderMaskOpacity" min="0" max="100" step="5" value="45" />
+            </div>
+
+            <label class="check-row">
+              <input type="checkbox" id="chkShowBadges" checked />
+              <span>Show well metrics badges (% / colonies)</span>
+            </label>
+
+            <label class="check-row">
+              <input type="checkbox" id="chkShowContours" checked />
+              <span>Highlight colony boundaries</span>
+            </label>
+
+            <label class="check-row">
+              <input type="checkbox" id="chkShowMargin" checked />
+              <span>Show inner rim-exclusion circle</span>
+            </label>
+          </div>
+        </section>
+      </aside>
+
+      <!-- Right Main Stage -->
+      <section class="stage-col">
+        <!-- Interactive Plate Canvas -->
+        <div class="canvas-card">
+          <div class="stage-bar">
+            <div class="stage-bar-group">
+              <div class="segmented segmented-dark" id="toolModeBar" role="group" aria-label="Canvas interaction mode">
+                <button type="button" data-tool="inspect" class="active">Inspect Well</button>
+                <button type="button" data-tool="grid">Adjust Grid</button>
+                <button type="button" data-tool="well">Move Well</button>
+              </div>
+            </div>
+
+            <div class="stage-bar-group">
+              <button type="button" id="btnZoomOut" class="stage-btn" title="Zoom out">−</button>
+              <span id="zoomLabel" class="zoom-pill">100%</span>
+              <button type="button" id="btnZoomIn" class="stage-btn" title="Zoom in">+</button>
+              <button type="button" id="btnZoomFit" class="stage-btn" title="Fit plate to viewport">Fit</button>
+              <span id="plateStatusBadge" class="stage-status">Ready · 100% Local Browser Processing</span>
+            </div>
+          </div>
+
+          <div class="canvas-viewport" id="canvasViewport">
+            <canvas id="plateCanvas"></canvas>
+
+            <div class="empty-dropzone" id="emptyDropZone">
+              <h3>Drop a 6-Well or 12-Well Crystal Violet Plate Image</h3>
+              <p>
+                Supports flatbed scanner &amp; overhead camera PNG, JPG, WebP, and 8/16-bit TIFF images. All segmentation and densitometry execute locally in your browser — no images are ever uploaded.
+              </p>
+              <div class="empty-actions">
+                <button type="button" id="btnEmptyUpload" class="btn btn-primary">Choose Plate Image</button>
+                <button type="button" id="btnEmptyDemo6" class="btn">Load 6-Well Clonogenic Demo</button>
+                <button type="button" id="btnEmptyDemo12" class="btn">Load 12-Well Cytotoxicity Demo</button>
+              </div>
+            </div>
+
+            <div class="hover-readout" id="hoverReadout">Move cursor over plate to inspect pixel RGB &amp; Stain OD</div>
+          </div>
+        </div>
+
+        <!-- KPI Summary Strip -->
+        <div class="kpi-strip" aria-label="Plate summary metrics">
+          <div class="kpi-card">
+            <div class="kpi-label">Active Wells</div>
+            <div class="kpi-value" id="kpiActiveWells">—</div>
+            <div class="kpi-sub" id="kpiCalibration">Scale: —</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Mean Area Covered</div>
+            <div class="kpi-value" id="kpiMeanArea">—</div>
+            <div class="kpi-sub" id="kpiThresholdSub">Threshold: —</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Total Colonies</div>
+            <div class="kpi-value" id="kpiTotalColonies">—</div>
+            <div class="kpi-sub" id="kpiColonyDiamSub">Median Ø: —</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Control Mean IOD</div>
+            <div class="kpi-value" id="kpiCtrlIod">—</div>
+            <div class="kpi-sub" id="kpiCtrlAreaSub">Control Area: —</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">4PL Estimated IC₅₀</div>
+            <div class="kpi-value" id="kpiIc50">—</div>
+            <div class="kpi-sub" id="kpiIc50Sub">Assign ≥3 doses</div>
+          </div>
+        </div>
+
+        <!-- Workspace Tabs -->
+        <div class="tabs-card">
+          <div class="tabs-bar">
+            <div class="tab-buttons" id="workspaceTabs" role="tablist">
+              <button type="button" class="tab-btn active" data-tab="inspector" role="tab" aria-selected="true">Well Inspector &amp; Plate Map</button>
+              <button type="button" class="tab-btn" data-tab="table" role="tab" aria-selected="false">Well Results Table</button>
+              <button type="button" class="tab-btn" data-tab="charts" role="tab" aria-selected="false">Charts &amp; Statistics</button>
+              <button type="button" class="tab-btn" data-tab="colonies" role="tab" aria-selected="false">Colony Catalog</button>
+            </div>
+            <span id="privacyFootNote" style="font-size: 11.5px; color: var(--muted);">100% client-side · Zero server uploads</span>
+          </div>
+
+          <!-- Tab 1: Well Inspector & Plate Map -->
+          <div id="tab-inspector" class="tab-pane active">
+            <div class="inspector-layout">
+              <!-- Single-Well Inspector -->
+              <div>
+                <div class="sub-header">
+                  <h3>
+                    <span>Well Inspector</span>
+                    <span id="inspWellTitle" class="well-role-pill pill-control">A1</span>
+                  </h3>
+                  <div style="display: flex; gap: 6px;">
+                    <button type="button" id="btnPrevWell" class="btn btn-sm">← Prev</button>
+                    <button type="button" id="btnNextWell" class="btn btn-sm">Next →</button>
+                    <button type="button" id="btnToggleExcludeWell" class="btn btn-sm btn-danger-soft">Exclude Well</button>
+                  </div>
+                </div>
+
+                <div class="well-inspector-top">
+                  <div class="well-crop-wrap">
+                    <canvas id="wellInspectorCanvas" width="320" height="320"></canvas>
+                  </div>
+                  <div class="insp-metrics" id="inspMetricsGrid">
+                    <div class="insp-metric"><div class="lbl">Area Covered</div><div class="val">—</div></div>
+                    <div class="insp-metric"><div class="lbl">Colony Intensity</div><div class="val">—</div></div>
+                    <div class="insp-metric"><div class="lbl">Integrated OD</div><div class="val">—</div></div>
+                    <div class="insp-metric"><div class="lbl">Colony Count</div><div class="val">—</div></div>
+                    <div class="insp-metric"><div class="lbl">Norm. Survival</div><div class="val">—</div></div>
+                    <div class="insp-metric"><div class="lbl">PE / SF</div><div class="val">—</div></div>
+                  </div>
+                </div>
+
+                <div id="wellHistContainer"></div>
+
+                <div class="well-meta-form">
+                  <div>
+                    <label class="field-label" for="inspRole">Well Role</label>
+                    <select id="inspRole" class="select">
+                      <option value="control">Control / Vehicle</option>
+                      <option value="treatment">Treatment</option>
+                      <option value="blank">Blank (Media)</option>
+                    </select>
+                  </div>
+                  <div class="span-2">
+                    <label class="field-label" for="inspCondition">Condition / Group Label</label>
+                    <input type="text" id="inspCondition" class="input" placeholder="e.g. Vehicle, Drug 10 nM" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="inspDose">Dose (Numeric)</label>
+                    <input type="number" id="inspDose" class="input mono" step="any" min="0" placeholder="e.g. 10" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="inspDoseUnit">Dose Unit</label>
+                    <input type="text" id="inspDoseUnit" class="input" placeholder="nM / µM / Gy" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="inspCellsSeeded">Cells Seeded</label>
+                    <input type="number" id="inspCellsSeeded" class="input mono" step="1" min="1" placeholder="e.g. 200" />
+                  </div>
+                </div>
+              </div>
+
+              <!-- Interactive Plate Map Designer -->
+              <div>
+                <div class="sub-header">
+                  <h3>Interactive Plate Map</h3>
+                  <span style="font-size: 11.5px; color: var(--muted);">Click any well to inspect &amp; edit</span>
+                </div>
+
+                <div class="preset-strip">
+                  <button type="button" id="btnPresetRows" class="btn btn-sm">Preset: Row Replicates</button>
+                  <button type="button" id="btnPresetCols" class="btn btn-sm">Preset: Column Dose-Response</button>
+                  <button type="button" id="btnPresetLastBlank" class="btn btn-sm">Mark Last Well Blank</button>
+                  <button type="button" id="btnPresetClear" class="btn btn-sm">Reset Labels</button>
+                </div>
+
+                <div id="plateMapGrid" class="plate-map-grid cols-3" role="grid" aria-label="Plate well selector"></div>
+
+                <div class="legend-row">
+                  <span><span class="well-role-pill pill-control">Control</span> Reference 100% survival</span>
+                  <span><span class="well-role-pill pill-treatment">Treatment</span> Test condition</span>
+                  <span><span class="well-role-pill pill-blank">Blank</span> Unstained background</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 2: Well Results Table -->
+          <div id="tab-table" class="tab-pane">
+            <div class="sub-header">
+              <h3>Per-Well Quantitative Results</h3>
+              <span style="font-size: 12px; color: var(--muted);">Click any row to open in Well Inspector · Includes ColonyArea &amp; Clonogenic metrics</span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Well</th>
+                    <th>Role</th>
+                    <th>Condition</th>
+                    <th>Dose</th>
+                    <th>% Area Covered</th>
+                    <th>Intensity %</th>
+                    <th>Mean OD</th>
+                    <th>Integrated OD</th>
+                    <th>Survival % (IOD)</th>
+                    <th>Colonies</th>
+                    <th>Med Ø (mm)</th>
+                    <th>PE% / SF</th>
+                    <th>QC</th>
+                  </tr>
+                </thead>
+                <tbody id="resultsTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Tab 3: Charts & Statistics -->
+          <div id="tab-charts" class="tab-pane">
+            <div class="sub-header">
+              <h3>Group Statistics &amp; Dose–Response Analysis</h3>
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <label for="chartMetricSelect" style="font-size: 12px; font-weight: 600; color: var(--ink-2);">Metric:</label>
+                <select id="chartMetricSelect" class="select" style="width: auto; min-width: 205px;">
+                  <option value="areaPct">% Area Covered (Confluency)</option>
+                  <option value="colonyIntensityPct">Colony Intensity %</option>
+                  <option value="integratedOD">Integrated OD (Total Biomass)</option>
+                  <option value="normIodSurvivalPct">Normalized Survival % (IOD)</option>
+                  <option value="normAreaSurvivalPct">Normalized Survival % (Area)</option>
+                  <option value="colonyCount">Colony Count</option>
+                  <option value="survivingFraction">Clonogenic Surviving Fraction (SF)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="charts-grid">
+              <div class="chart-box">
+                <div class="chart-box-head">
+                  <h4>Group Comparison (Mean ± SD &amp; Replicates)</h4>
+                  <span style="font-size: 11px; color: var(--muted);">Welch's t-test vs Control</span>
+                </div>
+                <div id="groupChartContainer"></div>
+              </div>
+
+              <div class="chart-box">
+                <div class="chart-box-head">
+                  <h4>Semi-Log 4PL Dose–Response Curve</h4>
+                  <span style="font-size: 11px; color: var(--muted);">Bounded Hill fit &amp; IC₅₀</span>
+                </div>
+                <div id="doseChartContainer"></div>
+              </div>
+            </div>
+
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Condition</th>
+                    <th>Role</th>
+                    <th>N</th>
+                    <th>Wells</th>
+                    <th>Area % (Mean ± SD)</th>
+                    <th>CV %</th>
+                    <th>Integrated OD</th>
+                    <th>Survival % (IOD)</th>
+                    <th>Colonies</th>
+                    <th>Welch p-value</th>
+                    <th>Sig.</th>
+                  </tr>
+                </thead>
+                <tbody id="groupStatsTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Tab 4: Colony Catalog -->
+          <div id="tab-colonies" class="tab-pane">
+            <div class="sub-header">
+              <h3>Individual Segmented Colonies</h3>
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <label for="colonyWellFilter" style="font-size: 12px; font-weight: 600; color: var(--ink-2);">Filter Well:</label>
+                <select id="colonyWellFilter" class="select" style="width: auto; min-width: 145px;">
+                  <option value="ALL">All Active Wells</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="chart-box" style="margin-bottom: 14px;">
+              <div class="chart-box-head">
+                <h4>Colony Equivalent Diameter Distribution</h4>
+                <span id="colonyCountSummary" class="mono" style="font-size: 11.5px; color: var(--muted);">0 colonies</span>
+              </div>
+              <div id="colonyHistContainer"></div>
+            </div>
+
+            <div class="table-wrap" style="max-height: 360px; overflow-y: auto;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Well</th>
+                    <th>Condition</th>
+                    <th>Centroid (px)</th>
+                    <th>Area (mm²)</th>
+                    <th>Equiv. Ø (mm)</th>
+                    <th>Mean OD</th>
+                    <th>Integrated OD</th>
+                    <th>Circularity</th>
+                    <th>Split</th>
+                  </tr>
+                </thead>
+                <tbody id="colonyTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>
