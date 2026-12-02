@@ -1,0 +1,600 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SeneQuant — 96-Well &amp; 384-Well SA-β-Gal Single-Cell Analyzer</title>
+    <meta
+      name="description"
+      content="Zero-install, 100% client-side browser tool to detect single cells in brightfield microscopy and quantify blue Senescence-associated beta-Galactosidase (SA-β-gal / X-gal) staining across 96-well and 384-well plates."
+    />
+    <link rel="stylesheet" href="css/styles.css" />
+    <script defer src="js/plate-format.js"></script>
+    <script defer src="js/tiff-decoder.js"></script>
+    <script defer src="js/cell-analyzer.js"></script>
+    <script defer src="js/stats-engine.js"></script>
+    <script defer src="js/charts.js"></script>
+    <script defer src="js/demo-generator.js"></script>
+    <script defer src="js/xlsx-exporter.js"></script>
+    <script defer src="js/app.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand-group">
+        <a class="hub-back" href="../index.html" title="Back to Collaborative Apps Depot Hub">← Lab Hub</a>
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="9" cy="10" r="5" />
+              <circle cx="16.5" cy="14.5" r="3.5" />
+              <circle cx="9" cy="10" r="1.5" fill="currentColor" />
+              <path d="M15.5 7.5a2 2 0 1 0 3 0" />
+            </svg>
+          </div>
+          <div>
+            <h1>SeneQuant</h1>
+            <div class="brand-sub">Brightfield Single-Cell SA-β-Gal (X-gal Blue) Plate Analyzer · 100% Local Browser</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="format-switch" role="group" aria-label="Plate format">
+          <button type="button" id="btnFormat96" class="fmt-btn active">96-Well</button>
+          <button type="button" id="btnFormat384" class="fmt-btn">384-Well</button>
+        </div>
+        <button type="button" id="btnDemo96" class="btn btn-soft">Demo 96-Well</button>
+        <button type="button" id="btnDemo384" class="btn btn-soft">Demo 384-Well</button>
+        <button type="button" id="btnExportXlsxTop" class="btn btn-primary" disabled>Export .xlsx</button>
+        <button type="button" id="btnPrintReport" class="btn">Print / PDF</button>
+      </div>
+    </header>
+
+    <main class="workbench">
+      <!-- ==================== LEFT CONTROL SIDEBAR ==================== -->
+      <aside class="sidebar">
+        <!-- 1. Import Brightfield Images -->
+        <section class="panel" aria-label="Import microscopy images">
+          <div class="panel-head">
+            <h2>1. Import Brightfield Images</h2>
+            <span id="plateFormatBadge" class="badge badge-info mono">96-Well</span>
+          </div>
+
+          <div id="dropZone" class="dropzone" tabindex="0" role="button" aria-label="Drop brightfield SA-beta-gal images here">
+            <div class="dropzone-title">Drop 1 image, multi-well files, or plate folder</div>
+            <div class="dropzone-sub">TIFF (8/16-bit), PNG, JPG · Auto-maps <span class="mono">C2.jpg → C02</span>, <span class="mono">P24</span>, EVOS, ImageXpress &amp; multi-FOVs</div>
+          </div>
+
+          <input id="fileInputFiles" type="file" accept=".tif,.tiff,.png,.jpg,.jpeg,.bmp,.webp,image/*" multiple class="hidden" />
+          <input id="fileInputFolder" type="file" webkitdirectory directory multiple class="hidden" />
+          <input id="fileInputSession" type="file" accept=".json,application/json" class="hidden" />
+
+          <div class="upload-btn-row">
+            <button type="button" id="btnSelectFiles" class="btn btn-sm">Select Images…</button>
+            <button type="button" id="btnSelectFolder" class="btn btn-sm">Select Folder…</button>
+          </div>
+
+          <div id="loadStatusBox" class="load-status">
+            No images loaded yet. Drop an example image (e.g. <span class="mono">C2.jpg</span>) or click <strong>Demo 96-Well</strong> / <strong>Demo 384-Well</strong>.
+          </div>
+
+          <div id="unmatchedBox" class="load-status hidden"></div>
+
+          <div id="batchProgressWrap" class="progress-wrap hidden">
+            <div class="progress-track">
+              <div id="batchProgressFill" class="progress-fill"></div>
+            </div>
+            <div id="batchProgressLabel" class="progress-label mono">Analyzing…</div>
+          </div>
+        </section>
+
+        <!-- 2. Single-Cell & SA-β-Gal Parameters -->
+        <section class="panel" aria-label="Segmentation and blue staining parameters">
+          <div class="panel-head">
+            <h2>2. Single-Cell &amp; X-Gal Parameters</h2>
+            <button type="button" id="btnResetParams" class="btn btn-sm">Reset</button>
+          </div>
+
+          <div class="control-group">
+            <label class="control-label" for="stainModeSelect">
+              <span>Blue Chromogen Unmixing</span>
+            </label>
+            <select id="stainModeSelect">
+              <option value="beer_lambert">Beer–Lambert X-gal OD (Recommended)</option>
+              <option value="od_rb">Red–Blue OD Difference (OD_R − OD_B)</option>
+              <option value="wb_blue">White-Balanced Blue Excess (B − R)</option>
+            </select>
+          </div>
+
+          <div class="control-group">
+            <label class="control-label" for="bfModeSelect">
+              <span>Brightfield Cell Detection Mode</span>
+            </label>
+            <select id="bfModeSelect">
+              <option value="phase_brightfield">Phase-Contrast + Brightfield (All Cells)</option>
+              <option value="transmitted_dark">Transmitted Brightfield (Dark Cells)</option>
+              <option value="blue_only">SA-β-Gal Blue-Stained Cells Only</option>
+            </select>
+          </div>
+
+          <div class="control-group">
+            <label class="control-label" for="cellDiameterRange">
+              <span>Expected Cell Diameter</span>
+              <span id="cellDiameterVal" class="control-val">20 px</span>
+            </label>
+            <input id="cellDiameterRange" type="range" min="10" max="60" step="1" value="20" />
+          </div>
+
+          <div class="control-group">
+            <label class="control-label" for="cellSensRange">
+              <span>Brightfield Cell Sensitivity</span>
+              <span id="cellSensVal" class="control-val">0.50</span>
+            </label>
+            <input id="cellSensRange" type="range" min="0.10" max="0.90" step="0.02" value="0.50" />
+          </div>
+
+          <div class="control-group">
+            <label class="control-label" for="splitSensRange">
+              <span>Touching-Cell Watershed Split</span>
+              <span id="splitSensVal" class="control-val">0.52</span>
+            </label>
+            <input id="splitSensRange" type="range" min="0.10" max="0.90" step="0.02" value="0.52" />
+          </div>
+
+          <div class="control-group">
+            <label class="control-label" for="posMetricSelect">
+              <span>SA-β-Gal+ Classification Metric</span>
+            </label>
+            <select id="posMetricSelect">
+              <option value="mean_od">Mean Cell X-gal Blue OD (Standard)</option>
+              <option value="p90_od">Perinuclear P90 X-gal Blue OD</option>
+              <option value="blue_area_pct">% Cell Area Blue-Stained</option>
+            </select>
+          </div>
+
+          <div class="control-group">
+            <label class="control-label" for="posThresholdRange">
+              <span>SA-β-Gal+ Threshold (Live)</span>
+              <span id="posThresholdVal" class="control-val">0.22 OD</span>
+            </label>
+            <input id="posThresholdRange" type="range" min="0.04" max="0.90" step="0.01" value="0.22" />
+          </div>
+
+          <details class="advanced-box">
+            <summary>Advanced Morphometry &amp; Illumination</summary>
+            <div class="grid-2">
+              <div class="control-group">
+                <label class="control-label" for="minAreaInput"><span>Min Area (px²)</span></label>
+                <input id="minAreaInput" type="number" min="10" max="2000" step="2" value="38" />
+              </div>
+              <div class="control-group">
+                <label class="control-label" for="maxAreaInput"><span>Max Area (px²)</span></label>
+                <input id="maxAreaInput" type="number" min="200" max="80000" step="100" value="12000" />
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="control-group">
+                <label class="control-label" for="pixelBlueFloorInput"><span>Pixel Blue Floor</span></label>
+                <input id="pixelBlueFloorInput" type="number" min="0.03" max="0.80" step="0.01" value="0.14" />
+              </div>
+              <div class="control-group">
+                <label class="control-label" for="umPerPxInput"><span>Scale (µm / px)</span></label>
+                <input id="umPerPxInput" type="number" min="0" max="20" step="0.05" value="0" title="Leave 0 for pixel units" />
+              </div>
+            </div>
+            <label class="check-row">
+              <input id="flatFieldCheck" type="checkbox" checked />
+              <span>Flat-field illumination correction (well meniscus)</span>
+            </label>
+            <label class="check-row">
+              <input id="excludeBorderCheck" type="checkbox" />
+              <span>Exclude cells touching image border</span>
+            </label>
+          </details>
+
+          <div class="action-stack">
+            <button type="button" id="btnReanalyzeWell" class="btn btn-soft btn-block" disabled>Re-Segment Active Well</button>
+            <button type="button" id="btnAnalyzeAll" class="btn btn-primary btn-block" disabled>Analyze All Loaded Wells</button>
+          </div>
+        </section>
+
+        <!-- 3. Session Save / Restore -->
+        <section class="panel" aria-label="Session tools">
+          <div class="panel-head">
+            <h2>3. Session &amp; Quick Export</h2>
+          </div>
+          <div class="grid-2">
+            <button type="button" id="btnSaveSession" class="btn btn-sm" disabled>Save .json</button>
+            <button type="button" id="btnLoadSession" class="btn btn-sm">Load .json</button>
+          </div>
+          <div class="grid-2" style="margin-top: 6px;">
+            <button type="button" id="btnExportOverlayPng" class="btn btn-sm" disabled>Overlay PNG</button>
+            <button type="button" id="btnClearPlate" class="btn btn-sm btn-danger-soft">Clear Plate</button>
+          </div>
+        </section>
+      </aside>
+
+      <!-- ==================== RIGHT MAIN ANALYTICAL STAGE ==================== -->
+      <div class="main-stage">
+        <div class="tab-bar">
+          <div class="tab-list" role="tablist" aria-label="Workspace views">
+            <button type="button" id="tabMicroscope" class="tab-btn active" role="tab" aria-selected="true">Single-Cell Microscope</button>
+            <button type="button" id="tabPlate" class="tab-btn" role="tab" aria-selected="false">Plate Heatmap &amp; Map</button>
+            <button type="button" id="tabStats" class="tab-btn" role="tab" aria-selected="false">Group Stats, Z′ &amp; 4PL</button>
+            <button type="button" id="tabData" class="tab-btn" role="tab" aria-selected="false">Data Tables &amp; Export</button>
+          </div>
+
+          <div class="stage-well-picker">
+            <label for="activeWellSelect">Active Well:</label>
+            <select id="activeWellSelect" disabled>
+              <option value="">—</option>
+            </select>
+            <select id="activeFovSelect" class="hidden" aria-label="Field of view"></select>
+          </div>
+        </div>
+
+        <!-- Well KPI Strip -->
+        <section class="kpi-strip" aria-label="Active well summary metrics">
+          <div class="kpi-card">
+            <div class="kpi-label">Detected Single Cells</div>
+            <div id="kpiTotalCells" class="kpi-value">—</div>
+            <div id="kpiConfluency" class="kpi-sub">Confluency: —</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">% SA-β-Gal Positive</div>
+            <div id="kpiPctPos" class="kpi-value accent">—</div>
+            <div id="kpiPosNegCount" class="kpi-sub">Pos / Neg: —</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Mean Blue X-Gal OD</div>
+            <div id="kpiMeanOD" class="kpi-value">—</div>
+            <div id="kpiMeanPosOD" class="kpi-sub">Pos cells: —</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">H-Score (0–300)</div>
+            <div id="kpiHScore" class="kpi-value">—</div>
+            <div id="kpiGradeMix" class="kpi-sub">+ / ++ / +++: —</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Mean Integrated OD</div>
+            <div id="kpiIntOD" class="kpi-value">—</div>
+            <div id="kpiTotalIntOD" class="kpi-sub">Well total: —</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Senescent Hypertrophy</div>
+            <div id="kpiHypertrophy" class="kpi-value">—</div>
+            <div id="kpiAreaSub" class="kpi-sub">Pos / Neg area: —</div>
+          </div>
+        </section>
+
+        <!-- ==================== TAB 1: SINGLE-CELL MICROSCOPE ==================== -->
+        <section id="viewMicroscope">
+          <div class="microscope-card">
+            <div class="stage-toolbar">
+              <div class="stage-btn-group" role="group" aria-label="Overlay display mode">
+                <button type="button" id="btnOverlayOutlines" class="stage-btn active">Grade Outlines</button>
+                <button type="button" id="btnOverlayBicolor" class="stage-btn">Pos / Neg</button>
+                <button type="button" id="btnOverlayMask" class="stage-btn">Filled Masks</button>
+                <button type="button" id="btnOverlayHeatmap" class="stage-btn">X-gal Blue OD Map</button>
+                <button type="button" id="btnOverlayRaw" class="stage-btn">Raw Brightfield</button>
+              </div>
+
+              <div class="stage-btn-group" role="group" aria-label="Zoom controls">
+                <button type="button" id="btnZoomOut" class="stage-btn" title="Zoom out">−</button>
+                <button type="button" id="btnZoomFit" class="stage-btn">Fit</button>
+                <button type="button" id="btnZoom100" class="stage-btn">1:1</button>
+                <button type="button" id="btnZoomIn" class="stage-btn" title="Zoom in">+</button>
+              </div>
+            </div>
+
+            <div class="canvas-layout">
+              <div id="canvasViewport" class="canvas-viewport">
+                <canvas id="microscopeCanvas" width="640" height="420"></canvas>
+                <div id="canvasEmptyState" class="canvas-empty">
+                  <h3>Brightfield Single-Cell SA-β-Gal Stage</h3>
+                  <p>
+                    Drop your brightfield SA-β-gal plate image (e.g. <span class="mono">C2.jpg</span>) or an entire 96-well / 384-well folder on the left, or load a synthetic demo plate to inspect single-cell segmentation and blue X-gal intensity quantification.
+                  </p>
+                </div>
+                <div id="gradeLegend" class="grade-legend hidden">
+                  <span class="legend-item"><span class="swatch" style="background: #16a34a;"></span>Neg (−)</span>
+                  <span class="legend-item"><span class="swatch" style="background: #d97706;"></span>Weak (+)</span>
+                  <span class="legend-item"><span class="swatch" style="background: #ea580c;"></span>Mod (++)</span>
+                  <span class="legend-item"><span class="swatch" style="background: #dc2626;"></span>Strong (+++)</span>
+                </div>
+              </div>
+
+              <aside class="cell-inspector" aria-label="Selected single cell details">
+                <div class="inspector-title">
+                  <span id="inspCellHeading">Click a Cell to Inspect</span>
+                  <span id="inspGradePill" class="grade-pill hidden">Neg</span>
+                </div>
+
+                <div id="inspCellKv" class="inspector-kv">
+                  <span class="inspector-k">Mean X-gal OD</span><span id="inspMeanOD" class="inspector-v">—</span>
+                  <span class="inspector-k">Perinuclear P90 OD</span><span id="inspP90OD" class="inspector-v">—</span>
+                  <span class="inspector-k">Integrated OD</span><span id="inspIntOD" class="inspector-v">—</span>
+                  <span class="inspector-k">% Area Blue</span><span id="inspBluePct" class="inspector-v">—</span>
+                  <span class="inspector-k">Cell Area</span><span id="inspArea" class="inspector-v">—</span>
+                  <span class="inspector-k">Equiv. Diameter</span><span id="inspDiam" class="inspector-v">—</span>
+                  <span class="inspector-k">Circularity</span><span id="inspCirc" class="inspector-v">—</span>
+                  <span class="inspector-k">Mean RGB</span><span id="inspRGB" class="inspector-v">—</span>
+                </div>
+
+                <button type="button" id="btnToggleCellExclude" class="btn btn-sm btn-block" disabled>Exclude Selected Cell (QC)</button>
+
+                <div class="grade-bars" aria-label="Well histochemical grade breakdown">
+                  <div style="font-weight: 700; font-size: 11.5px; color: #cbd5e1;">Well SA-β-Gal Grade Breakdown</div>
+                  <div class="grade-bar-row">
+                    <span>Neg (−)</span>
+                    <div class="grade-bar-track"><div id="barGrade0" class="grade-bar-fill" style="width: 0%; background: #16a34a;"></div></div>
+                    <span id="txtGrade0" class="mono" style="text-align: right;">0%</span>
+                  </div>
+                  <div class="grade-bar-row">
+                    <span>Weak (+)</span>
+                    <div class="grade-bar-track"><div id="barGrade1" class="grade-bar-fill" style="width: 0%; background: #d97706;"></div></div>
+                    <span id="txtGrade1" class="mono" style="text-align: right;">0%</span>
+                  </div>
+                  <div class="grade-bar-row">
+                    <span>Mod (++)</span>
+                    <div class="grade-bar-track"><div id="barGrade2" class="grade-bar-fill" style="width: 0%; background: #ea580c;"></div></div>
+                    <span id="txtGrade2" class="mono" style="text-align: right;">0%</span>
+                  </div>
+                  <div class="grade-bar-row">
+                    <span>Strong (+++)</span>
+                    <div class="grade-bar-track"><div id="barGrade3" class="grade-bar-fill" style="width: 0%; background: #dc2626;"></div></div>
+                    <span id="txtGrade3" class="mono" style="text-align: right;">0%</span>
+                  </div>
+                </div>
+
+                <div style="font-size: 11px; color: #94a3b8; margin-top: auto;">
+                  Tip: Scroll wheel to zoom, drag to pan, click any cell contour or scatter dot to inspect.
+                </div>
+              </aside>
+            </div>
+          </div>
+
+          <div class="charts-grid" style="margin-top: 12px;">
+            <div class="chart-card">
+              <h3>
+                <span>Single-Cell SA-β-Gal Blue Intensity Distribution</span>
+                <span id="histSubtitle" class="panel-note mono"></span>
+              </h3>
+              <div id="cellHistogramContainer"></div>
+            </div>
+            <div class="chart-card">
+              <h3>
+                <span>Single-Cell Area vs. SA-β-Gal Blue Intensity</span>
+                <span class="panel-note">Click dot to highlight cell</span>
+              </h3>
+              <div id="cellScatterContainer"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== TAB 2: 96 / 384-WELL PLATE HEATMAP & DESIGNER ==================== -->
+        <section id="viewPlate" class="panel hidden">
+          <div class="plate-toolbar">
+            <div>
+              <h2 id="plateTitleHeading" style="margin: 0; font-size: 14.5px;">96-Well Plate Heatmap &amp; Condition Map</h2>
+              <div class="panel-note">Click a well to inspect its single cells, or switch to <strong>Select / Assign Mode</strong> to drag-select wells and assign groups, controls, and doses.</div>
+            </div>
+
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <select id="plateMetricSelect" aria-label="Heatmap metric" style="width: auto;">
+                <option value="pctPositive">% SA-β-Gal Positive</option>
+                <option value="meanBlueIntensityAll">Mean Blue X-gal OD (All)</option>
+                <option value="meanBlueIntensityPos">Mean Blue X-gal OD (Pos)</option>
+                <option value="hScore">H-Score (0–300)</option>
+                <option value="meanIntegratedOD">Mean Integrated OD</option>
+                <option value="totalCells">Total Single Cells</option>
+                <option value="hypertrophyRatio">Hypertrophy Ratio (Pos/Neg Area)</option>
+              </select>
+
+              <div class="format-switch" role="group" aria-label="Plate interaction mode">
+                <button type="button" id="btnPlateInspectMode" class="fmt-btn active">Inspect Well</button>
+                <button type="button" id="btnPlateAssignMode" class="fmt-btn">Select / Assign</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="plateDesignerBar" class="plate-designer-bar">
+            <div>
+              <label class="control-label" for="assignGroupInput"><span>Condition / Group Name</span></label>
+              <input id="assignGroupInput" type="text" placeholder="e.g. Dox 100 nM, Young Ctrl" />
+            </div>
+            <div>
+              <label class="control-label" for="assignRoleSelect"><span>Well Role</span></label>
+              <select id="assignRoleSelect">
+                <option value="sample">Treatment / Sample</option>
+                <option value="neg_ctrl">Negative Control (Young / DMSO)</option>
+                <option value="pos_ctrl">Positive Control (Senescent)</option>
+                <option value="blank">Blank / Empty</option>
+              </select>
+            </div>
+            <div>
+              <label class="control-label" for="assignDoseInput"><span>Dose (opt.)</span></label>
+              <input id="assignDoseInput" type="number" step="any" placeholder="100" />
+            </div>
+            <div>
+              <label class="control-label" for="assignUnitSelect"><span>Unit</span></label>
+              <select id="assignUnitSelect">
+                <option value="nM">nM</option>
+                <option value="µM">µM</option>
+                <option value="ng/mL">ng/mL</option>
+                <option value="µg/mL">µg/mL</option>
+                <option value="Gy">Gy</option>
+                <option value="Passage">Passage</option>
+              </select>
+            </div>
+            <button type="button" id="btnApplyWellAssign" class="btn btn-primary btn-sm">Apply to Selected (<span id="selectedWellCount">0</span>)</button>
+            <button type="button" id="btnToggleExcludeSelected" class="btn btn-sm btn-danger-soft">Exclude / Include</button>
+          </div>
+
+          <div class="plate-scroll">
+            <div id="plateGridContainer" class="plate-grid"></div>
+          </div>
+
+          <div class="heatmap-scale">
+            <span id="heatmapMinLabel" class="mono">0</span>
+            <div class="heatmap-bar"></div>
+            <span id="heatmapMaxLabel" class="mono">100%</span>
+            <span style="margin-left: auto;" id="plateCoverageNote" class="mono">0 wells analyzed</span>
+          </div>
+        </section>
+
+        <!-- ==================== TAB 3: GROUP STATS, HTS Z' QC & 4PL ==================== -->
+        <section id="viewStats" class="hidden">
+          <div class="panel" style="margin-bottom: 12px;">
+            <div class="plate-toolbar" style="margin-bottom: 10px;">
+              <div>
+                <h2 style="margin: 0; font-size: 14.5px;">Plate Assay QC (Z′-Factor), Replicate Statistics &amp; 4PL Dose-Response</h2>
+                <div class="panel-note">Two-sample Welch’s t-test vs. control group · HTS Z′-factor &amp; SSMD from Neg/Pos Control wells</div>
+              </div>
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <select id="statsMetricSelect" aria-label="Statistical metric" style="width: auto;">
+                  <option value="pctPositive">% SA-β-Gal Positive (%)</option>
+                  <option value="meanBlueIntensityAll">Mean Blue X-gal OD (All Cells)</option>
+                  <option value="meanBlueIntensityPos">Mean Blue X-gal OD (Pos Cells)</option>
+                  <option value="hScore">H-Score (0–300)</option>
+                  <option value="meanIntegratedOD">Mean Integrated OD</option>
+                  <option value="meanCellAreaAll">Mean Cell Area (px²)</option>
+                </select>
+                <select id="statsControlSelect" aria-label="Reference control group" style="width: auto;">
+                  <option value="">Auto Control</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="qc-banner">
+              <div class="qc-tile">
+                <div class="k">Z′-Factor (HTS QC)</div>
+                <div id="qcZPrime" class="v">—</div>
+                <div id="qcZPrimeSub" class="s">Assign Pos &amp; Neg Ctrls</div>
+              </div>
+              <div class="qc-tile">
+                <div class="k">Signal / Background</div>
+                <div id="qcSBRatio" class="v">—</div>
+                <div id="qcSBSub" class="s">Pos Ctrl / Neg Ctrl</div>
+              </div>
+              <div class="qc-tile">
+                <div class="k">SSMD</div>
+                <div id="qcSSMD" class="v">—</div>
+                <div class="s">Strictly Standardized Mean Diff.</div>
+              </div>
+              <div class="qc-tile">
+                <div class="k">4PL Potency (EC50 / IC50)</div>
+                <div id="qcEC50" class="v">—</div>
+                <div id="qcEC50Sub" class="s">Assign ≥ 4 doses in Plate Map</div>
+              </div>
+            </div>
+
+            <div class="charts-grid">
+              <div class="chart-card">
+                <h3><span>Group Comparison (Mean ± SD &amp; Replicates)</span><span class="panel-note">Welch’s t-test vs. Ctrl</span></h3>
+                <div id="groupBarContainer"></div>
+              </div>
+              <div class="chart-card">
+                <h3><span>Semi-Log 4PL Dose-Response Curve</span><span class="panel-note">EC50 Induction / IC50 Senolytic</span></h3>
+                <div id="doseCurveContainer"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Group Summary Table</h2>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Group</th>
+                    <th>Role</th>
+                    <th>Dose</th>
+                    <th>N</th>
+                    <th>Mean</th>
+                    <th>SD</th>
+                    <th>SEM</th>
+                    <th>CV%</th>
+                    <th>Median</th>
+                    <th>Welch p-value</th>
+                    <th>Sig.</th>
+                  </tr>
+                </thead>
+                <tbody id="groupStatsTbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== TAB 4: DATA TABLES & EXPORTS ==================== -->
+        <section id="viewData" class="hidden">
+          <div class="panel" style="margin-bottom: 12px;">
+            <div class="panel-head">
+              <h2>Well-Level Quantification Summary</h2>
+              <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                <button type="button" id="btnExportXlsxData" class="btn btn-primary btn-sm" disabled>Download 4-Sheet .xlsx</button>
+                <button type="button" id="btnExportWellCsv" class="btn btn-sm" disabled>Well Summary .csv</button>
+                <button type="button" id="btnExportCellCsv" class="btn btn-sm" disabled>All Single Cells .csv</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Well</th>
+                    <th>Group</th>
+                    <th>Role</th>
+                    <th>Dose</th>
+                    <th>FOVs</th>
+                    <th>Total Cells</th>
+                    <th>Pos Cells</th>
+                    <th>% SA-β-Gal+</th>
+                    <th>H-Score</th>
+                    <th>Mean Blue OD</th>
+                    <th>Pos Blue OD</th>
+                    <th>Mean IOD</th>
+                    <th>Area Pos / Neg</th>
+                    <th>Hypertrophy</th>
+                    <th>QC</th>
+                  </tr>
+                </thead>
+                <tbody id="wellSummaryTbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2 id="singleCellTableHeading">Single-Cell Measurements (Active Well)</h2>
+              <span id="singleCellTableCount" class="panel-note mono">0 cells</span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Cell #</th>
+                    <th>Grade</th>
+                    <th>Mean X-gal OD</th>
+                    <th>Median OD</th>
+                    <th>P90 OD</th>
+                    <th>Integrated OD</th>
+                    <th>% Blue Area</th>
+                    <th>Area (px²)</th>
+                    <th>Diam (px)</th>
+                    <th>Circularity</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="singleCellTbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  </body>
+</html>

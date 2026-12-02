@@ -1,0 +1,9 @@
+{
+  "name": "senescence-betagal-analyzer",
+  "version": "1.0.0",
+  "description": "SeneQuant — Zero-install pure-browser 96-well & 384-well brightfield single-cell Senescence beta-Galactosidase (SA-β-gal) analyzer",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}
