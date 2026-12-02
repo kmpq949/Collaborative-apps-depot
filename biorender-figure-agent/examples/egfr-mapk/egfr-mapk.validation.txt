@@ -1,0 +1,6 @@
+  · I116 "MEK1/2" has no official gene symbol; add symbol= to make the identity unambiguous.
+  · I116 "ERK1/2" has no official gene symbol; add symbol= to make the identity unambiguous.
+  · I116 "ERK1/2" has no official gene symbol; add symbol= to make the identity unambiguous.
+
+  0 error(s), 0 warning(s), 3 note(s) — PUBLICATION-READY SPEC
+  Typography: Labels print at 9.9 pt at 183 mm width (minimum 5 pt).

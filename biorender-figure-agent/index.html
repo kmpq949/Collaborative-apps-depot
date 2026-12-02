@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PathwayForge — BioRender Figure Agent</title>
+    <meta
+      name="description"
+      content="Evidence-gated, deterministic pathway & workflow figure builder that compiles precise BioRender prompts, figure legends and audit checklists."
+    />
+    <link rel="stylesheet" href="css/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true">
+          <rect x="2" y="2" width="28" height="28" rx="7" fill="#0072B2" />
+          <circle cx="10" cy="10" r="3.2" fill="#FCE6C4" />
+          <rect x="17" y="7" width="8" height="6" rx="2" fill="#D8F0E6" />
+          <rect x="7" y="19" width="8" height="6" rx="2" fill="#D8F0E6" />
+          <path d="M18 23h6" stroke="#fff" stroke-width="2" />
+          <path d="M12 12.5 L11 18" stroke="#fff" stroke-width="1.8" />
+          <path d="M21 13 L21 21" stroke="#fff" stroke-width="1.8" />
+          <path d="M18.5 21 h5" stroke="#fff" stroke-width="2" />
+        </svg>
+        <div>
+          <h1>PathwayForge</h1>
+          <p>Evidence-gated BioRender figure agent</p>
+        </div>
+      </div>
+      <div class="controls">
+        <label>Journal
+          <select id="journal"></select>
+        </label>
+        <label>Font
+          <input id="fontSize" type="number" min="8" max="24" step="1" value="13" />
+        </label>
+        <label class="chk"><input id="showLegend" type="checkbox" checked /> Key</label>
+        <label class="chk"><input id="showTitle" type="checkbox" /> Title</label>
+        <button id="themeBtn" class="ghost" title="Toggle dark / light interface">◐</button>
+        <a class="ghost btnlink" href="../index.html" title="Back to Lab Apps Hub">Hub</a>
+      </div>
+    </header>
+
+    <main class="layout">
+      <!-- ============== LEFT: specification ============== -->
+      <section class="panel left" aria-label="Specification">
+        <div class="panel-head">
+          <h2>1 · Specification</h2>
+          <div class="row">
+            <select id="presetSelect" aria-label="Curated templates"></select>
+            <button id="loadPreset">Load</button>
+          </div>
+          <div class="row">
+            <button id="newPathway" class="ghost">New pathway</button>
+            <button id="newWorkflow" class="ghost">New workflow</button>
+            <button id="importBtn" class="ghost">Import…</button>
+            <input id="importFile" type="file" accept=".pf,.txt,.json" hidden />
+          </div>
+        </div>
+        <textarea id="editor" spellcheck="false" aria-label="Pathway specification (DSL)"></textarea>
+        <ul id="parseErrors" class="issues compact"></ul>
+
+        <details class="quick">
+          <summary>Quick add</summary>
+          <form id="addNode" class="grid2">
+            <input name="id" placeholder="id (e.g. AKT)" required />
+            <input name="label" placeholder="label (e.g. AKT)" />
+            <select name="type" id="addNodeType"></select>
+            <select name="compartment" id="addNodeComp"></select>
+            <input name="symbol" placeholder="gene symbol (HGNC)" />
+            <button type="submit">+ Component</button>
+          </form>
+          <form id="addEdge" class="grid2">
+            <select name="source" id="addEdgeSrc"></select>
+            <select name="op" id="addEdgeOp"></select>
+            <select name="target" id="addEdgeTgt"></select>
+            <input name="label" placeholder="arrow label (optional)" />
+            <input name="evidence" placeholder="PMID:12345678, DOI:10…" class="span2" />
+            <button type="submit" class="span2">+ Interaction</button>
+          </form>
+        </details>
+
+        <details class="quick">
+          <summary>Syntax reference</summary>
+          <pre class="cheat">title: My pathway        type: pathway | workflow
+species: human           journal: nature-double
+node ID type @compartment "Label" symbol=HGNC note=free_text
+ref PMID:123 = Full reference text
+
+A -&gt; B   activation        A -| B   inhibition
+A -p&gt; B  phosphorylation   A -u&gt; B  ubiquitination
+A -t&gt; G  transcription     A -c&gt; B  conversion
+A =&gt; A2  translocation     A ..&gt; B  indirect
+A -- B   binding           [PMID:…, DOI:…, Reactome:R-HSA-…]</pre>
+          <div id="vocab" class="vocab"></div>
+        </details>
+      </section>
+
+      <!-- ============== CENTER: figure ============== -->
+      <section class="panel center" aria-label="Figure preview">
+        <div class="panel-head row between">
+          <h2>2 · Deterministic figure</h2>
+          <div class="row">
+            <span id="status" class="badge">—</span>
+            <button id="zoomOut" class="ghost" title="Zoom out">−</button>
+            <button id="zoomFit" class="ghost" title="Fit">Fit</button>
+            <button id="zoomIn" class="ghost" title="Zoom in">+</button>
+            <button id="resetPos" class="ghost" title="Discard manual positions">Re-layout</button>
+          </div>
+        </div>
+        <div id="canvasWrap" class="canvas-wrap">
+          <div id="canvas" class="canvas"></div>
+        </div>
+        <p class="hint">Drag components to fine-tune. Click a component to jump to its line. A red <b>?</b> marks an interaction with no citation.</p>
+      </section>
+
+      <!-- ============== RIGHT: outputs ============== -->
+      <section class="panel right" aria-label="Outputs">
+        <nav class="tabs" role="tablist">
+          <button role="tab" data-tab="validate" class="active">Validate</button>
+          <button role="tab" data-tab="biorender">BioRender</button>
+          <button role="tab" data-tab="legend">Legend</button>
+          <button role="tab" data-tab="audit">Audit</button>
+          <button role="tab" data-tab="export">Export</button>
+        </nav>
+
+        <div class="tab" id="tab-validate">
+          <div id="readiness" class="readiness"></div>
+          <div id="typo" class="typo"></div>
+          <ul id="issues" class="issues"></ul>
+          <button id="verifyPmids" class="ghost">Verify PMIDs online (NCBI)</button>
+          <ul id="pmidResults" class="issues compact"></ul>
+        </div>
+
+        <div class="tab hidden" id="tab-biorender">
+          <p class="small">
+            Compiled mechanically from the validated specification. Every component and arrow is enumerated, labels are exact,
+            and uncited interactions are excluded. Paste into BioRender's AI figure generator, or let the Claude agent send it for
+            you (<code>/biorender-figure</code>).
+          </p>
+          <label class="chk"><input id="includeUncited" type="checkbox" /> Include uncited interactions (not recommended)</label>
+          <div class="row">
+            <button id="copyPrompt">Copy prompt</button>
+            <button id="downloadPrompt" class="ghost">Download .txt</button>
+            <a class="ghost btnlink" href="https://app.biorender.com/" target="_blank" rel="noopener">Open BioRender ↗</a>
+          </div>
+          <div id="promptStats" class="small"></div>
+          <textarea id="prompt" readonly class="out"></textarea>
+        </div>
+
+        <div class="tab hidden" id="tab-legend">
+          <div class="row">
+            <label>Figure #<input id="figNo" type="number" min="1" value="1" style="width: 4em" /></label>
+          </div>
+          <label class="block">BioRender citation (from your figure's publication licence)
+            <input id="brCitation" placeholder="Created in BioRender. Author, A. (2026) https://BioRender.com/abc123" />
+          </label>
+          <div class="row"><button id="copyLegend">Copy legend + references</button></div>
+          <div id="legendOut" class="legend-out"></div>
+        </div>
+
+        <div class="tab hidden" id="tab-audit">
+          <p class="small">After BioRender returns a figure, tick each item <em>only</em> after checking it against the specification.</p>
+          <label class="block">BioRender figure link
+            <input id="brUrl" placeholder="https://app.biorender.com/illustrations/…" />
+          </label>
+          <div id="auditProgress" class="progress"><span></span></div>
+          <div id="auditList"></div>
+          <div class="row">
+            <button id="exportAudit">Export audit report (.md)</button>
+            <button id="clearAudit" class="ghost">Clear ticks</button>
+          </div>
+        </div>
+
+        <div class="tab hidden" id="tab-export">
+          <div class="export-grid">
+            <button data-export="svg">SVG (vector, editable)</button>
+            <button data-export="png300">PNG · 300 dpi</button>
+            <button data-export="png600">PNG · 600 dpi</button>
+            <button data-export="tif300">TIFF · 300 dpi</button>
+            <button data-export="tif600">TIFF · 600 dpi</button>
+            <button data-export="pdf">PDF (print)</button>
+            <button data-export="json" class="ghost">Spec · JSON</button>
+            <button data-export="dsl" class="ghost">Spec · .pf</button>
+          </div>
+          <p class="small" id="exportInfo"></p>
+          <p class="small">
+            Files are produced locally in your browser; nothing is uploaded. The SVG can be imported into BioRender, Illustrator,
+            Inkscape or PowerPoint as an exact, editable reference layout.
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <script defer src="js/spec.js"></script>
+    <script defer src="js/validator.js"></script>
+    <script defer src="js/layout.js"></script>
+    <script defer src="js/renderer.js"></script>
+    <script defer src="js/prompt-compiler.js"></script>
+    <script defer src="js/presets.js"></script>
+    <script defer src="js/exporter.js"></script>
+    <script defer src="js/app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,253 @@
+{
+  "meta": {
+    "title": "EGFR–RAS–MAPK signalling",
+    "type": "pathway",
+    "species": "human",
+    "cellType": "",
+    "journal": "nature-double",
+    "description": "Ligand-activated EGFR signals through GRB2–SOS1 and KRAS to the RAF–MEK–ERK kinase cascade; nuclear ERK1/2 phosphorylates ELK1 to induce immediate-early genes."
+  },
+  "compartments": [
+    "extracellular",
+    "membrane",
+    "cytoplasm",
+    "nucleus",
+    "outcome"
+  ],
+  "nodes": [
+    {
+      "id": "EGF",
+      "label": "EGF",
+      "type": "ligand",
+      "compartment": "extracellular",
+      "symbol": "EGF"
+    },
+    {
+      "id": "EGFR",
+      "label": "EGFR",
+      "type": "receptor",
+      "compartment": "membrane",
+      "symbol": "EGFR"
+    },
+    {
+      "id": "GEFITINIB",
+      "label": "Gefitinib",
+      "type": "drug",
+      "compartment": "cytoplasm"
+    },
+    {
+      "id": "GRB2",
+      "label": "GRB2",
+      "type": "adaptor",
+      "compartment": "cytoplasm",
+      "symbol": "GRB2"
+    },
+    {
+      "id": "SOS1",
+      "label": "SOS1",
+      "type": "protein",
+      "compartment": "cytoplasm",
+      "symbol": "SOS1"
+    },
+    {
+      "id": "KRAS",
+      "label": "KRAS-GTP",
+      "type": "gtpase",
+      "compartment": "cytoplasm",
+      "symbol": "KRAS",
+      "note": "membrane-anchored"
+    },
+    {
+      "id": "BRAF",
+      "label": "BRAF",
+      "type": "kinase",
+      "compartment": "cytoplasm",
+      "symbol": "BRAF"
+    },
+    {
+      "id": "MEK",
+      "label": "MEK1/2",
+      "type": "kinase",
+      "compartment": "cytoplasm",
+      "note": "MAP2K1/MAP2K2"
+    },
+    {
+      "id": "TRAMETINIB",
+      "label": "Trametinib",
+      "type": "drug",
+      "compartment": "cytoplasm"
+    },
+    {
+      "id": "ERK",
+      "label": "ERK1/2",
+      "type": "kinase",
+      "compartment": "cytoplasm",
+      "note": "MAPK3/MAPK1"
+    },
+    {
+      "id": "ERK_N",
+      "label": "ERK1/2",
+      "type": "kinase",
+      "compartment": "nucleus",
+      "note": "MAPK3/MAPK1"
+    },
+    {
+      "id": "ELK1",
+      "label": "ELK1",
+      "type": "tf",
+      "compartment": "nucleus",
+      "symbol": "ELK1"
+    },
+    {
+      "id": "FOS",
+      "label": "FOS",
+      "type": "gene",
+      "compartment": "nucleus",
+      "symbol": "FOS"
+    },
+    {
+      "id": "PROLIF",
+      "label": "Proliferation",
+      "type": "process",
+      "compartment": "outcome"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "EGF",
+      "target": "EGFR",
+      "type": "activation",
+      "label": "binding, dimerization",
+      "evidence": [
+        "PMID:20602996"
+      ]
+    },
+    {
+      "id": "e2",
+      "source": "EGFR",
+      "target": "GRB2",
+      "type": "activation",
+      "label": "pTyr recruitment",
+      "evidence": [
+        "PMID:20602996"
+      ]
+    },
+    {
+      "id": "e3",
+      "source": "GRB2",
+      "target": "SOS1",
+      "type": "binding",
+      "label": "",
+      "evidence": [
+        "PMID:20602996"
+      ]
+    },
+    {
+      "id": "e4",
+      "source": "SOS1",
+      "target": "KRAS",
+      "type": "activation",
+      "label": "GDP→GTP exchange",
+      "evidence": [
+        "PMID:32576977"
+      ]
+    },
+    {
+      "id": "e5",
+      "source": "KRAS",
+      "target": "BRAF",
+      "type": "activation",
+      "label": "",
+      "evidence": [
+        "PMID:32576977"
+      ]
+    },
+    {
+      "id": "e6",
+      "source": "BRAF",
+      "target": "MEK",
+      "type": "phosphorylation",
+      "label": "",
+      "evidence": [
+        "PMID:32576977"
+      ]
+    },
+    {
+      "id": "e7",
+      "source": "MEK",
+      "target": "ERK",
+      "type": "phosphorylation",
+      "label": "",
+      "evidence": [
+        "PMID:32576977"
+      ]
+    },
+    {
+      "id": "e8",
+      "source": "ERK",
+      "target": "ERK_N",
+      "type": "translocation",
+      "label": "",
+      "evidence": [
+        "PMID:32576977"
+      ]
+    },
+    {
+      "id": "e9",
+      "source": "ERK_N",
+      "target": "ELK1",
+      "type": "phosphorylation",
+      "label": "",
+      "evidence": [
+        "PMID:32576977"
+      ]
+    },
+    {
+      "id": "e10",
+      "source": "ELK1",
+      "target": "FOS",
+      "type": "transcription",
+      "label": "",
+      "evidence": [
+        "PMID:32576977"
+      ]
+    },
+    {
+      "id": "e11",
+      "source": "FOS",
+      "target": "PROLIF",
+      "type": "indirect",
+      "label": "",
+      "evidence": [
+        "PMID:32576977"
+      ]
+    },
+    {
+      "id": "e12",
+      "source": "GEFITINIB",
+      "target": "EGFR",
+      "type": "inhibition",
+      "label": "",
+      "evidence": [
+        "PMID:15118073"
+      ]
+    },
+    {
+      "id": "e13",
+      "source": "TRAMETINIB",
+      "target": "MEK",
+      "type": "inhibition",
+      "label": "",
+      "evidence": [
+        "PMID:22663011"
+      ]
+    }
+  ],
+  "references": {
+    "PMID:20602996": "Lemmon MA, Schlessinger J. Cell signaling by receptor tyrosine kinases. Cell. 2010;141(7):1117-34. doi:10.1016/j.cell.2010.06.011. PMID:20602996.",
+    "PMID:32576977": "Lavoie H, Gagnon J, Therrien M. ERK signalling: a master regulator of cell behaviour, life and fate. Nat Rev Mol Cell Biol. 2020;21(10):607-632. doi:10.1038/s41580-020-0255-7. PMID:32576977.",
+    "PMID:15118073": "Lynch TJ, et al. Activating mutations in the epidermal growth factor receptor underlying responsiveness of non-small-cell lung cancer to gefitinib. N Engl J Med. 2004;350(21):2129-39. doi:10.1056/NEJMoa040938. PMID:15118073.",
+    "PMID:22663011": "Flaherty KT, et al. Improved survival with MEK inhibition in BRAF-mutated melanoma. N Engl J Med. 2012;367(2):107-14. doi:10.1056/NEJMoa1203421. PMID:22663011."
+  }
+}
