@@ -1,0 +1,516 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OncoLab Studio — Cell Cycle &amp; Apoptosis Profiler</title>
+    <link rel="stylesheet" href="css/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">OL</div>
+        <div>
+          <div class="brand-title">OncoLab Studio — Cell Cycle &amp; Apoptosis Profiler</div>
+          <div class="brand-sub">v1.0 Browser Edition • Zero-Install Client-Side High-Content Screening Analysis</div>
+        </div>
+        <span class="ruo-pill">Research Use Only</span>
+      </div>
+      <div class="topbar-right">
+        <span id="datasetBadge" class="dataset-badge">No dataset loaded</span>
+        <a class="hub-back" href="../index.html">← Lab Apps Hub</a>
+        <button id="btnDarkMode" type="button" class="btn btn-secondary btn-sm">Dark Mode</button>
+      </div>
+    </header>
+
+    <nav class="stepper" role="tablist" aria-label="Analysis Workflow">
+      <button type="button" class="tab-btn active" data-tab="import">1. Import &amp; Marker Map</button>
+      <button type="button" class="tab-btn" data-tab="platemap">2. Plate Map Designer</button>
+      <button type="button" class="tab-btn" data-tab="qc">3. QC &amp; DNA Calibration</button>
+      <button type="button" class="tab-btn" data-tab="gating">4. Thresholds &amp; Classification</button>
+      <button type="button" class="tab-btn" data-tab="plate">5. Plate Viewer &amp; Populations</button>
+      <button type="button" class="tab-btn" data-tab="pharmacology">6. Pharmacology (4PL / GR50)</button>
+      <button type="button" class="tab-btn" data-tab="organoids">7. 3D Organoids</button>
+      <button type="button" class="tab-btn" data-tab="brief">8. Scientific Brief &amp; Export</button>
+    </nav>
+
+    <main class="container">
+      <div class="banner-ruo">
+        <strong>Research Use Only (RUO) &amp; 100% Privacy-by-Design:</strong>
+        All Harmony TXT parsing, reference-well DNA calibration, cell-cycle/apoptosis classification, 4PL dose-response fitting, and Excel/CSV/SVG exports run strictly inside your browser memory with zero server uploads and zero external CDN calls.
+      </div>
+
+      <!-- 1. IMPORT & MARKER MAPPING -->
+      <section id="panel-import" class="panel active">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Native Harmony TXT / TSV / CSV Import Engine</h2>
+              <p class="muted">
+                Supports Revvity/PerkinElmer Operetta Harmony <em>Evaluation Results per Well and Object (Tab-separated Text)</em>, TSV, and CSV. Preserves malformed/incomplete rows without silently dropping records.
+              </p>
+            </div>
+            <div class="btn-row">
+              <button id="btnDemo96" type="button" class="btn btn-primary">Load 96-Well 2D Demo (~11.5k cells)</button>
+              <button id="btnDemo3D" type="button" class="btn btn-secondary">Load 3D Organoid PDO Demo</button>
+              <label class="btn btn-secondary">
+                Import Harmony TXT / CSV
+                <input id="fileHarmonyInput" type="file" accept=".txt,.tsv,.csv" class="hidden" />
+              </label>
+              <label class="btn btn-secondary">
+                Restore Session (.json)
+                <input id="fileSessionInput" type="file" accept=".json" class="hidden" />
+              </label>
+            </div>
+          </div>
+
+          <div id="importStatus" class="banner-ok hidden"></div>
+          <div id="importWarnings" class="banner-ruo hidden" style="margin-top:10px;"></div>
+
+          <div id="importKpis" class="grid-4" style="margin-top:12px;">
+            <div class="kpi"><div class="kpi-lbl">Detected Cells</div><div id="kpiTotalCells" class="kpi-val">—</div></div>
+            <div class="kpi"><div class="kpi-lbl">Plate Format</div><div id="kpiPlateFmt" class="kpi-val">—</div></div>
+            <div class="kpi"><div class="kpi-lbl">Data Level</div><div id="kpiDataLevel" class="kpi-val">—</div></div>
+            <div class="kpi"><div class="kpi-lbl">DNA Strategy</div><div id="kpiDnaStrategy" class="kpi-val">—</div></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Interactive Marker &amp; Feature Mapping</h2>
+              <p class="muted">
+                Integrated nuclear DAPI intensity (Sum) is strictly preferred for DNA content. Mean DAPI is never used alone by default and is never multiplied by µm² area without pixel calibration.
+              </p>
+            </div>
+            <div class="btn-row">
+              <button id="btnValidateMapping" type="button" class="btn btn-primary">Validate Mapping &amp; Run Pipeline →</button>
+            </div>
+          </div>
+
+          <div id="mappingAlert" class="hidden" style="margin-bottom:12px;"></div>
+
+          <div class="grid-4">
+            <div><label class="field-lbl" for="mapDapiSum">DAPI Integrated Sum (Preferred)</label><select id="mapDapiSum"></select></div>
+            <div><label class="field-lbl" for="mapDapiMean">DAPI Mean (Optional)</label><select id="mapDapiMean"></select></div>
+            <div><label class="field-lbl" for="mapEdu">EdU Intensity (S Phase)</label><select id="mapEdu"></select></div>
+            <div><label class="field-lbl" for="mapPh3">Phospho-H3 Intensity (Mitosis)</label><select id="mapPh3"></select></div>
+            <div><label class="field-lbl" for="mapCc3">Cleaved Caspase-3 (Apoptosis)</label><select id="mapCc3"></select></div>
+            <div><label class="field-lbl" for="mapArea">Nuclear Area (QC Morphology)</label><select id="mapArea"></select></div>
+            <div>
+              <label class="field-lbl" for="mapAreaUnit">Nuclear Area Unit</label>
+              <select id="mapAreaUnit">
+                <option value="px">Pixels (px²)</option>
+                <option value="um2">Square Micrometers (µm²)</option>
+              </select>
+            </div>
+            <div><label class="field-lbl" for="mapCirc">Nuclear Roundness / Circularity</label><select id="mapCirc"></select></div>
+            <div><label class="field-lbl" for="mapWell">Well ID Column</label><select id="mapWell"></select></div>
+            <div><label class="field-lbl" for="mapRow">Row Coordinate</label><select id="mapRow"></select></div>
+            <div><label class="field-lbl" for="mapCol">Column Coordinate</label><select id="mapCol"></select></div>
+            <div><label class="field-lbl" for="mapOrg">Organoid ID (Optional 3D)</label><select id="mapOrg"></select></div>
+            <div><label class="field-lbl" for="mapX">X Position (Optional 3D)</label><select id="mapX"></select></div>
+            <div><label class="field-lbl" for="mapY">Y Position (Optional 3D)</label><select id="mapY"></select></div>
+            <div><label class="field-lbl" for="mapZ">Z Position / Depth (Optional 3D)</label><select id="mapZ"></select></div>
+            <div>
+              <label class="field-lbl" for="selPlateFormat">Plate Format Override</label>
+              <select id="selPlateFormat">
+                <option value="96">96-Well (8 × 12)</option>
+                <option value="384">384-Well (16 × 24)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="btn-row" style="margin-top:12px; font-size:12px;">
+            <label><input id="chkReconstructPx" type="checkbox" /> Reconstruct DNA from Mean DAPI × px² Area (only if Sum unavailable)</label>
+            <label><input id="chkAllowMeanDapi" type="checkbox" /> Acknowledge warning &amp; allow Mean DAPI fallback</label>
+            <label><input id="chk3dProj" type="checkbox" /> Flag 3D maximum-intensity projection warning</label>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. PLATE MAP DESIGNER -->
+      <section id="panel-platemap" class="panel">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Interactive 96-Well &amp; 384-Well Plate Map Designer</h2>
+              <p class="muted">Click wells, Shift-click rectangular ranges, or click Row/Column headers to assign compounds, doses, cell lines, and reference control types.</p>
+            </div>
+            <div class="btn-row">
+              <label class="btn btn-secondary btn-sm">
+                Import Plate Map CSV
+                <input id="filePlateMapInput" type="file" accept=".csv,.tsv,.txt" class="hidden" />
+              </label>
+              <button id="btnExportPlateMap" type="button" class="btn btn-secondary btn-sm">Export Plate Map CSV</button>
+              <button id="btnClearSelection" type="button" class="btn btn-secondary btn-sm">Clear Selection</button>
+            </div>
+          </div>
+
+          <div class="grid-4" style="margin-bottom:12px;">
+            <div><label class="field-lbl" for="pmCellLine">Cell Line / Organoid Model</label><input id="pmCellLine" class="input" value="HCT116" /></div>
+            <div><label class="field-lbl" for="pmCompound">Compound / Treatment</label><input id="pmCompound" class="input" placeholder="e.g., Palbociclib" /></div>
+            <div><label class="field-lbl" for="pmConc">Concentration</label><input id="pmConc" type="number" step="any" class="input" placeholder="e.g., 0.1" /></div>
+            <div>
+              <label class="field-lbl" for="pmUnit">Unit</label>
+              <select id="pmUnit">
+                <option value="uM">µM</option>
+                <option value="nM">nM</option>
+                <option value="mM">mM</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-lbl" for="pmRole">Control / Well Role</label>
+              <select id="pmRole">
+                <option value="treatment">Treatment</option>
+                <option value="vehicle">Vehicle / DMSO (DNA Reference)</option>
+                <option value="untreated">Untreated (DNA Reference)</option>
+                <option value="g1_control">G1 Enrichment Control (Palbociclib)</option>
+                <option value="g2_control">G2 Enrichment Control (RO-3306)</option>
+                <option value="mitotic_control">Mitotic Control (Nocodazole)</option>
+                <option value="apoptosis_control">Apoptosis Control (Staurosporine)</option>
+                <option value="edu_neg">EdU-Negative Control</option>
+                <option value="excluded">Excluded Well</option>
+              </select>
+            </div>
+            <div><label class="field-lbl" for="pmBioRep">Biological Replicate</label><input id="pmBioRep" class="input" value="BR1" /></div>
+            <div style="display:flex;align-items:flex-end;">
+              <button id="btnApplyWellAnnot" type="button" class="btn btn-primary" style="width:100%;">Apply to Selected Wells (<span id="selectedWellCount">0</span>)</button>
+            </div>
+          </div>
+
+          <div id="plateDesignerGrid" class="plate-grid"></div>
+        </div>
+      </section>
+
+      <!-- 3. QC & DNA CALIBRATION -->
+      <section id="panel-qc" class="panel">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Non-Destructive Single-Cell Quality Control</h2>
+                <p class="muted">Preserves every cell record with QC pass/fail flags. Sub-G1 and polyploid (&gt;4C) populations are never blindly discarded.</p>
+              </div>
+              <button id="btnRunQcCal" type="button" class="btn btn-primary btn-sm">Recompute QC &amp; Calibrate DNA</button>
+            </div>
+
+            <div class="grid-3" style="margin-bottom:12px;">
+              <div><label class="field-lbl" for="qcDoubletIqr">Doublet Area IQR Factor</label><input id="qcDoubletIqr" type="number" step="0.2" value="3.0" class="input" /></div>
+              <div><label class="field-lbl" for="qcMinCirc">Min Nuclear Roundness</label><input id="qcMinCirc" type="number" step="0.05" value="0.35" class="input" /></div>
+              <div><label class="field-lbl" for="qcMinCellsWell">Low-Cell Well Flag</label><input id="qcMinCellsWell" type="number" value="25" class="input" /></div>
+            </div>
+            <div class="btn-row" style="margin-bottom:12px; font-size:12px;">
+              <label><input id="qcFlagDoublets" type="checkbox" checked /> Flag extreme-area doublets</label>
+              <label><input id="qcFlagFragments" type="checkbox" checked /> Flag tiny debris fragments</label>
+            </div>
+
+            <div id="qcMetricsGrid" class="grid-3"></div>
+            <div id="qcReasonsBox" class="muted" style="margin-top:10px;"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Reference-Well DNA-Content Calibration (G1 = 1.0)</h2>
+                <p class="muted">Fits KDE + constrained 3-component GMM strictly on Vehicle/DMSO or Untreated reference wells. Treated wells are never independently normalized.</p>
+              </div>
+            </div>
+
+            <div class="grid-2" style="margin-bottom:10px;">
+              <div><label class="field-lbl" for="calManualG1">Manual G1 Peak Override (Raw, Optional)</label><input id="calManualG1" type="number" step="any" class="input" placeholder="Auto (KDE + GMM)" /></div>
+              <div><label class="field-lbl" for="calManualG2">Manual G2 Peak Override (Raw, Optional)</label><input id="calManualG2" type="number" step="any" class="input" placeholder="Auto (KDE + GMM)" /></div>
+            </div>
+
+            <div id="dnaDiagBox" class="grid-4" style="margin-bottom:10px;"></div>
+            <div id="dnaWarnings" class="banner-ruo hidden"></div>
+            <div class="canvas-box"><canvas id="canvasDnaCal"></canvas></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. THRESHOLDS & CLASSIFICATION -->
+      <section id="panel-gating" class="panel">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Marker Thresholds &amp; Biologically Constrained Classification</h2>
+              <p class="muted">Consistent intensity transforms (<code>arcsinh</code> / <code>log10</code> / <code>linear</code>) across 6 thresholding methods. Apoptosis (CC3+) is classified independently of cell-cycle phase.</p>
+            </div>
+            <div class="btn-row">
+              <label style="font-size:12px;"><input id="chkSubdivideS" type="checkbox" /> Subdivide Early/Mid/Late S (approx.)</label>
+              <button id="btnAutoThresholds" type="button" class="btn btn-secondary btn-sm">Auto-Estimate Thresholds</button>
+              <button id="btnRunClassify" type="button" class="btn btn-primary btn-sm">Run Full Classification</button>
+            </div>
+          </div>
+
+          <div class="grid-3" style="margin-bottom:14px;">
+            <div class="kpi">
+              <div class="kpi-lbl">EdU (S Phase)</div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px;">
+                <select id="eduMethod">
+                  <option value="otsu">Otsu</option>
+                  <option value="gmm">2-Comp GMM</option>
+                  <option value="neg_percentile">Neg Ctrl 98th</option>
+                  <option value="mad">Robust MAD</option>
+                  <option value="supervised">Supervised Ctrl</option>
+                  <option value="manual">Manual</option>
+                </select>
+                <input id="eduThresh" type="number" step="0.05" class="input mono" />
+              </div>
+              <div id="eduRawLbl" class="muted" style="margin-top:4px;">Raw: —</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-lbl">Phospho-H3 (Mitosis)</div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px;">
+                <select id="ph3Method">
+                  <option value="gmm">2-Comp GMM</option>
+                  <option value="otsu">Otsu</option>
+                  <option value="neg_percentile">Neg Ctrl 99th</option>
+                  <option value="mad">Robust MAD</option>
+                  <option value="supervised">Supervised Ctrl</option>
+                  <option value="manual">Manual</option>
+                </select>
+                <input id="ph3Thresh" type="number" step="0.05" class="input mono" />
+              </div>
+              <div id="ph3RawLbl" class="muted" style="margin-top:4px;">Raw: —</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-lbl">Cleaved Caspase-3 (Apoptosis)</div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px;">
+                <select id="cc3Method">
+                  <option value="gmm">2-Comp GMM</option>
+                  <option value="otsu">Otsu</option>
+                  <option value="neg_percentile">Neg Ctrl 99th</option>
+                  <option value="mad">Robust MAD</option>
+                  <option value="supervised">Supervised Ctrl</option>
+                  <option value="manual">Manual</option>
+                </select>
+                <input id="cc3Thresh" type="number" step="0.05" class="input mono" />
+              </div>
+              <div id="cc3RawLbl" class="muted" style="margin-top:4px;">Raw: —</div>
+            </div>
+          </div>
+
+          <div class="grid-3" style="margin-bottom:10px;">
+            <div>
+              <label class="field-lbl" for="selScatterPlot">Bivariate Scatter Plot</label>
+              <select id="selScatterPlot">
+                <option value="edu">DNA Content vs EdU (arcsinh)</option>
+                <option value="ph3">DNA Content vs Phospho-H3 (arcsinh)</option>
+                <option value="cc3">DNA Content vs Cleaved Caspase-3 (arcsinh)</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-lbl" for="selScatterWell">Filter by Well</label>
+              <select id="selScatterWell"><option value="ALL">All Wells (Plate-Wide)</option></select>
+            </div>
+            <div>
+              <label class="field-lbl" for="selTransform">Intensity Transform (Cofactor 150)</label>
+              <select id="selTransform">
+                <option value="arcsinh">arcsinh(x / 150)</option>
+                <option value="log10">log10(x + 1)</option>
+                <option value="linear">Linear (Raw)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="canvas-box"><canvas id="canvasScatter"></canvas></div>
+          <div id="scatterLegend" class="legend-row"></div>
+          <div id="classSummaryBar" class="grid-4" style="margin-top:12px;"></div>
+        </div>
+      </section>
+
+      <!-- 5. PLATE VIEWER & POPULATIONS -->
+      <section id="panel-plate" class="panel">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Interactive Plate Heatmap &amp; Well Inspector</h2>
+              <p class="muted">Explicit denominator displayed alongside absolute cell counts. Click any well to inspect population counts and percentages.</p>
+            </div>
+            <div class="btn-row">
+              <select id="selDenominator" style="width:200px;">
+                <option value="qc_passed">Denominator: QC-Passed Cells</option>
+                <option value="all_detected">Denominator: All Detected Cells</option>
+                <option value="non_apoptotic">Denominator: Non-Apoptotic (CC3-)</option>
+                <option value="classifiable">Denominator: Classifiable Cells</option>
+              </select>
+              <select id="selHeatmapMetric" style="width:200px;">
+                <option value="pctG0G1">G0/G1 Phase (%)</option>
+                <option value="pctS">S Phase (%)</option>
+                <option value="pctG2">G2 Phase (%)</option>
+                <option value="pctM">M Phase — Mitotic Index (%)</option>
+                <option value="pctApoptotic">Apoptotic — CC3+ (%)</option>
+                <option value="pctSubG1">Sub-G1 (%)</option>
+                <option value="pctPolyploid">Polyploid &gt;4C (%)</option>
+                <option value="qcPassedCells">QC-Passed Cell Count</option>
+                <option value="stacked">Stacked Cell-Cycle Bars</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div><div id="plateHeatmapGrid" class="plate-grid"></div></div>
+            <div class="kpi" id="wellInspectorBox">
+              <h3>Well Inspector</h3>
+              <p class="muted">Click any well in the plate map to inspect cell counts, compound annotation, and phase breakdown.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Treatment Summary Table &amp; Stacked Figure</h2>
+              <p class="muted">Aggregated across replicate wells (Mean ± SD).</p>
+            </div>
+            <button id="btnDownloadStackedSvg" type="button" class="btn btn-secondary btn-sm">Download Vector SVG Figure</button>
+          </div>
+          <div id="stackedSvgContainer" style="overflow-x:auto;margin-bottom:14px;"></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Model</th><th>Compound</th><th>Conc</th><th>Role</th><th class="num">Wells</th>
+                  <th class="num">Mean QC Cells</th><th class="num">G0/G1 %</th><th class="num">S %</th>
+                  <th class="num">G2 %</th><th class="num">M %</th><th class="num">CC3+ %</th>
+                </tr>
+              </thead>
+              <tbody id="treatmentTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. PHARMACOLOGY -->
+      <section id="panel-pharmacology" class="panel">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Replicate-Aware Concentration-Response Pharmacology (4PL / 3PL)</h2>
+              <p class="muted">Fits individual well replicates (never single cells). Absolute potency is withheld if threshold is unreached; GI50 &amp; Hafner GR50/GRmax require explicit Time-Zero (T0) baseline counts.</p>
+            </div>
+            <button id="btnFitPharm" type="button" class="btn btn-primary btn-sm">Fit Dose-Response Curves</button>
+          </div>
+
+          <div class="grid-4" style="margin-bottom:12px;">
+            <div>
+              <label class="field-lbl" for="pharmEndpoint">Quantitative Endpoint</label>
+              <select id="pharmEndpoint">
+                <option value="pctS">S Phase (%)</option>
+                <option value="pctG0G1">G0/G1 (%)</option>
+                <option value="pctG2">G2 (%)</option>
+                <option value="pctM">M Phase — Mitotic Index (%)</option>
+                <option value="pctApoptotic">Apoptosis — CC3+ (%)</option>
+                <option value="qcPassedCells">QC-Passed Cell Count</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-lbl" for="pharmModel">Logistic Model</label>
+              <select id="pharmModel">
+                <option value="4pl">4-Parameter Logistic (4PL)</option>
+                <option value="3pl">3-Parameter Logistic (Hill = 1)</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-lbl" for="pharmDirection">Curve Direction</label>
+              <select id="pharmDirection">
+                <option value="auto">Auto-Detect</option>
+                <option value="decreasing">Decreasing (Inhibition)</option>
+                <option value="increasing">Increasing (Induction)</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-lbl" for="pharmT0">Explicit T0 Baseline Cells/Well (Optional for GI50/GR50)</label>
+              <input id="pharmT0" type="number" step="1" class="input" placeholder="Leave blank unless T0 measured" />
+            </div>
+          </div>
+
+          <div id="pharmPolicyBanner" class="banner-ruo" style="margin-bottom:12px;"></div>
+          <div class="canvas-box" style="margin-bottom:14px;"><canvas id="canvasPharm"></canvas></div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Model</th><th>Compound</th><th>Direction</th><th class="num">Rel EC50 (nM)</th>
+                  <th class="num">95% CI (µM)</th><th class="num">GI50 (µM)</th><th class="num">GR50 (µM) / GRmax</th>
+                  <th class="num">Emax</th><th class="num">Hill</th><th class="num">R²</th><th class="num">RMSE</th>
+                </tr>
+              </thead>
+              <tbody id="pharmTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 7. 3D ORGANOIDS -->
+      <section id="panel-organoids" class="panel">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>3D Spheroid &amp; Patient-Derived Organoid (PDO) Spatial Profiler</h2>
+              <p class="muted">Per-organoid heterogeneity, radial Core-vs-Periphery profiling, and Z-depth fluorescence attenuation diagnostics (no unvalidated automatic depth correction).</p>
+            </div>
+            <button id="btnRun3d" type="button" class="btn btn-primary btn-sm">Analyze 3D Spatial Metrics</button>
+          </div>
+          <div id="organoidStatus" class="muted">Load the 3D Organoid PDO Demo (or import a dataset with Organoid ID &amp; X/Y/Z columns) to profile 3D spatial heterogeneity.</div>
+          <div id="organoidKpis" class="grid-4" style="margin-top:12px;"></div>
+          <div id="organoidZWarning" class="banner-ruo hidden" style="margin-top:12px;"></div>
+          <div class="table-wrap" style="margin-top:12px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Organoid ID</th><th>Well</th><th>Compound</th><th class="num">Cells</th>
+                  <th class="num">G0/G1 %</th><th class="num">S %</th><th class="num">M %</th><th class="num">CC3+ %</th>
+                </tr>
+              </thead>
+              <tbody id="organoidTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 8. SCIENTIFIC BRIEF & EXPORT CENTER -->
+      <section id="panel-brief" class="panel">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Export Center &amp; Reproducible Session Sharing</h2>
+              <p class="muted">Generate offline multi-sheet Excel workbooks, CSVs, GraphPad Prism tables, vector SVG figures, printable PDF reports, and shareable JSON sessions.</p>
+            </div>
+            <div class="btn-row no-print">
+              <button id="btnExportXlsx" type="button" class="btn btn-primary">Download 5-Sheet Excel (.xlsx)</button>
+              <button id="btnExportWellCsv" type="button" class="btn btn-secondary">Well Summary CSV</button>
+              <button id="btnExportCellCsv" type="button" class="btn btn-secondary">Single-Cell CSV</button>
+              <button id="btnExportPrismCsv" type="button" class="btn btn-secondary">GraphPad Prism CSV</button>
+              <button id="btnExportSession" type="button" class="btn btn-secondary">Save Session (.json)</button>
+              <button id="btnPrintPdf" type="button" class="btn btn-secondary">Print / Save PDF Report</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Read-Only Scientific Interpretation Brief</h2>
+              <p class="muted"><strong>100% Local Deterministic Mode</strong> (external AI disabled). Strictly distinguishes observed metrics from tentative biological interpretations.</p>
+            </div>
+          </div>
+          <div id="briefObservations"></div>
+          <h3 style="margin-top:14px;">Methodological &amp; Scientific Limitations</h3>
+          <ul id="briefLimitations" class="muted" style="padding-left:18px; line-height:1.6;"></ul>
+        </div>
+      </section>
+    </main>
+
+    <script defer src="js/harmony-parser.js"></script>
+    <script defer src="js/demo-generator.js"></script>
+    <script defer src="js/analysis-engine.js"></script>
+    <script defer src="js/pharmacology.js"></script>
+    <script defer src="js/charts.js"></script>
+    <script defer src="js/exporter.js"></script>
+    <script defer src="js/app.js"></script>
+  </body>
+</html>
