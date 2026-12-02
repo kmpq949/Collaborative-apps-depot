@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OncoLab Studio v1.0.0 — In Vitro Oncology Research Suite</title>
+    <meta
+      name="description"
+      content="Zero-install, 100% client-side in vitro oncology quantitative research suite: 4PL pharmacology & GR50/GI50, Bliss/HSA/Loewe drug synergy, Smart Plate Designer, Lab Calculator, Power Planner, Antibody Panel Designer, Flow FCS unmixing & Western Blot PROTAC DC50."
+    />
+    <link rel="stylesheet" href="css/styles.css" />
+    <script defer src="js/pharma.js"></script>
+    <script defer src="js/synergy.js"></script>
+    <script defer src="js/tools.js"></script>
+    <script defer src="js/export.js"></script>
+    <script defer src="js/app.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge" aria-hidden="true">OL</div>
+        <div>
+          <h1>OncoLab Studio — Browser Research Suite</h1>
+          <div class="brand-sub">100% Client-Side · Offline file://, GitHub Pages &amp; Domino Data Lab Ready · Zero Data Upload</div>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <span class="ruo-pill">Research Use Only · v1.0.0</span>
+        <button type="button" class="btn" id="btnSaveSession">Save Session .json</button>
+        <label class="btn">
+          Load Session
+          <input type="file" id="inputLoadSession" accept=".json" style="display:none" />
+        </label>
+        <button type="button" class="btn" id="btnPrintReport">Print / PDF Report</button>
+        <button type="button" class="btn" id="btnToggleTheme">Dark Mode</button>
+        <a class="btn" href="https://github.com/kmpq949/oncolab-studio" target="_blank" rel="noopener noreferrer">Full Python Workstation Repo ↗</a>
+      </div>
+    </header>
+
+    <div class="shell">
+      <nav class="sidebar" aria-label="OncoLab Studio Modules">
+        <div class="nav-section">Quantitative Analysis</div>
+        <button type="button" class="nav-btn active" data-tab="pharma">
+          <span>Universal Pharmacology</span><span class="nav-tag">4PL/GR50</span>
+        </button>
+        <button type="button" class="nav-btn" data-tab="synergy">
+          <span>Drug Synergy Analyzer</span><span class="nav-tag">Bliss/Loewe</span>
+        </button>
+        <button type="button" class="nav-btn" data-tab="assays">
+          <span>Flow FCS &amp; Western DC50</span><span class="nav-tag">v1.0</span>
+        </button>
+
+        <div class="nav-section">Experimental Design</div>
+        <button type="button" class="nav-btn" data-tab="plate">
+          <span>Smart Plate Designer</span><span class="nav-tag">96/384</span>
+        </button>
+        <button type="button" class="nav-btn" data-tab="calc">
+          <span>Laboratory Calculator</span><span class="nav-tag">Bench</span>
+        </button>
+        <button type="button" class="nav-btn" data-tab="planner">
+          <span>Experimental Planner</span><span class="nav-tag">Power n</span>
+        </button>
+        <button type="button" class="nav-btn" data-tab="panel">
+          <span>Antibody Panel Designer</span><span class="nav-tag">Spectra</span>
+        </button>
+
+        <div class="nav-section">Workstation Suite</div>
+        <div class="muted" style="padding: 6px 8px; font-size: 11px;">
+          Need &gt;1 GB DuckDB tables, 5D OME-TIFF deconvolution, 3D organoids, ELISpot, or Word <code>.docx</code> ELN reports?
+          Run the full Python + React edition from <strong>kmpq949/oncolab-studio</strong>.
+        </div>
+      </nav>
+
+      <main class="main-col">
+        <!-- 1. Universal Pharmacology Analyzer -->
+        <section class="panel active" id="panel-pharma">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Universal Pharmacology Analyzer (4PL, GI50/GR50 &amp; Plate QC)</h2>
+                <p class="muted">Nelder-Mead 4PL nonlinear regression with unclipped normalization, T0-gated GRmax/GR50, strict out-of-range reporting, and plate Z&apos; QC.</p>
+              </div>
+              <div class="btn-row">
+                <button type="button" class="btn btn-primary" id="btnLoadPharmaDemo">Load Synthetic Oncology Study</button>
+                <label class="btn">
+                  Import CSV/TSV
+                  <input type="file" id="inputPharmaCsv" accept=".csv,.tsv,.txt" style="display:none" />
+                </label>
+                <select id="selectNormMode" aria-label="Normalization mode">
+                  <option value="percent_viability">Percent Viability (%)</option>
+                  <option value="percent_inhibition">Percent Inhibition (%)</option>
+                  <option value="nci60_percent_growth">NCI-60 % Growth (T0-gated)</option>
+                  <option value="gr_value">Hafner GR × 100 (T0-gated)</option>
+                </select>
+                <button type="button" class="btn" id="btnExportPharmaCsv">Export CSV</button>
+                <button type="button" class="btn" id="btnExportPharmaXls">Export Excel</button>
+              </div>
+            </div>
+            <div class="kpi-grid" id="pharmaKpis"></div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header">
+                <h3>Interactive Dose-Response Curves (Log10 µM)</h3>
+                <button type="button" class="btn" id="btnExportPharmaSvg">Download SVG</button>
+              </div>
+              <div class="svg-box" id="pharmaSvgContainer"></div>
+            </div>
+            <div class="card">
+              <h3>Plate Quality Control (Z&apos;, Vehicle %CV, S/B, T0)</h3>
+              <div class="table-wrap" id="pharmaQcTable"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Pharmacological Potency &amp; Growth-Rate Ranking Table</h3>
+            <div class="table-wrap" id="pharmaMetricsTable"></div>
+          </div>
+        </section>
+
+        <!-- 2. Drug Combination & Synergy Analyzer -->
+        <section class="panel" id="panel-synergy">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Drug Combination &amp; Synergy Analyzer (Bliss, HSA &amp; Loewe)</h2>
+                <p class="muted">Exact Bliss independence, HSA, and bisection-solved Loewe additivity excess landscapes across 6×6 drug checkerboards.</p>
+              </div>
+              <div class="btn-row">
+                <button type="button" class="btn btn-primary" id="btnRunSynergyDemo">Load 3-Pair Synergy Benchmark</button>
+                <select id="selectSynergyPair" aria-label="Combination pair"></select>
+                <select id="selectSynergyModel" aria-label="Synergy model">
+                  <option value="bliss">Bliss Excess (%)</option>
+                  <option value="loewe">Loewe Excess (%)</option>
+                  <option value="hsa">HSA Excess (%)</option>
+                </select>
+                <button type="button" class="btn" id="btnExportSynergyCsv">Export Matrix CSV</button>
+              </div>
+            </div>
+            <div class="kpi-grid" id="synergyKpis"></div>
+          </div>
+          <div class="grid-2">
+            <div class="card">
+              <h3 id="synergyHeatTitle">Synergy Excess Landscape</h3>
+              <div class="table-wrap" id="synergyHeatmap"></div>
+            </div>
+            <div class="card">
+              <h3>Observed Combination Inhibition (%)</h3>
+              <div class="table-wrap" id="synergyObsHeatmap"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. Flow Cytometry FCS Unmixing & Western Blot PROTAC DC50 -->
+        <section class="panel" id="panel-assays">
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Western Blot PROTAC Densitometry (DC50 / Dmax)</h2>
+                  <p class="muted">Housekeeping-normalized target remaining % and 4PL degradation DC50 across 8 lanes.</p>
+                </div>
+                <button type="button" class="btn btn-primary" id="btnRunWesternDemo">Run PROTAC-dBET6 Demo</button>
+              </div>
+              <div class="kpi-grid" id="westernKpis"></div>
+              <div class="table-wrap" style="margin-top:10px" id="westernTable"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Flow Cytometry Linear Spillover Unmixing</h2>
+                  <p class="muted">Verify exact 2×2 optical spillover matrix inversion (<code>X_comp = X_meas · S⁻¹</code>) on FITC → PE bleed.</p>
+                </div>
+                <button type="button" class="btn btn-primary" id="btnRunFlowDemo">Run Compensation Verification</button>
+              </div>
+              <div class="form-grid" style="margin-bottom:10px">
+                <label class="field">FITC → PE Spillover (%)<input type="number" id="inputFlowSpill" value="20" min="0" max="60" step="1" /></label>
+                <label class="field">True FITC Signal<input type="number" id="inputFlowFitc" value="10000" step="500" /></label>
+                <label class="field">True PE Signal<input type="number" id="inputFlowPe" value="120" step="20" /></label>
+              </div>
+              <div class="kpi-grid" id="flowKpis"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. Smart Plate Designer -->
+        <section class="panel" id="panel-plate">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Smart Plate Designer (96 / 384-Well + DMSO Safety + Echo Picklist)</h2>
+                <p class="muted">Generate dose-response layouts with Blank, T0, DMSO Vehicle, and Positive controls, live DMSO alerts, and Echo 2.5 nL CSV worklists.</p>
+              </div>
+              <div class="btn-row">
+                <button type="button" class="btn btn-primary" id="btnBuildPlate">Generate Plate</button>
+                <button type="button" class="btn" id="btnExportPlateCsv">Export Plate Map CSV</button>
+                <button type="button" class="btn" id="btnExportEchoCsv">Export Echo Picklist</button>
+              </div>
+            </div>
+            <div class="form-grid">
+              <label class="field">Plate Format
+                <select id="plateFormat"><option value="96">96-Well (8×12)</option><option value="384">384-Well (16×24)</option></select>
+              </label>
+              <label class="field">Compound<input type="text" id="plateCompound" value="ONC-101_ATRi" /></label>
+              <label class="field">Top Conc (µM)<input type="number" id="plateTopConc" value="10" step="1" /></label>
+              <label class="field">Dilution Fold<input type="number" id="plateFold" value="3" step="0.5" /></label>
+              <label class="field">Stock Conc (mM)<input type="number" id="plateStockMm" value="10" step="1" /></label>
+              <label class="field">Max Safe DMSO (%)<input type="number" id="plateMaxDmso" value="0.5" step="0.1" /></label>
+            </div>
+            <div id="plateAlertBanner" style="margin-top:10px"></div>
+            <div id="plateGridContainer"></div>
+          </div>
+        </section>
+
+        <!-- 5. Laboratory Calculator -->
+        <section class="panel" id="panel-calc">
+          <div class="grid-2">
+            <div class="card">
+              <h3>Molarity &amp; Compound Mass</h3>
+              <div class="form-grid">
+                <label class="field">MW (g/mol)<input type="number" id="calcMw" value="434.47" step="0.1" /></label>
+                <label class="field">Target Stock (mM)<input type="number" id="calcStockMm" value="10" step="1" /></label>
+                <label class="field">Volume (mL)<input type="number" id="calcVolMl" value="1" step="0.1" /></label>
+              </div>
+              <div class="kpi" style="margin-top:10px"><div class="kpi-label">Required Mass</div><div class="kpi-val" id="calcMassOut">—</div></div>
+            </div>
+
+            <div class="card">
+              <h3>C1V1 Serial Dilution</h3>
+              <div class="form-grid">
+                <label class="field">Stock C1 (mM)<input type="number" id="calcC1" value="10" step="1" /></label>
+                <label class="field">Target C2 (µM)<input type="number" id="calcC2" value="10" step="1" /></label>
+                <label class="field">Final Volume (µL)<input type="number" id="calcV2" value="1000" step="50" /></label>
+              </div>
+              <div class="kpi" style="margin-top:10px"><div class="kpi-label">Pipetting Recipe</div><div class="kpi-val" id="calcDilOut">—</div></div>
+            </div>
+
+            <div class="card">
+              <h3>Cell Doubling Time (Td)</h3>
+              <div class="form-grid">
+                <label class="field">Initial Count (N0)<input type="number" id="calcN0" value="5000" step="500" /></label>
+                <label class="field">Final Count (N1)<input type="number" id="calcN1" value="32000" step="1000" /></label>
+                <label class="field">Elapsed Hours<input type="number" id="calcHours" value="72" step="6" /></label>
+              </div>
+              <div class="kpi" style="margin-top:10px"><div class="kpi-label">Doubling Time / k</div><div class="kpi-val" id="calcTdOut">—</div></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 6. Experimental Planner (Power Analysis) -->
+        <section class="panel" id="panel-planner">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Experimental Planner — Biological Replicate Power Analysis</h2>
+                <p class="muted">Calculates independent biological replicates (n per group) for two-sample comparison — never conflates technical wells with biological n.</p>
+              </div>
+              <button type="button" class="btn btn-primary" id="btnRunPower">Compute Power Curve</button>
+            </div>
+            <div class="form-grid">
+              <label class="field">Effect Size (Cohen&apos;s d)<input type="number" id="powerD" value="1.5" step="0.1" min="0.2" max="5" /></label>
+              <label class="field">Significance α
+                <select id="powerAlpha"><option value="0.05">0.05 (two-sided)</option><option value="0.01">0.01 (two-sided)</option></select>
+              </label>
+              <label class="field">Target Power (1−β)<input type="number" id="powerTarget" value="0.80" step="0.05" min="0.5" max="0.99" /></label>
+            </div>
+            <div class="kpi-grid" style="margin-top:12px" id="powerKpis"></div>
+            <div class="svg-box" style="margin-top:12px" id="powerSvgContainer"></div>
+          </div>
+        </section>
+
+        <!-- 7. Antibody Panel Designer -->
+        <section class="panel" id="panel-panel">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Antibody Panel Designer — Spectral Overlap &amp; Spillover Audit</h2>
+                <p class="muted">4-Laser (405 / 488 / 561 / 638 nm) fluorophore compatibility matrix detecting channel collisions before reagent ordering.</p>
+              </div>
+              <div class="btn-row">
+                <button type="button" class="btn btn-primary" id="btnRunPanelClean">Evaluate 4-Color Panel</button>
+                <button type="button" class="btn" id="btnRunPanelConflict">Test FITC + AF488 Collision</button>
+              </div>
+            </div>
+            <div id="panelWarnings" style="margin-bottom:10px"></div>
+            <div class="grid-2">
+              <div class="svg-box" id="panelSvgContainer"></div>
+              <div class="table-wrap" id="panelMatrixTable"></div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </body>
+</html>
