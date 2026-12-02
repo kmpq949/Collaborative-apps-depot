@@ -1,0 +1,51 @@
+Create a publication-quality signalling-pathway schematic of EGFR–RAS–MAPK signalling (human) using BioRender's standard flat 2D library icons. Do not draw a figure title (the title belongs in the legend).
+Scientific context: Ligand-activated EGFR signals through GRB2–SOS1 and KRAS to the RAF–MEK–ERK kinase cascade; nuclear ERK1/2 phosphorylates ELK1 to induce immediate-early genes.
+
+STRICT ACCURACY RULES — follow exactly:
+1. Depict ONLY the 14 components and 13 interactions listed below. Do not add, remove, merge, duplicate or rename any component, arrow, organelle, cell, label or annotation.
+2. Use each label exactly as written inside quotes (case-sensitive; keep Greek letters, hyphens, subscripts and italics for gene names). Text in square brackets is guidance for you only: never draw it.
+   The only text allowed in the figure is: the quoted component labels, the quoted arrow labels, compartment names, and the arrow-style key. Do not write words such as "translocation", "phosphorylation" or compartment qualifiers next to components or arrows.
+3. Every listed arrow must be drawn as a visible line from the stated source to the stated target with the stated arrow style; never reverse direction, and never replace an arrow by docking icons together (except binding contacts).
+4. Style: clean flat vector BioRender icons on a white background; no photorealistic rendering, no 3D shading, no textures, glow or decorative backgrounds, no invented microscopy images, no chemical structures, no extra text, no watermark-like elements. Draw membranes as continuous bands without gaps.
+5. Use a colour-blind-safe palette; label text ≥ 7 pt at final size, Arial/Helvetica.
+6. Canvas proportioned for Nature — double column (183 mm).
+
+CELLULAR COMPARTMENTS (top → bottom): Extracellular space → Plasma membrane → Cytoplasm → Nucleus → Cellular outcome.
+Draw a single horizontal plasma-membrane lipid bilayer across the canvas; receptors span it.
+Draw one nucleus (double-membrane envelope) at the bottom; genes are drawn as DNA segments inside it.
+Cellular-outcome boxes sit outside and below the cell/nucleus, never inside an organelle.
+
+COMPONENTS (exact label — icon — location):
+1. "EGF" — secreted ligand icon — in extracellular space
+2. "EGFR" — transmembrane receptor icon — in plasma membrane
+3. "Gefitinib" — generic drug icon (pill or plain compound symbol; never draw a chemical structure, which would be invented) — in cytoplasm
+4. "GRB2" — adaptor protein icon — in cytoplasm
+5. "SOS1" — generic protein icon — in cytoplasm
+6. "KRAS-GTP" [gene symbol KRAS] — small GTPase icon — in cytoplasm [membrane-anchored]
+7. "BRAF" — kinase protein icon — in cytoplasm
+8. "MEK1/2" — kinase protein icon — in cytoplasm [MAP2K1/MAP2K2]
+9. "Trametinib" — generic drug icon (pill or plain compound symbol; never draw a chemical structure, which would be invented) — in cytoplasm
+10. "ERK1/2" — kinase protein icon — in cytoplasm [MAPK3/MAPK1]
+11. "ERK1/2" — kinase protein icon — in nucleus [MAPK3/MAPK1]
+12. "ELK1" — transcription factor icon — in nucleus
+13. "FOS" — DNA strand with gene label — in nucleus
+14. "Proliferation" — text box describing the cellular outcome — in cellular outcome
+
+INTERACTIONS (draw exactly these arrows):
+1. "EGF" → "EGFR": activation arrow (solid line, filled arrowhead), labelled "binding, dimerization".
+2. "EGFR" → "GRB2": activation arrow (solid line, filled arrowhead), labelled "pTyr recruitment".
+3. "GRB2" — "SOS1": binding contact (short solid line, no arrowhead; icons may touch).
+4. "SOS1" → "KRAS-GTP": activation arrow (solid line, filled arrowhead), labelled "GDP→GTP exchange".
+5. "KRAS-GTP" → "BRAF": activation arrow (solid line, filled arrowhead).
+6. "BRAF" → "MEK1/2": phosphorylation arrow (solid arrow with a small circled "P" on the line).
+7. "MEK1/2" → "ERK1/2" [the copy in the cytoplasm]: phosphorylation arrow (solid arrow with a small circled "P" on the line).
+8. "ERK1/2" [the copy in the cytoplasm] → "ERK1/2" [the copy in the nucleus]: translocation arrow (thick dashed grey arrow crossing the compartment boundary).
+9. "ERK1/2" [the copy in the nucleus] → "ELK1": phosphorylation arrow (solid arrow with a small circled "P" on the line).
+10. "ELK1" → "FOS": transcriptional-induction arrow (solid arrow onto the gene); draw a visible arrow that starts at the "ELK1" icon and whose arrowhead points at the "FOS" gene (never from the DNA towards "ELK1").
+11. "FOS" → "Proliferation": indirect-effect arrow (dashed line, open arrowhead).
+12. "Gefitinib" → "EGFR": inhibition line (solid line ending in a flat blunt bar ⊣, no arrowhead).
+13. "Trametinib" → "MEK1/2": inhibition line (solid line ending in a flat blunt bar ⊣, no arrowhead).
+
+LAYOUT: signal flows from top (extracellular) to bottom (nucleus); keep each linear cascade vertically aligned; place inhibitors and drugs beside the component they act on.
+
+Add a small key with exactly these entries: Activation; Binding / association; Phosphorylation; Translocation / release; Transcriptional induction; Indirect / multi-step effect; Inhibition.

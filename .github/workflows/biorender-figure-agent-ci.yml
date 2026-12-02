@@ -1,0 +1,46 @@
+name: biorender-figure-agent CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "biorender-figure-agent/**"
+      - ".claude/skills/biorender-figure/**"
+      - ".github/workflows/biorender-figure-agent-ci.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "biorender-figure-agent/**"
+      - ".claude/skills/biorender-figure/**"
+      - ".github/workflows/biorender-figure-agent-ci.yml"
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Node ${{ matrix.node-version }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: biorender-figure-agent
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ["20", "22"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - name: Syntax check JS modules
+        run: for f in js/*.js cli/*.js; do node --check "$f"; done
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Validate example specification
+        run: node cli/pathwayforge.js validate examples/egfr-mapk/egfr-mapk.pf --strict

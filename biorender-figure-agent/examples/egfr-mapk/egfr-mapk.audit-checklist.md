@@ -1,0 +1,33 @@
+- [ ] (Components) "EGF" present once, spelled exactly, located in extracellular space
+- [ ] (Components) "EGFR" present once, spelled exactly, located in plasma membrane
+- [ ] (Components) "Gefitinib" present once, spelled exactly, located in cytoplasm
+- [ ] (Components) "GRB2" present once, spelled exactly, located in cytoplasm
+- [ ] (Components) "SOS1" present once, spelled exactly, located in cytoplasm
+- [ ] (Components) "KRAS-GTP" present once, spelled exactly, located in cytoplasm
+- [ ] (Components) "BRAF" present once, spelled exactly, located in cytoplasm
+- [ ] (Components) "MEK1/2" present once, spelled exactly, located in cytoplasm
+- [ ] (Components) "Trametinib" present once, spelled exactly, located in cytoplasm
+- [ ] (Components) "ERK1/2" present once, spelled exactly, located in cytoplasm
+- [ ] (Components) "ERK1/2" present once, spelled exactly, located in nucleus
+- [ ] (Components) "ELK1" present once, spelled exactly, located in nucleus
+- [ ] (Components) "FOS" present once, spelled exactly, located in nucleus
+- [ ] (Components) "Proliferation" present once, spelled exactly, located in cellular outcome
+- [ ] (Interactions) EGF → EGFR: Activation style, correct direction
+- [ ] (Interactions) EGFR → GRB2: Activation style, correct direction
+- [ ] (Interactions) GRB2 → SOS1: Binding / association style, correct direction
+- [ ] (Interactions) SOS1 → KRAS-GTP: Activation style, correct direction
+- [ ] (Interactions) KRAS-GTP → BRAF: Activation style, correct direction
+- [ ] (Interactions) BRAF → MEK1/2: Phosphorylation style, correct direction
+- [ ] (Interactions) MEK1/2 → ERK1/2: Phosphorylation style, correct direction
+- [ ] (Interactions) ERK1/2 → ERK1/2: Translocation / release style, correct direction
+- [ ] (Interactions) ERK1/2 → ELK1: Phosphorylation style, correct direction
+- [ ] (Interactions) ELK1 → FOS: Transcriptional induction style, correct direction
+- [ ] (Interactions) FOS → Proliferation: Indirect / multi-step effect style, correct direction
+- [ ] (Interactions) Gefitinib → EGFR: Inhibition style, correct direction
+- [ ] (Interactions) Trametinib → MEK1/2: Inhibition style, correct direction
+- [ ] (Global) No extra components, arrows, organelles, cells or text beyond the specification
+- [ ] (Global) Flat vector style; no photorealistic / AI-textured imagery; membranes continuous
+- [ ] (Global) Drugs shown as generic icons; any drawn chemical structure verified against PubChem (or removed)
+- [ ] (Global) All labels legible at final print size (≥ journal minimum font)
+- [ ] (Global) Arrow-style key present and matches the specification
+- [ ] (Global) BioRender publication licence / citation obtained for the final figure

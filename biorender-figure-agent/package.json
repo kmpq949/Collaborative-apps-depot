@@ -1,0 +1,12 @@
+{
+  "name": "pathwayforge-biorender-figure-agent",
+  "version": "1.0.0",
+  "description": "Evidence-gated, deterministic pathway & workflow figure builder that compiles precise BioRender prompts, figure legends and audit checklists.",
+  "private": true,
+  "bin": {
+    "pathwayforge": "cli/pathwayforge.js"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}
