@@ -538,7 +538,18 @@
       const el = $(map[k]);
       const ch = state.channels[k];
       if (!el) return;
-      el.textContent = ch ? `${ch.filename} (${ch.bitsPerSample || 8}-bit)` : 'Not loaded';
+      if (!ch) {
+        el.textContent = 'Not loaded';
+        el.title = '';
+        return;
+      }
+      const fname = String(ch.filename || '');
+      const tok = TiffDecoder.extractChannelToken ? TiffDecoder.extractChannelToken(fname) : null;
+      // Show the trailing end of long microscopy filenames so well/site/wavelength (_B06_s0_w4_z0.tif) is ALWAYS visible!
+      const shortName = fname.length > 34 ? `…${fname.slice(-31)}` : fname;
+      const tokPrefix = tok ? `[${tok}] ` : '';
+      el.textContent = `${tokPrefix}${shortName} (${ch.bitsPerSample || 8}-bit)`;
+      el.title = `${fname} (${ch.bitsPerSample || 8}-bit, ${ch.width}×${ch.height})`;
     });
   }
 

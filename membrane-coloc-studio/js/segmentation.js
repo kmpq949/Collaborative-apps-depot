@@ -265,10 +265,13 @@
     const N = w * h;
     const minAreaWork = Math.max(12, Math.round(params.minNucleusAreaPx / (workFactor * workFactor)));
     const sigma = Math.max(1.2, 2.0 * (4 / workFactor));
-    const sm = gaussianBlur(hoechst, w, h, Math.min(3.5, sigma));
+    const smRaw = gaussianBlur(hoechst, w, h, Math.min(3.5, sigma));
+    const darkPedestal = percentile(smRaw, 5, validMask);
+    const sm = new Float32Array(N);
+    for (let i = 0; i < N; i++) sm[i] = Math.max(0, smRaw[i] - darkPedestal);
     const bgFloor = percentile(sm, 35, validMask);
     const otsu = otsuThreshold(sm, validMask);
-    const thresh = Math.max(bgFloor + 3.0, otsu * params.nucleiThresholdScale);
+    const thresh = Math.max(bgFloor + Math.max(3.0, otsu * 0.08), otsu * params.nucleiThresholdScale);
 
     const rawMask = new Uint8Array(N);
     for (let i = 0; i < N; i++) {
@@ -684,8 +687,13 @@
       : { ridge: new Float32Array(N), ridgeNorm: new Float32Array(N), flat: new Float32Array(N), bg: new Float32Array(N) };
     const { ridgeNorm, flat: cy7Flat } = cy7Res;
 
-    // 3. CellMask foreground + dark-valley & outer-slope barrier (immune to bright CellMask nucleoli)
-    const cmSm = dsCm ? gaussianBlur(dsCm.data, w, h, Math.max(1.2, 2.0)) : new Float32Array(N);
+    // 3. CellMask foreground + dark-valley & outer-slope barrier (pedestal-subtracted for 16-bit sCMOS & immune to bright nucleoli)
+    const cmSm = new Float32Array(N);
+    if (dsCm) {
+      const cmRawSm = gaussianBlur(dsCm.data, w, h, Math.max(1.2, 2.0));
+      const cmPedestal = percentile(cmRawSm, 3, validMask);
+      for (let i = 0; i < N; i++) cmSm[i] = Math.max(0, cmRawSm[i] - cmPedestal);
+    }
     const cmOtsu = dsCm ? otsuThreshold(cmSm, validMask) : 0;
     const cmT = dsCm ? Math.max(6, cmOtsu * params.cellMaskThresholdScale) : 0;
     const cmP65 = dsCm ? percentile(cmSm, 65, validMask) : 0;

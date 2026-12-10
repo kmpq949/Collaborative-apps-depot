@@ -666,14 +666,23 @@
   };
 
   /**
-   * Extract an explicit wavelength/channel token (e.g. w0, w1, w2, w4, ch0..ch4, c0..c4) from a filename.
+   * Extract an explicit wavelength/channel token (e.g. w0, w1, w2, w4, ch0..ch5) from a filename.
+   * Prioritizes wN and chN over single-digit cN/dN so multi-well plate IDs like C06 or D06 never collide.
    */
   function extractChannelToken(filename) {
     const base = String(filename || '')
       .replace(/^.*[\\/]/, '')
       .replace(/\.(tiff?|ome\.tif|png|jpe?g|webp)$/i, '');
-    const m = /(?:^|[_\-\s.])(w\d+|ch\d+|c\d+|d\d+)(?=$|[_\-\s.])/i.exec(base);
-    return m ? m[1].toLowerCase() : null;
+
+    // 1. Explicit wavelength / channel markers (w0..w9, ch0..ch9) take strict priority
+    const wMatch = /(?:^|[_\-\s.])(w\d{1,2}|ch\d{1,2})(?=$|[_\-\s.])/i.exec(base);
+    if (wMatch) return wMatch[1].toLowerCase();
+
+    // 2. Fallback to single-digit c0..c5 or d0..d5 ONLY when not a 2-digit well coordinate (e.g. C06, D06)
+    const allMatches = Array.from(base.matchAll(/(?:^|[_\-\s.])([cd]\d)(?=$|[_\-\s.])/gi));
+    if (allMatches.length) return allMatches[allMatches.length - 1][1].toLowerCase();
+
+    return null;
   }
 
   function parseTokenList(input, fallbackList) {
@@ -694,16 +703,21 @@
   function filenameMatchesToken(filename, token) {
     if (!token) return false;
     const tok = token.toLowerCase();
-    const extracted = extractChannelToken(filename);
-    // Exact channel token match (e.g. w0, w1, w2, w4, ch1)
-    if (/^(w|ch|c|d)\d+$/.test(tok)) {
-      return extracted === tok;
-    }
-    // Biological keyword match (delimiter-bounded so "Anti488recy" does not falsely match "488")
     const base = String(filename || '')
       .toLowerCase()
       .replace(/^.*[\\/]/, '')
       .replace(/\.(tiff?|ome\.tif|png|jpe?g|webp)$/i, '');
+    const extracted = extractChannelToken(filename);
+
+    // Exact channel token match (e.g. w0, w1, w2, w4, ch1)
+    if (/^(w|ch)\d{1,2}$/.test(tok)) {
+      return extracted === tok || new RegExp(`(?:^|[_\\-\\s.])${tok}(?=$|[_\\-\\s.])`, 'i').test(base);
+    }
+    if (/^[cd]\d$/.test(tok)) {
+      return extracted === tok;
+    }
+
+    // Biological keyword match (delimiter-bounded so "Anti488recy" does not falsely match "488")
     if (/anti488.*(cy7|recy)/.test(base) && (tok === '488' || tok === 'cy7')) {
       return false;
     }

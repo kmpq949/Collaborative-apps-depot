@@ -396,4 +396,47 @@ test('Grayscale multi-field w0/w1/w2/w4 filenames group by well/site and map cha
   assert.equal(grouped.fovs[0].files.length, 4);
   assert.equal(grouped.fovs[1].fieldId, 'F1');
   assert.equal(grouped.fovs[2].fieldId, 'F2');
+
+  // Ensure Row C (C06) and Row D (D06) well IDs NEVER hijack w0/w1/w2/w4 channel token extraction!
+  const rowCEntries = [
+    mkGray('IF_ Anti488recy 63x-skbr3-live_2_projection_t0_C06_s0_w4_z0.tif'),
+    mkGray('IF_ Anti488recy 63x-skbr3-live_2_projection_t0_C06_s0_w1_z0.tif'),
+    mkGray('IF_ Anti488recy 63x-skbr3-live_2_projection_t0_C06_s0_w2_z0.tif'),
+    mkGray('IF_ Anti488recy 63x-skbr3-live_2_projection_t0_C06_s0_w0_z0.tif'),
+  ];
+  const assignedC = TiffDecoder.autoAssignChannels(rowCEntries);
+  assert.ok(assignedC.hoechst.filename.includes('_w0_'));
+  assert.ok(assignedC.poi.filename.includes('_w1_'));
+  assert.ok(assignedC.cellmask.filename.includes('_w2_'));
+  assert.ok(assignedC.cy7.filename.includes('_w4_'));
+});
+
+test('16-bit sCMOS camera pedestal offsets (200+ ADU dark floor) segment cleanly without flooding background', () => {
+  const demo = DemoData.generateDemoDataset({ width: 256, height: 256, seed: 2026, phenotype: 'mixed' });
+  const lift16 = (arr, offset, gain) => {
+    const out = new Float32Array(arr.length);
+    for (let i = 0; i < arr.length; i++) out[i] = offset + arr[i] * gain;
+    return out;
+  };
+  const seg16 = Segmentation.segmentMembranes(
+    {
+      hoechst: lift16(demo.channels.hoechst.rawIntensity, 216, 55),
+      poi: lift16(demo.channels.poi.rawIntensity, 400, 80),
+      cellmask: lift16(demo.channels.cellmask.rawIntensity, 221, 15),
+      cy7: lift16(demo.channels.cy7.rawIntensity, 128, 6),
+    },
+    demo.width,
+    demo.height,
+    {
+      targetWorkSize: 256,
+      minNucleusAreaPx: 40,
+      cy7BgSigmaFullPx: 14,
+      membraneHalfWidthFullPx: 3,
+    }
+  );
+  assert.ok(seg16.cellCount >= 12, `Expected >=12 cells on 16-bit offset image, got ${seg16.cellCount}`);
+  let bgPx = 0;
+  for (let i = 0; i < seg16.compartmentMap.length; i++) if (seg16.compartmentMap[i] === 0) bgPx++;
+  assert.ok(bgPx > seg16.compartmentMap.length * 0.15, `Expected extracellular background to remain unflooded (>15%), got ${(100 * bgPx / seg16.compartmentMap.length).toFixed(1)}%`);
+  assert.ok(seg16.cy7Agreement.cy7EnrichmentRatio >= 3.0);
 });

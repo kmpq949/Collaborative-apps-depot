@@ -8,7 +8,7 @@
       name="description"
       content="Zero-install, 100% client-side browser microscopy workstation for Cy7-guided plasma membrane segmentation and multi-channel fluorescence colocalization (Hoechst 33342, POI FITC, CellMask Texas Red, CellBrite Cy7)."
     />
-    <link rel="stylesheet" href="css/styles.css" />
+    <link rel="stylesheet" href="css/styles.css?v=1.4" />
   </head>
   <body>
     <header class="topbar">
@@ -85,7 +85,7 @@
                     <span class="channel-label">Hoechst 33342</span>
                   </label>
                   <div class="channel-token-wrap">
-                    <input type="text" id="tokenHoechst" class="channel-token-input" value="w0" title="Filename channel token(s) for Hoechst 33342 (e.g. w0, ch0, dapi)" aria-label="Hoechst channel token" />
+                    <input type="text" id="tokenHoechst" class="channel-token-input" style="width: 56px; flex: 0 0 56px" value="w0" title="Filename channel token(s) for Hoechst 33342 (e.g. w0, ch0, dapi)" aria-label="Hoechst channel token" />
                     <button type="button" class="btn btn-xs btn-replace-ch" data-ch="hoechst">Load</button>
                   </div>
                 </div>
@@ -111,7 +111,7 @@
                     <span class="channel-label">POI (FITC)</span>
                   </label>
                   <div class="channel-token-wrap">
-                    <input type="text" id="tokenPoi" class="channel-token-input" value="w1" title="Filename channel token(s) for POI FITC (e.g. w1, ch1, fitc)" aria-label="POI channel token" />
+                    <input type="text" id="tokenPoi" class="channel-token-input" style="width: 56px; flex: 0 0 56px" value="w1" title="Filename channel token(s) for POI FITC (e.g. w1, ch1, fitc)" aria-label="POI channel token" />
                     <button type="button" class="btn btn-xs btn-replace-ch" data-ch="poi">Load</button>
                   </div>
                 </div>
@@ -137,7 +137,7 @@
                     <span class="channel-label">CellMask (TxRed)</span>
                   </label>
                   <div class="channel-token-wrap">
-                    <input type="text" id="tokenCellmask" class="channel-token-input" value="w2" title="Filename channel token(s) for CellMask Texas Red (e.g. w2, ch2, txred)" aria-label="CellMask channel token" />
+                    <input type="text" id="tokenCellmask" class="channel-token-input" style="width: 56px; flex: 0 0 56px" value="w2" title="Filename channel token(s) for CellMask Texas Red (e.g. w2, ch2, txred)" aria-label="CellMask channel token" />
                     <button type="button" class="btn btn-xs btn-replace-ch" data-ch="cellmask">Load</button>
                   </div>
                 </div>
@@ -161,10 +161,9 @@
                     <input type="checkbox" id="visCy7" checked />
                     <span class="channel-swatch" style="background: var(--ch-cy7)"></span>
                     <span class="channel-label">Membrane (Cy7)</span>
-                    <span class="ref-badge">Ref</span>
                   </label>
                   <div class="channel-token-wrap">
-                    <input type="text" id="tokenCy7" class="channel-token-input" value="w4, w3" title="Filename channel token(s) for Membrane (e.g. w4, w3, cy7, cy4)" aria-label="Membrane channel token" />
+                    <input type="text" id="tokenCy7" class="channel-token-input" style="width: 56px; flex: 0 0 56px" value="w4, w3" title="Filename channel token(s) for Membrane (e.g. w4, w3, cy7, cy4)" aria-label="Membrane channel token" />
                     <button type="button" class="btn btn-xs btn-replace-ch" data-ch="cy7">Load</button>
                   </div>
                 </div>
@@ -743,12 +742,12 @@
       </aside>
     </main>
 
-    <script defer src="js/tiff-decoder.js"></script>
-    <script defer src="js/segmentation.js"></script>
-    <script defer src="js/colocalization.js"></script>
-    <script defer src="js/demo-data.js"></script>
-    <script defer src="js/plate-batch.js"></script>
-    <script defer src="js/exporters.js"></script>
-    <script defer src="js/app.js"></script>
+    <script defer src="js/tiff-decoder.js?v=1.4"></script>
+    <script defer src="js/segmentation.js?v=1.4"></script>
+    <script defer src="js/colocalization.js?v=1.4"></script>
+    <script defer src="js/demo-data.js?v=1.4"></script>
+    <script defer src="js/plate-batch.js?v=1.4"></script>
+    <script defer src="js/exporters.js?v=1.4"></script>
+    <script defer src="js/app.js?v=1.4"></script>
   </body>
 </html>
