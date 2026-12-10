@@ -336,8 +336,9 @@ body {
 .channel-ident {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   min-width: 0;
+  flex: 1 1 auto;
 }
 
 .channel-swatch {
@@ -350,9 +351,11 @@ body {
 
 .channel-label {
   font-weight: 600;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--ink);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ref-badge {
@@ -1052,11 +1055,12 @@ details.advanced-box summary {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  flex-shrink: 0;
 }
 
 .channel-token-input {
-  width: 58px !important;
-  padding: 2px 5px !important;
+  width: 52px !important;
+  padding: 2px 4px !important;
   font-family: var(--font-mono) !important;
   font-size: 10.5px !important;
   text-align: center;
