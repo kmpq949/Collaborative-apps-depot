@@ -1,0 +1,223 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const TiffDecoder = require('../js/tiff-decoder.js');
+const Segmentation = require('../js/segmentation.js');
+const Colocalization = require('../js/colocalization.js');
+const DemoData = require('../js/demo-data.js');
+const Exporters = require('../js/exporters.js');
+
+/**
+ * Helper to construct a minimal valid uncompressed 8-bit RGB or Grayscale Little-Endian TIFF buffer.
+ */
+function buildSyntheticTiff(width, height, samplesPerPixel, pixelBytes) {
+  const numTags = 10;
+  const ifdOffset = 8;
+  const ifdSize = 2 + numTags * 12 + 4;
+  const extraOffset = ifdOffset + ifdSize;
+  const bpsSize = samplesPerPixel === 3 ? 6 : 0;
+  const dataOffset = extraOffset + bpsSize;
+  const buf = new Uint8Array(dataOffset + pixelBytes.length);
+  const dv = new DataView(buf.buffer);
+
+  // Header: II 42 ifdOffset
+  buf[0] = 0x49;
+  buf[1] = 0x49;
+  dv.setUint16(2, 42, true);
+  dv.setUint32(4, ifdOffset, true);
+
+  let pos = ifdOffset;
+  dv.setUint16(pos, numTags, true);
+  pos += 2;
+  const writeTag = (id, type, count, val) => {
+    dv.setUint16(pos, id, true);
+    dv.setUint16(pos + 2, type, true);
+    dv.setUint32(pos + 4, count, true);
+    if (type === 3 && count === 1) dv.setUint16(pos + 8, val, true);
+    else dv.setUint32(pos + 8, val, true);
+    pos += 12;
+  };
+
+  writeTag(256, 4, 1, width);
+  writeTag(257, 4, 1, height);
+  if (samplesPerPixel === 3) {
+    writeTag(258, 3, 3, extraOffset);
+    dv.setUint16(extraOffset, 8, true);
+    dv.setUint16(extraOffset + 2, 8, true);
+    dv.setUint16(extraOffset + 4, 8, true);
+  } else {
+    writeTag(258, 3, 1, 8);
+  }
+  writeTag(259, 3, 1, 1); // Uncompressed
+  writeTag(262, 3, 1, samplesPerPixel === 3 ? 2 : 1); // RGB or BlackIsZero
+  writeTag(273, 4, 1, dataOffset);
+  writeTag(277, 3, 1, samplesPerPixel);
+  writeTag(278, 4, 1, height);
+  writeTag(279, 4, 1, pixelBytes.length);
+  writeTag(284, 3, 1, 1);
+  dv.setUint32(pos, 0, true); // next IFD
+
+  buf.set(pixelBytes, dataOffset);
+  return buf;
+}
+
+test('TiffDecoder decodes RGB pseudocolored TIFFs and auto-assigns 4 microscopy channels', async () => {
+  const w = 16;
+  const h = 16;
+  const mkRgb = (r, g, b) => {
+    const px = new Uint8Array(w * h * 3);
+    for (let i = 0; i < w * h; i++) {
+      px[i * 3] = r;
+      px[i * 3 + 1] = g;
+      px[i * 3 + 2] = b;
+    }
+    return px;
+  };
+
+  const fHoe = buildSyntheticTiff(w, h, 3, mkRgb(0, 60, 180));
+  const fPoi = buildSyntheticTiff(w, h, 3, mkRgb(15, 140, 0));
+  const fCm = buildSyntheticTiff(w, h, 3, mkRgb(190, 0, 0));
+  const fCy7 = buildSyntheticTiff(w, h, 3, mkRgb(75, 75, 75));
+
+  assert.equal(TiffDecoder.isTiffBuffer(fHoe), true);
+  const dHoe = (await TiffDecoder.decodeTiff(fHoe)).pages[0];
+  const dPoi = (await TiffDecoder.decodeTiff(fPoi)).pages[0];
+  const dCm = (await TiffDecoder.decodeTiff(fCm)).pages[0];
+  const dCy7 = (await TiffDecoder.decodeTiff(fCy7)).pages[0];
+
+  assert.equal(dHoe.rawIntensity[0], 180);
+  assert.equal(dPoi.rawIntensity[0], 140);
+  assert.equal(dCm.rawIntensity[0], 190);
+  assert.equal(dCy7.rawIntensity[0], 75);
+
+  // Neutral filenames (like microscope Z1, Z1_(1), Z1_(2), Z1_(3) exports) must auto-assign by RGB signature
+  const assigned = TiffDecoder.autoAssignChannels([
+    { filename: 'Image_D6_F0_T1_Z1.tif', ...dHoe },
+    { filename: 'Image_D6_F0_T1_Z1_(1).tif', ...dPoi },
+    { filename: 'Image_D6_F0_T1_Z1_(2).tif', ...dCm },
+    { filename: 'Image_D6_F0_T1_Z1_(3).tif', ...dCy7 },
+  ]);
+
+  assert.equal(assigned.hoechst.filename, 'Image_D6_F0_T1_Z1.tif');
+  assert.equal(assigned.poi.filename, 'Image_D6_F0_T1_Z1_(1).tif');
+  assert.equal(assigned.cellmask.filename, 'Image_D6_F0_T1_Z1_(2).tif');
+  assert.equal(assigned.cy7.filename, 'Image_D6_F0_T1_Z1_(3).tif');
+});
+
+test('Cy7-guided membrane segmentation achieves strong Cy7 agreement on synthetic 4-channel cells', () => {
+  const demo = DemoData.generateDemoDataset({ width: 256, height: 256, seed: 2026, phenotype: 'membrane' });
+  const seg = Segmentation.segmentMembranes(
+    {
+      hoechst: demo.channels.hoechst.rawIntensity,
+      poi: demo.channels.poi.rawIntensity,
+      cellmask: demo.channels.cellmask.rawIntensity,
+      cy7: demo.channels.cy7.rawIntensity,
+    },
+    demo.width,
+    demo.height,
+    {
+      mode: 'cy7-watershed',
+      targetWorkSize: 256,
+      minNucleusAreaPx: 40,
+      cy7BgSigmaFullPx: 14,
+      membraneHalfWidthFullPx: 3,
+    }
+  );
+
+  assert.ok(seg.cellCount >= 10, `Expected >=10 cells, got ${seg.cellCount}`);
+  assert.ok(seg.cy7Agreement.hasCy7);
+  assert.ok(
+    seg.cy7Agreement.cy7EnrichmentRatio >= 3.0,
+    `Expected Cy7 membrane enrichment >= 3.0x, got ${seg.cy7Agreement.cy7EnrichmentRatio.toFixed(2)}x`
+  );
+  assert.ok(
+    seg.cy7Agreement.cy7RidgeRecallPct >= 75,
+    `Expected Cy7 ridge recall >= 75%, got ${seg.cy7Agreement.cy7RidgeRecallPct.toFixed(1)}%`
+  );
+  assert.ok(
+    seg.cy7Agreement.medianPeakOffsetPx <= 3.0,
+    `Expected median boundary-to-Cy7-peak offset <= 3 px, got ${seg.cy7Agreement.medianPeakOffsetPx}`
+  );
+});
+
+test('Colocalization metrics satisfy analytical ground truth for correlated vs anti-correlated signals', () => {
+  const n = 200;
+  const a = new Float32Array(n);
+  const bPos = new Float32Array(n);
+  const bNeg = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    a[i] = i < 100 ? 0 : (i - 100) * 2;
+    bPos[i] = i < 100 ? 0 : (i - 100) * 1.5;
+    bNeg[i] = i < 100 ? (100 - i) * 1.5 : 0;
+  }
+
+  const posStats = Colocalization.computePairStats(a, bPos);
+  const negStats = Colocalization.computePairStats(a, bNeg);
+  assert.ok(posStats.pearsonR > 0.999, `Expected r > 0.999, got ${posStats.pearsonR}`);
+  assert.ok(posStats.liICQ > 0.45, `Expected Li ICQ > 0.45, got ${posStats.liICQ}`);
+  assert.ok(negStats.pearsonR < -0.5, `Expected negative r < -0.5, got ${negStats.pearsonR}`);
+
+  const rhoPos = Colocalization.computeSpearmanRho(a, bPos);
+  assert.ok(rhoPos > 0.99, `Expected Spearman rho > 0.99, got ${rhoPos}`);
+
+  const costesPos = Colocalization.computeCostesThresholds(a, bPos);
+  assert.ok(costesPos.tM1 > 0.85, `Expected high tM1 for overlapping positive signal, got ${costesPos.tM1}`);
+  assert.ok(costesPos.tM2 > 0.85, `Expected high tM2 for overlapping positive signal, got ${costesPos.tM2}`);
+});
+
+test('Phenotype discrimination: Membrane-Enriched POI yields higher MLI and Membrane % than Internalized POI', () => {
+  function runPheno(phenotype) {
+    const demo = DemoData.generateDemoDataset({ width: 256, height: 256, seed: 2026, phenotype });
+    const fullCh = {
+      hoechst: demo.channels.hoechst.rawIntensity,
+      poi: demo.channels.poi.rawIntensity,
+      cellmask: demo.channels.cellmask.rawIntensity,
+      cy7: demo.channels.cy7.rawIntensity,
+    };
+    const seg = Segmentation.segmentMembranes(fullCh, demo.width, demo.height, {
+      targetWorkSize: 256,
+      minNucleusAreaPx: 40,
+      cy7BgSigmaFullPx: 14,
+      membraneHalfWidthFullPx: 3,
+    });
+    const analysis = Colocalization.analyzeColocalization(fullCh, seg, {
+      channelA: 'poi',
+      channelB: 'cy7',
+      roiMode: 'membrane',
+      costesIterations: 25,
+    });
+    return { seg, analysis, fullCh };
+  }
+
+  const mem = runPheno('membrane');
+  const intl = runPheno('internalized');
+
+  assert.ok(
+    mem.analysis.summary.meanMLI > intl.analysis.summary.meanMLI * 1.5,
+    `Expected Membrane MLI (${mem.analysis.summary.meanMLI.toFixed(2)}) > 1.5x Internalized MLI (${intl.analysis.summary.meanMLI.toFixed(2)})`
+  );
+  assert.ok(
+    mem.analysis.summary.meanPoiMemFracPct > intl.analysis.summary.meanPoiMemFracPct,
+    `Expected Membrane POI% (${mem.analysis.summary.meanPoiMemFracPct.toFixed(1)}) > Internalized POI% (${intl.analysis.summary.meanPoiMemFracPct.toFixed(1)})`
+  );
+
+  // Line profile & Exporters integration check
+  const prof = Colocalization.extractLineProfile(mem.fullCh, mem.seg, 20, 128, 236, 128, 0.25);
+  assert.ok(prof.points.length > 50);
+  assert.ok(prof.points.some((p) => p.isMembrane === 1));
+
+  const xlsx = Exporters.buildWorkbookXlsx(mem.seg, mem.analysis, { fovName: 'Test_FOV', umPerPixel: 0.25 });
+  assert.equal(xlsx[0], 0x50); // 'P'
+  assert.equal(xlsx[1], 0x4b); // 'K'
+  assert.ok(xlsx.length > 2500);
+
+  const csv = Exporters.buildSingleCellCsv(mem.analysis, 'Test_FOV');
+  assert.ok(csv.includes('Cy7_Enrichment_Ratio'));
+  assert.ok(csv.includes('Manders_tM1'));
+
+  const session = JSON.parse(Exporters.buildSessionJson(mem.seg, mem.analysis, { fovName: 'Test_FOV' }));
+  assert.equal(session.schema, 'membrane-coloc-studio/session/v1');
+  assert.equal(session.perCell.length, mem.seg.cellCount);
+});

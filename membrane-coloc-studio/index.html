@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MembraneColoc Studio — Cy7-Guided Membrane Segmentation &amp; Colocalization Analyzer</title>
+    <meta
+      name="description"
+      content="Zero-install, 100% client-side browser microscopy workstation for Cy7-guided plasma membrane segmentation and multi-channel fluorescence colocalization (Hoechst 33342, POI FITC, CellMask Texas Red, CellBrite Cy7)."
+    />
+    <link rel="stylesheet" href="css/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="9" />
+            <circle cx="12" cy="12" r="4.5" stroke-dasharray="2.5 2" />
+            <circle cx="12" cy="12" r="1.5" fill="currentColor" />
+          </svg>
+        </div>
+        <div>
+          <h1>MembraneColoc Studio</h1>
+          <div class="brand-sub">Cy7-Guided Membrane Segmentation &amp; Multi-Channel Fluorescence Colocalization</div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <input type="file" id="multiFileInput" accept=".tif,.tiff,.png,.jpg,.jpeg,.webp" multiple hidden />
+        <input type="file" id="singleChannelInput" accept=".tif,.tiff,.png,.jpg,.jpeg,.webp" hidden />
+        <input type="file" id="sessionJsonInput" accept=".json" hidden />
+
+        <button type="button" id="btnLoadFiles" class="btn">Load TIFF / Images</button>
+        <select id="demoPhenotypeSelect" aria-label="Demo phenotype preset" style="width: auto">
+          <option value="mixed">Demo: Mixed Membrane + Puncta</option>
+          <option value="membrane">Demo: Membrane-Enriched POI</option>
+          <option value="internalized">Demo: Internalized POI</option>
+        </select>
+        <button type="button" id="btnLoadDemo" class="btn btn-soft">Load Demo</button>
+        <button type="button" id="btnRunAnalysis" class="btn btn-primary">Run Analysis</button>
+
+        <button type="button" id="btnExportXlsx" class="btn">Excel (.xlsx)</button>
+        <button type="button" id="btnExportCsv" class="btn">CSV</button>
+        <button type="button" id="btnExportPng" class="btn">PNG</button>
+        <button type="button" id="btnSaveSession" class="btn">Save JSON</button>
+        <button type="button" id="btnLoadSession" class="btn">Load JSON</button>
+        <button type="button" id="btnPrintReport" class="btn">Print / PDF</button>
+        <a href="../index.html" class="btn" title="Back to Collaborative Apps Depot">← Lab Hub</a>
+      </div>
+    </header>
+
+    <div class="status-bar" role="status" aria-live="polite">
+      <div class="status-left">
+        <span id="statusDot" class="status-dot idle" aria-hidden="true"></span>
+        <span id="statusText">Drop 4-channel TIFF/PNG files (Hoechst 33342, POI FITC, CellMask Texas Red, CellBrite Cy7) or click Load Demo.</span>
+      </div>
+      <div class="privacy-pill">100% client-side browser processing · Raw 8/16/32-bit LZW TIFFs supported · Zero server upload</div>
+    </div>
+
+    <main class="workbench">
+      <!-- LEFT SIDEBAR: CHANNELS, SEGMENTATION, COLOCALIZATION -->
+      <aside class="col-left" aria-label="Analysis controls">
+        <section class="card">
+          <div class="card-header">
+            <h2>1. 4-Channel Assay Input</h2>
+            <button type="button" id="btnAutoContrast" class="btn btn-xs">Auto Contrast</button>
+          </div>
+          <div class="card-body">
+            <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop or select microscopy image files">
+              <div class="dropzone-title">Drop 4 TIFF / PNG files or multi-page TIFF</div>
+              <div class="dropzone-sub">Auto-assigns Hoechst (blue), POI (FITC), CellMask (red), CellBrite (Cy7 grey)</div>
+            </div>
+
+            <div class="channel-list">
+              <!-- Hoechst 33342 -->
+              <div class="channel-row" data-channel="hoechst">
+                <div class="channel-row-top">
+                  <label class="channel-ident">
+                    <input type="checkbox" id="visHoechst" checked />
+                    <span class="channel-swatch" style="background: var(--ch-hoechst)"></span>
+                    <span class="channel-label">Hoechst 33342</span>
+                  </label>
+                  <button type="button" class="btn btn-xs btn-replace-ch" data-ch="hoechst">Load</button>
+                </div>
+                <div id="fileHoechst" class="channel-file">No file loaded</div>
+                <div class="channel-sliders">
+                  <label class="mini-range">
+                    <span>Min <strong id="minValHoechst">0</strong></span>
+                    <input type="range" id="minHoechst" min="0" max="255" value="5" />
+                  </label>
+                  <label class="mini-range">
+                    <span>Max <strong id="maxValHoechst">200</strong></span>
+                    <input type="range" id="maxHoechst" min="1" max="255" value="200" />
+                  </label>
+                </div>
+              </div>
+
+              <!-- POI in FITC -->
+              <div class="channel-row" data-channel="poi">
+                <div class="channel-row-top">
+                  <label class="channel-ident">
+                    <input type="checkbox" id="visPoi" checked />
+                    <span class="channel-swatch" style="background: var(--ch-poi)"></span>
+                    <span class="channel-label">POI (FITC)</span>
+                  </label>
+                  <button type="button" class="btn btn-xs btn-replace-ch" data-ch="poi">Load</button>
+                </div>
+                <div id="filePoi" class="channel-file">No file loaded</div>
+                <div class="channel-sliders">
+                  <label class="mini-range">
+                    <span>Min <strong id="minValPoi">0</strong></span>
+                    <input type="range" id="minPoi" min="0" max="255" value="4" />
+                  </label>
+                  <label class="mini-range">
+                    <span>Max <strong id="maxValPoi">140</strong></span>
+                    <input type="range" id="maxPoi" min="1" max="255" value="140" />
+                  </label>
+                </div>
+              </div>
+
+              <!-- CellMask in Texas Red -->
+              <div class="channel-row" data-channel="cellmask">
+                <div class="channel-row-top">
+                  <label class="channel-ident">
+                    <input type="checkbox" id="visCellmask" checked />
+                    <span class="channel-swatch" style="background: var(--ch-cellmask)"></span>
+                    <span class="channel-label">CellMask (TxRed)</span>
+                  </label>
+                  <button type="button" class="btn btn-xs btn-replace-ch" data-ch="cellmask">Load</button>
+                </div>
+                <div id="fileCellmask" class="channel-file">No file loaded</div>
+                <div class="channel-sliders">
+                  <label class="mini-range">
+                    <span>Min <strong id="minValCellmask">0</strong></span>
+                    <input type="range" id="minCellmask" min="0" max="255" value="10" />
+                  </label>
+                  <label class="mini-range">
+                    <span>Max <strong id="maxValCellmask">220</strong></span>
+                    <input type="range" id="maxCellmask" min="1" max="255" value="220" />
+                  </label>
+                </div>
+              </div>
+
+              <!-- CellBrite in Cy7 -->
+              <div class="channel-row" data-channel="cy7">
+                <div class="channel-row-top">
+                  <label class="channel-ident">
+                    <input type="checkbox" id="visCy7" checked />
+                    <span class="channel-swatch" style="background: var(--ch-cy7)"></span>
+                    <span class="channel-label">CellBrite (Cy7)</span>
+                    <span class="ref-badge">Mem Ref</span>
+                  </label>
+                  <button type="button" class="btn btn-xs btn-replace-ch" data-ch="cy7">Load</button>
+                </div>
+                <div id="fileCy7" class="channel-file">No file loaded</div>
+                <div class="channel-sliders">
+                  <label class="mini-range">
+                    <span>Min <strong id="minValCy7">0</strong></span>
+                    <input type="range" id="minCy7" min="0" max="255" value="8" />
+                  </label>
+                  <label class="mini-range">
+                    <span>Max <strong id="maxValCy7">85</strong></span>
+                    <input type="range" id="maxCy7" min="1" max="255" value="85" />
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div class="grid-2" style="margin-top: 10px">
+              <div class="field">
+                <label class="field-label" for="umPerPixelInput">Pixel Size (µm/px)</label>
+                <input type="number" id="umPerPixelInput" min="0.01" max="5" step="0.001" value="0.069" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="fovNameInput">FOV Label</label>
+                <input type="text" id="fovNameInput" value="FOV_1" />
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <h2>2. Cy7 Membrane Segmentation</h2>
+          </div>
+          <div class="card-body">
+            <div class="field">
+              <label class="field-label" for="segModeSelect">Segmentation Algorithm</label>
+              <select id="segModeSelect">
+                <option value="cy7-watershed" selected>Cy7-Guided Watershed + Ridge Fusion (Default)</option>
+                <option value="cy7-direct">Direct Cy7 Hessian Ridge Mask</option>
+                <option value="cellmask-band">CellMask Perimeter Band (Baseline)</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <div class="field-label">
+                <label for="cy7WeightSlider">Cy7 Membrane Guidance Weight</label>
+                <span id="cy7WeightVal" class="field-val">0.85</span>
+              </div>
+              <input type="range" id="cy7WeightSlider" min="0" max="1" step="0.05" value="0.85" />
+            </div>
+
+            <div class="field">
+              <div class="field-label">
+                <label for="memWidthSlider">Membrane Half-Width (full px)</label>
+                <span id="memWidthVal" class="field-val">8 px</span>
+              </div>
+              <input type="range" id="memWidthSlider" min="2" max="24" step="1" value="8" />
+            </div>
+
+            <div class="field">
+              <div class="field-label">
+                <label for="cy7FusionSlider">Cy7 Ridge Fusion Threshold</label>
+                <span id="cy7FusionVal" class="field-val">0.25</span>
+              </div>
+              <input type="range" id="cy7FusionSlider" min="0.10" max="0.55" step="0.01" value="0.25" />
+            </div>
+
+            <label class="check-row">
+              <input type="checkbox" id="mergeBinucleatedCheck" checked />
+              <span>Merge binucleated / low-Cy7 internal boundaries</span>
+            </label>
+            <label class="check-row">
+              <input type="checkbox" id="excludeScaleBarCheck" checked />
+              <span>Auto-mask corner scale bar</span>
+            </label>
+            <label class="check-row">
+              <input type="checkbox" id="excludeBorderCellsCheck" />
+              <span>Exclude FOV border-touching cells</span>
+            </label>
+
+            <details class="advanced-box">
+              <summary>Advanced Segmentation Thresholds</summary>
+              <div class="field">
+                <div class="field-label">
+                  <label for="binucRidgeSlider">Binucleated Merge Cy7 Max</label>
+                  <span id="binucRidgeVal" class="field-val">0.095</span>
+                </div>
+                <input type="range" id="binucRidgeSlider" min="0.02" max="0.22" step="0.005" value="0.095" />
+              </div>
+              <div class="field">
+                <div class="field-label">
+                  <label for="nucThreshSlider">Hoechst Nuclei Sensitivity</label>
+                  <span id="nucThreshVal" class="field-val">0.62</span>
+                </div>
+                <input type="range" id="nucThreshSlider" min="0.30" max="1.20" step="0.02" value="0.62" />
+              </div>
+              <div class="field">
+                <div class="field-label">
+                  <label for="cmThreshSlider">CellMask Foreground Scale</label>
+                  <span id="cmThreshVal" class="field-val">0.36</span>
+                </div>
+                <input type="range" id="cmThreshSlider" min="0.15" max="0.90" step="0.02" value="0.36" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="workSizeSelect">Working Segmentation Grid</label>
+                <select id="workSizeSelect">
+                  <option value="576" selected>Fast (576 px — ~1.5s on 2304px TIFF)</option>
+                  <option value="768">High Precision (768 px — ~2.8s)</option>
+                  <option value="1152">Ultra Detail (1152 px — ~6s)</option>
+                </select>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <h2>3. Colocalization Setup</h2>
+          </div>
+          <div class="card-body">
+            <div class="grid-2">
+              <div class="field">
+                <label class="field-label" for="colocChanA">Signal A</label>
+                <select id="colocChanA">
+                  <option value="poi" selected>POI (FITC)</option>
+                  <option value="cy7">CellBrite (Cy7)</option>
+                  <option value="cellmask">CellMask (TxRed)</option>
+                  <option value="hoechst">Hoechst 33342</option>
+                </select>
+              </div>
+              <div class="field">
+                <label class="field-label" for="colocChanB">Signal B</label>
+                <select id="colocChanB">
+                  <option value="cy7" selected>CellBrite (Cy7)</option>
+                  <option value="poi">POI (FITC)</option>
+                  <option value="cellmask">CellMask (TxRed)</option>
+                  <option value="hoechst">Hoechst 33342</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="colocRoiSelect">Active Colocalization ROI</label>
+              <select id="colocRoiSelect">
+                <option value="membrane" selected>Cy7-Verified Membrane ROI</option>
+                <option value="cells">Whole Cells (Membrane + Cyto + Nuc)</option>
+                <option value="cytoplasm">Cytoplasm Interior Only</option>
+                <option value="nucleus">Nucleus (Hoechst) Only</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="bgModeSelect">Intensity Background Mode</label>
+              <select id="bgModeSelect">
+                <option value="median" selected>Extracellular Median Subtracted (Default)</option>
+                <option value="flat-cy7">Local Flat-Field Cy7 (Removes Uneven Haze)</option>
+                <option value="raw">Raw Unmodified Pixels</option>
+              </select>
+            </div>
+          </div>
+        </section>
+      </aside>
+
+      <!-- CENTER STAGE: OPTICAL VIEWER + LIVE LINE PROFILE -->
+      <section class="col-center" aria-label="Microscopy viewer">
+        <div class="viewer-card">
+          <div class="viewer-toolbar">
+            <div class="view-tabs" role="tablist" aria-label="Viewer display modes">
+              <button type="button" class="view-tab active" data-view="merge">4-Ch Merge</button>
+              <button type="button" class="view-tab" data-view="cy7-qc">Membrane vs Cy7 QC</button>
+              <button type="button" class="view-tab" data-view="poi-mem">POI + Membrane</button>
+              <button type="button" class="view-tab" data-view="compartments">Compartments</button>
+              <button type="button" class="view-tab" data-view="cy7-ridge">Cy7 Ridge Map</button>
+              <button type="button" class="view-tab" data-view="swipe">Split Swipe</button>
+            </div>
+          </div>
+
+          <div class="viewer-subbar">
+            <div class="tool-pills">
+              <button type="button" id="toolPan" class="stage-btn active" title="Pan, zoom, and click cells to inspect">Pan / Inspect</button>
+              <button type="button" id="toolLine" class="stage-btn" title="Drag across a cell membrane to plot 4-channel intensity profile">Line Profile</button>
+              <button type="button" id="toolExclude" class="stage-btn" title="Click cells to exclude or restore from QC">Exclude QC</button>
+              <label style="display: inline-flex; align-items: center; gap: 5px; margin-left: 4px">
+                <input type="checkbox" id="showMaskOverlay" checked />
+                <span>Membrane Overlay</span>
+              </label>
+              <label style="display: inline-flex; align-items: center; gap: 5px">
+                <input type="checkbox" id="showCellIds" />
+                <span>Cell IDs</span>
+              </label>
+            </div>
+
+            <div class="tool-pills">
+              <span style="color: #94a3b8">Opacity</span>
+              <input type="range" id="overlayOpacity" min="0" max="100" value="65" style="width: 72px" aria-label="Overlay opacity" />
+              <button type="button" id="btnZoomOut" class="stage-btn" title="Zoom out">−</button>
+              <span id="zoomReadout" style="font-family: var(--font-mono); min-width: 44px; text-align: center">100%</span>
+              <button type="button" id="btnZoomIn" class="stage-btn" title="Zoom in">+</button>
+              <button type="button" id="btnZoomFit" class="stage-btn" title="Fit image to stage">Fit</button>
+            </div>
+          </div>
+
+          <div id="canvasWrap" class="canvas-wrap">
+            <canvas id="microscopyCanvas"></canvas>
+            <div id="swipeHandle" class="swipe-handle" aria-hidden="true">
+              <div class="swipe-knob">Raw Cy7 ⇄ Membrane</div>
+            </div>
+            <div id="canvasLegend" class="canvas-legend">
+              <span class="legend-item"><span class="legend-dot" style="background: var(--ch-hoechst)"></span>Hoechst</span>
+              <span class="legend-item"><span class="legend-dot" style="background: var(--ch-poi)"></span>POI</span>
+              <span class="legend-item"><span class="legend-dot" style="background: var(--ch-cellmask)"></span>CellMask</span>
+              <span class="legend-item"><span class="legend-dot" style="background: var(--ch-cy7)"></span>Cy7</span>
+              <span class="legend-item"><span class="legend-dot" style="background: #f59e0b"></span>Membrane</span>
+            </div>
+          </div>
+
+          <div class="viewer-hud">
+            <span id="hudCoords">x: —, y: —</span>
+            <span id="hudIntensities">Hoechst: — | POI: — | CellMask: — | Cy7: —</span>
+            <span id="hudRegion">Region: —</span>
+          </div>
+        </div>
+
+        <!-- Line Profile Cross-Section Chart (Visual Proof of Cy7 Peak vs Segmented Membrane!) -->
+        <section class="card">
+          <div class="card-header">
+            <h2>Cross-Membrane Line Profile (Cy7 Peak vs Segmented Membrane Band)</h2>
+            <div style="display: flex; gap: 6px; align-items: center">
+              <span id="profileLengthBadge" style="font-family: var(--font-mono); font-size: 11px; color: var(--muted)">Drag with Line Profile tool</span>
+              <button type="button" id="btnAutoProfile" class="btn btn-xs">Auto Sample Cell</button>
+            </div>
+          </div>
+          <div class="card-body" style="padding: 10px 12px">
+            <div class="profile-canvas-wrap">
+              <canvas id="lineProfileCanvas"></canvas>
+            </div>
+          </div>
+        </section>
+      </section>
+
+      <!-- RIGHT ANALYTICS PANEL -->
+      <aside class="col-right" aria-label="Quantitative results">
+        <!-- Card 1: Cy7 Membrane Agreement Validation -->
+        <section class="card">
+          <div class="card-header">
+            <h2>Cy7 (Grey) Membrane Agreement QC</h2>
+            <span id="cy7GradeBadge" class="grade-pill grade-excellent">—</span>
+          </div>
+          <div class="card-body">
+            <div class="kpi-grid">
+              <div class="kpi">
+                <div class="kpi-label">Cy7 Membrane / Cyto</div>
+                <div id="kpiCy7Enrich" class="kpi-val">—</div>
+                <div class="kpi-sub">Bg-subtracted enrichment</div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-label">Cy7 Ridge Recall</div>
+                <div id="kpiCy7Recall" class="kpi-val">—</div>
+                <div class="kpi-sub">High-ridge capture in mask</div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-label">Boundary Peak Offset</div>
+                <div id="kpiCy7Offset" class="kpi-val">—</div>
+                <div class="kpi-sub">Median dist to Cy7 crest</div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-label">Cy7 Spatial Dice</div>
+                <div id="kpiCy7Dice" class="kpi-val">—</div>
+                <div class="kpi-sub">Overlap w/ Cy7 ridge</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Card 2: Colocalization Metrics -->
+        <section class="card">
+          <div class="card-header">
+            <h2 id="colocCardTitle">Colocalization (POI vs Cy7)</h2>
+            <span id="activeRoiBadge" class="ref-badge">Membrane ROI</span>
+          </div>
+          <div class="card-body">
+            <div class="kpi-grid-3">
+              <div class="kpi">
+                <div class="kpi-label">Pearson r</div>
+                <div id="kpiPearson" class="kpi-val">—</div>
+                <div id="kpiPearsonAbove" class="kpi-sub">Above Costes: —</div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-label">Spearman ρ</div>
+                <div id="kpiSpearman" class="kpi-val">—</div>
+                <div class="kpi-sub">Rank correlation</div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-label">Li's ICQ</div>
+                <div id="kpiIcq" class="kpi-val">—</div>
+                <div class="kpi-sub">−0.5 to +0.5</div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-label">Manders tM1</div>
+                <div id="kpiTM1" class="kpi-val">—</div>
+                <div class="kpi-sub">Ch A on Ch B</div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-label">Manders tM2</div>
+                <div id="kpiTM2" class="kpi-val">—</div>
+                <div class="kpi-sub">Ch B on Ch A</div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-label">Costes P-Val</div>
+                <div id="kpiCostesP" class="kpi-val">—</div>
+                <div id="kpiCostesZ" class="kpi-sub">Z: —</div>
+              </div>
+            </div>
+
+            <div style="margin-top: 10px">
+              <table class="mini-table" aria-label="Regional colocalization comparison">
+                <thead>
+                  <tr>
+                    <th>Region</th>
+                    <th>r</th>
+                    <th>tM1</th>
+                    <th>tM2</th>
+                    <th>ICQ</th>
+                  </tr>
+                </thead>
+                <tbody id="regionalTableBody">
+                  <tr>
+                    <td colspan="5" style="text-align: center; color: var(--muted)">Run analysis to view regions</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- Card 3: 2D Cytofluorogram -->
+        <section class="card">
+          <div class="card-header">
+            <h2>2D Cytofluorogram &amp; Costes Gate</h2>
+            <span id="costesGateReadout" style="font-family: var(--font-mono); font-size: 11px; color: var(--muted)">TA/TB: —</span>
+          </div>
+          <div class="card-body">
+            <div class="cyto-wrap">
+              <canvas id="cytoCanvas" width="180" height="180"></canvas>
+              <div style="font-size: 11.5px; color: var(--ink-2)">
+                <p style="margin: 0 0 6px"><strong>X-axis:</strong> <span id="cytoLabelX">POI (FITC)</span></p>
+                <p style="margin: 0 0 6px"><strong>Y-axis:</strong> <span id="cytoLabelY">CellBrite (Cy7)</span></p>
+                <p style="margin: 0 0 6px; color: var(--muted)">Dashed lines show Costes automatic thresholds (T<sub>A</sub>, T<sub>B</sub>); yellow line shows regression fit.</p>
+                <div id="cytoPixelCount" style="font-family: var(--font-mono); font-size: 11px; color: var(--accent)">— pixels in ROI</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Card 4: Subcellular POI Compartmentalization -->
+        <section class="card">
+          <div class="card-header">
+            <h2>POI Subcellular Partitioning</h2>
+            <span id="cellCountBadge" class="ref-badge">0 cells</span>
+          </div>
+          <div class="card-body">
+            <div class="stacked-bar" aria-label="POI compartment distribution">
+              <div id="barMem" class="seg-mem" style="width: 33%"></div>
+              <div id="barCyto" class="seg-cyto" style="width: 50%"></div>
+              <div id="barNuc" class="seg-nuc" style="width: 17%"></div>
+            </div>
+            <div class="bar-legend">
+              <span><strong style="color: #0f766e">Membrane:</strong> <span id="pctPoiMem">—</span></span>
+              <span><strong style="color: #d97706">Cytoplasm:</strong> <span id="pctPoiCyto">—</span></span>
+              <span><strong style="color: #2563eb">Nucleus:</strong> <span id="pctPoiNuc">—</span></span>
+            </div>
+            <div class="kpi-grid" style="margin-top: 10px">
+              <div class="kpi">
+                <div class="kpi-label">Membrane Loc. Index</div>
+                <div id="kpiMli" class="kpi-val">—</div>
+                <div class="kpi-sub">Mean POI Mem / Cyto</div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-label">Cell Mean Pearson r</div>
+                <div id="kpiCellMeanR" class="kpi-val">—</div>
+                <div id="kpiCellSdR" class="kpi-sub">SD: —</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Card 5: Single-Cell Table & Inspector -->
+        <section class="card">
+          <div class="card-header">
+            <h2>Single-Cell Results &amp; QC</h2>
+            <button type="button" id="btnRestoreAllCells" class="btn btn-xs">Restore All</button>
+          </div>
+          <div class="card-body">
+            <div id="selectedCellBox" class="selected-cell-box" hidden>
+              <div class="selected-cell-head">
+                <span id="selectedCellTitle">Cell #—</span>
+                <button type="button" id="btnToggleSelectedExclude" class="btn btn-xs">Exclude Cell</button>
+              </div>
+              <div id="selectedCellDetails" style="font-family: var(--font-mono); font-size: 11px; color: var(--ink-2)"></div>
+            </div>
+
+            <div class="table-scroll">
+              <table class="mini-table" aria-label="Single-cell colocalization measurements">
+                <thead>
+                  <tr>
+                    <th>Cell</th>
+                    <th>Cy7×</th>
+                    <th>r</th>
+                    <th>tM1</th>
+                    <th>Mem%</th>
+                    <th>MLI</th>
+                    <th>QC</th>
+                  </tr>
+                </thead>
+                <tbody id="singleCellTableBody">
+                  <tr>
+                    <td colspan="7" style="text-align: center; color: var(--muted)">No cells analyzed yet</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </aside>
+    </main>
+
+    <script defer src="js/tiff-decoder.js"></script>
+    <script defer src="js/segmentation.js"></script>
+    <script defer src="js/colocalization.js"></script>
+    <script defer src="js/demo-data.js"></script>
+    <script defer src="js/exporters.js"></script>
+    <script defer src="js/app.js"></script>
+  </body>
+</html>

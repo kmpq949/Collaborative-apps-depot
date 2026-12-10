@@ -1,0 +1,1446 @@
+/*
+ * MembraneColoc Studio — Main Interactive Browser Controller
+ * Connects TiffDecoder, Segmentation, Colocalization, DemoData, and Exporters.
+ * 100% client-side, file:// compatible (classic script using window.MembraneColoc).
+ */
+(function () {
+  'use strict';
+
+  const MC = window.MembraneColoc || {};
+  const TiffDecoder = MC.TiffDecoder;
+  const Segmentation = MC.Segmentation;
+  const Colocalization = MC.Colocalization;
+  const DemoData = MC.DemoData;
+  const Exporters = MC.Exporters;
+
+  const CH_META = {
+    hoechst: { name: 'Hoechst 33342', color: [56, 189, 248], css: '#38bdf8' },
+    poi: { name: 'POI (FITC)', color: [34, 197, 94], css: '#22c55e' },
+    cellmask: { name: 'CellMask (TxRed)', color: [239, 68, 68], css: '#ef4444' },
+    cy7: { name: 'CellBrite (Cy7)', color: [226, 232, 240], css: '#e2e8f0' },
+  };
+  const CH_KEYS = ['hoechst', 'poi', 'cellmask', 'cy7'];
+
+  const state = {
+    fovName: 'FOV_1',
+    width: 0,
+    height: 0,
+    umPerPixel: 0.069,
+    scaleBarBox: null,
+    channels: {
+      hoechst: null,
+      poi: null,
+      cellmask: null,
+      cy7: null,
+    },
+    workChannels: null,
+    display: {
+      hoechst: { visible: true, min: 5, max: 200 },
+      poi: { visible: true, min: 4, max: 140 },
+      cellmask: { visible: true, min: 10, max: 220 },
+      cy7: { visible: true, min: 8, max: 85 },
+    },
+    seg: null,
+    analysis: null,
+    excludedCellIds: new Set(),
+    selectedCellId: null,
+    viewMode: 'cy7-qc', // Start on Membrane vs Cy7 QC or Merge? Let's start on 4-Ch Merge with Membrane overlay visible!
+    toolMode: 'pan', // 'pan' | 'line' | 'exclude'
+    showMaskOverlay: true,
+    showCellIds: false,
+    overlayOpacity: 0.65,
+    swipeFrac: 0.5,
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+    lineCoords: null, // { x0, y0, x1, y1 } in full-res coords
+    lineProfile: null,
+    pendingReplaceChannel: null,
+    offscreenCanvas: null,
+    offscreenSwipeCanvas: null,
+    offscreenDirty: true,
+    isDragging: false,
+    dragStart: null,
+    isDraggingSwipe: false,
+    isDraggingLine: false,
+  };
+
+  // DOM helpers
+  const $ = (id) => document.getElementById(id);
+
+  function setStatus(text, mode) {
+    const dot = $('statusDot');
+    const txt = $('statusText');
+    if (txt) txt.textContent = text;
+    if (dot) {
+      dot.className = `status-dot ${mode || 'ok'}`;
+    }
+  }
+
+  function formatNum(v, digits) {
+    if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
+    return v.toFixed(digits ?? 2);
+  }
+
+  // --- Image Decoding (TIFF + PNG/JPG) ---
+  async function decodeImageFile(file) {
+    const ab = await file.arrayBuffer();
+    if (TiffDecoder.isTiffBuffer(ab)) {
+      const decoded = await TiffDecoder.decodeTiff(ab);
+      return decoded.pages.map((page, idx) => ({
+        filename: decoded.pageCount > 1 ? `${file.name} [Page ${idx + 1}]` : file.name,
+        ...page,
+      }));
+    }
+
+    // PNG / JPG / WebP via browser image decode
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error(`Unable to decode image: ${file.name}`));
+        el.src = url;
+      });
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      const idata = ctx.getImageData(0, 0, c.width, c.height);
+      const page = TiffDecoder.decodeRgbaImageData(idata.data, c.width, c.height);
+      return [{ filename: file.name, ...page }];
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  async function handleFileList(fileList, targetChannel) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    setStatus(`Decoding ${files.length} microscopy file(s) locally in browser…`, 'busy');
+
+    try {
+      const entries = [];
+      for (const f of files) {
+        const pages = await decodeImageFile(f);
+        entries.push(...pages);
+      }
+      if (!entries.length) {
+        setStatus('No valid image pages found.', 'idle');
+        return;
+      }
+
+      if (targetChannel) {
+        const entry = entries[0];
+        if (!state.width || (entry.width === state.width && entry.height === state.height)) {
+          state.width = entry.width;
+          state.height = entry.height;
+          state.channels[targetChannel] = entry;
+          if (entry.scaleBarBox && !state.scaleBarBox) state.scaleBarBox = entry.scaleBarBox;
+        } else {
+          // Different dimensions: start fresh with this image
+          state.width = entry.width;
+          state.height = entry.height;
+          CH_KEYS.forEach((k) => { state.channels[k] = null; });
+          state.channels[targetChannel] = entry;
+          state.scaleBarBox = entry.scaleBarBox || null;
+        }
+      } else {
+        // Multi-file or multi-page auto-assignment
+        const assigned = TiffDecoder.autoAssignChannels(entries);
+        const ref = assigned.cy7 || assigned.cellmask || assigned.hoechst || assigned.poi || entries[0];
+        state.width = ref.width;
+        state.height = ref.height;
+        state.scaleBarBox = null;
+        CH_KEYS.forEach((k) => {
+          const ch = assigned[k];
+          if (ch && ch.width === state.width && ch.height === state.height) {
+            state.channels[k] = ch;
+            if (ch.scaleBarBox && !state.scaleBarBox) state.scaleBarBox = ch.scaleBarBox;
+          } else {
+            state.channels[k] = null;
+          }
+        });
+
+        // Clean FOV name from first filename
+        const baseName = files[0].name.replace(/\.(tiff?|png|jpe?g|webp)$/i, '').replace(/_\(\d+\)$/, '');
+        state.fovName = baseName || 'FOV_1';
+        $('fovNameInput').value = state.fovName;
+
+        // Auto-calibrate pixel size if 10 µm scale bar detected around ~145 px on 2304px image
+        if (state.scaleBarBox && state.scaleBarBox.barWidthPx >= 20) {
+          const estUm = +(10 / state.scaleBarBox.barWidthPx).toFixed(4);
+          if (estUm >= 0.02 && estUm <= 1.0) {
+            state.umPerPixel = estUm;
+            $('umPerPixelInput').value = String(estUm);
+          }
+        }
+      }
+
+      state.excludedCellIds = new Set();
+      state.selectedCellId = null;
+      state.lineCoords = null;
+      state.lineProfile = null;
+
+      updateChannelFileLabels();
+      autoContrastAll(false);
+      fitImageToStage();
+      runFullAnalysis();
+    } catch (err) {
+      console.error(err);
+      setStatus(`Error decoding file: ${err.message}`, 'idle');
+    }
+  }
+
+  function loadDemo(phenotype) {
+    setStatus('Generating realistic 4-channel synthetic microscopy demo…', 'busy');
+    const demo = DemoData.generateDemoDataset({ width: 512, height: 512, seed: 2026, phenotype: phenotype || 'mixed' });
+    state.fovName = demo.name;
+    state.width = demo.width;
+    state.height = demo.height;
+    state.umPerPixel = demo.umPerPixel;
+    state.scaleBarBox = demo.scaleBarBox;
+    CH_KEYS.forEach((k) => {
+      state.channels[k] = {
+        ...demo.channels[k],
+        width: demo.width,
+        height: demo.height,
+      };
+    });
+    $('fovNameInput').value = state.fovName;
+    $('umPerPixelInput').value = String(state.umPerPixel);
+    state.excludedCellIds = new Set();
+    state.selectedCellId = null;
+    state.lineCoords = null;
+    state.lineProfile = null;
+
+    // Adjust demo defaults smoothly (512px full-res -> 4 px half-width ≈ 1 µm)
+    $('memWidthSlider').value = '4';
+    $('memWidthVal').textContent = '4 px';
+
+    updateChannelFileLabels();
+    autoContrastAll(false);
+    fitImageToStage();
+    runFullAnalysis();
+  }
+
+  function updateChannelFileLabels() {
+    const map = {
+      hoechst: 'fileHoechst',
+      poi: 'filePoi',
+      cellmask: 'fileCellmask',
+      cy7: 'fileCy7',
+    };
+    CH_KEYS.forEach((k) => {
+      const el = $(map[k]);
+      const ch = state.channels[k];
+      if (!el) return;
+      el.textContent = ch ? `${ch.filename} (${ch.bitsPerSample || 8}-bit)` : 'Not loaded';
+    });
+  }
+
+  function autoContrastAll(shouldRender) {
+    const sliderIds = {
+      hoechst: ['minHoechst', 'maxHoechst', 'minValHoechst', 'maxValHoechst'],
+      poi: ['minPoi', 'maxPoi', 'minValPoi', 'maxValPoi'],
+      cellmask: ['minCellmask', 'maxCellmask', 'minValCellmask', 'maxValCellmask'],
+      cy7: ['minCy7', 'maxCy7', 'minValCy7', 'maxValCy7'],
+    };
+
+    CH_KEYS.forEach((k) => {
+      const ch = state.channels[k];
+      if (!ch || !ch.rawIntensity) return;
+      const arr = ch.rawIntensity;
+      const maxPoss = Math.max(1, ch.observedMax || ch.maxPossible || 255);
+      const pLow = Segmentation.percentile(arr, k === 'cy7' ? 18 : 8);
+      const pHigh = Segmentation.percentile(arr, k === 'poi' ? 99.6 : k === 'cy7' ? 99.4 : 99.2);
+      const minV = Math.floor(pLow);
+      const maxV = Math.max(minV + 5, Math.ceil(pHigh));
+
+      state.display[k].min = minV;
+      state.display[k].max = maxV;
+
+      const [minId, maxId, minValId, maxValId] = sliderIds[k];
+      const slMax = Math.max(255, Math.ceil(maxPoss));
+      $(minId).max = String(slMax);
+      $(maxId).max = String(slMax);
+      $(minId).value = String(minV);
+      $(maxId).value = String(maxV);
+      $(minValId).textContent = String(minV);
+      $(maxValId).textContent = String(maxV);
+    });
+
+    if (shouldRender !== false) {
+      state.offscreenDirty = true;
+      renderStage();
+    }
+  }
+
+  // --- Read UI Parameters ---
+  function getSegmentationParams() {
+    const defaultMinNucArea = state.width >= 1500 ? 1800 : 120;
+    const defaultBgSigma = state.width >= 1500 ? 64 : 18;
+    return {
+      mode: $('segModeSelect').value,
+      targetWorkSize: Number($('workSizeSelect').value) || 576,
+      nucleiThresholdScale: Number($('nucThreshSlider').value) || 0.62,
+      minNucleusAreaPx: defaultMinNucArea,
+      splitTouchingNuclei: true,
+      cellMaskThresholdScale: Number($('cmThreshSlider').value) || 0.36,
+      cy7Weight: Number($('cy7WeightSlider').value),
+      cy7BgSigmaFullPx: defaultBgSigma,
+      cy7RidgeFusionThreshold: Number($('cy7FusionSlider').value) || 0.25,
+      cy7DirectThreshold: Math.max(0.12, (Number($('cy7FusionSlider').value) || 0.25) * 0.9),
+      membraneHalfWidthFullPx: Number($('memWidthSlider').value) || 8,
+      mergeBinucleated: $('mergeBinucleatedCheck').checked,
+      binucleatedRidgeMax: Number($('binucRidgeSlider').value) || 0.095,
+      excludeScaleBar: $('excludeScaleBarCheck').checked,
+      excludeBorderCells: $('excludeBorderCellsCheck').checked,
+      scaleBarBox: state.scaleBarBox,
+    };
+  }
+
+  function runFullAnalysis() {
+    if (!state.width || !state.height) {
+      setStatus('Load microscopy images or click Load Demo first.', 'idle');
+      return;
+    }
+
+    setStatus('Running Cy7-guided membrane segmentation and colocalization…', 'busy');
+
+    // Yield one frame so status indicator updates visibly before computation
+    setTimeout(() => {
+      try {
+        const t0 = performance.now();
+        const fullCh = {
+          hoechst: state.channels.hoechst ? state.channels.hoechst.rawIntensity : null,
+          poi: state.channels.poi ? state.channels.poi.rawIntensity : null,
+          cellmask: state.channels.cellmask ? state.channels.cellmask.rawIntensity : null,
+          cy7: state.channels.cy7 ? state.channels.cy7.rawIntensity : null,
+        };
+
+        const segParams = getSegmentationParams();
+        const seg = Segmentation.segmentMembranes(fullCh, state.width, state.height, segParams);
+        state.seg = seg;
+
+        // Build downsampled working channels for fast colocalization
+        state.workChannels = {
+          hoechst: fullCh.hoechst ? Segmentation.downsampleBox(fullCh.hoechst, state.width, state.height, seg.workFactor).data : null,
+          poi: fullCh.poi ? Segmentation.downsampleBox(fullCh.poi, state.width, state.height, seg.workFactor).data : null,
+          cellmask: fullCh.cellmask ? Segmentation.downsampleBox(fullCh.cellmask, state.width, state.height, seg.workFactor).data : null,
+          cy7: fullCh.cy7 ? Segmentation.downsampleBox(fullCh.cy7, state.width, state.height, seg.workFactor).data : null,
+        };
+
+        runColocalizationOnly();
+
+        // Auto-place a cross-membrane line profile across a representative cell if none drawn yet
+        if (!state.lineCoords && seg.cells.length > 0) {
+          autoSampleLineProfile(false);
+        } else if (state.lineCoords) {
+          refreshLineProfile();
+        }
+
+        state.offscreenDirty = true;
+        renderStage();
+
+        const ms = Math.round(performance.now() - t0);
+        const ag = seg.cy7Agreement;
+        setStatus(
+          `Analyzed ${seg.cellCount} cells (${seg.nucleiCount} nuclei) in ${ms} ms · Cy7 Membrane Agreement: ${ag.agreementGrade} (${formatNum(ag.cy7EnrichmentRatio, 2)}× enrichment, ${formatNum(ag.cy7RidgeRecallPct, 1)}% ridge recall).`,
+          'ok'
+        );
+      } catch (err) {
+        console.error(err);
+        setStatus(`Analysis error: ${err.message}`, 'idle');
+      }
+    }, 16);
+  }
+
+  function runColocalizationOnly() {
+    if (!state.seg || !state.workChannels) return;
+    const chA = $('colocChanA').value;
+    const chB = $('colocChanB').value;
+    const roiMode = $('colocRoiSelect').value;
+    const bgMode = $('bgModeSelect').value;
+    state.umPerPixel = Math.max(0.001, Number($('umPerPixelInput').value) || 0.069);
+
+    // Optional local flat-field Cy7 mode uses background-flattened Cy7 while keeping all raw channels untouched
+    const evalChannels = Object.assign({}, state.workChannels);
+    if (bgMode === 'flat-cy7' && state.seg.cy7Flat) {
+      evalChannels.cy7 = state.seg.cy7Flat;
+    }
+
+    if (!evalChannels[chA] || !evalChannels[chB]) {
+      setStatus(`Cannot compute colocalization: channel "${!evalChannels[chA] ? chA : chB}" is not loaded.`, 'idle');
+      return;
+    }
+
+    state.analysis = Colocalization.analyzeColocalization(evalChannels, state.seg, {
+      channelA: chA,
+      channelB: chB,
+      roiMode,
+      subtractBackground: bgMode === 'median',
+      excludedCellIds: state.excludedCellIds,
+      costesIterations: 50,
+      umPerPixel: state.umPerPixel,
+    });
+
+    renderAnalyticsUI();
+  }
+
+  // --- Analytics UI Rendering ---
+  function renderAnalyticsUI() {
+    const seg = state.seg;
+    const an = state.analysis;
+    if (!seg || !an) return;
+
+    // 1. Cy7 Membrane Agreement QC
+    const ag = seg.cy7Agreement;
+    const gradeBadge = $('cy7GradeBadge');
+    gradeBadge.textContent = ag.agreementGrade;
+    gradeBadge.className = 'grade-pill ' + (
+      ag.agreementGrade === 'Excellent'
+        ? 'grade-excellent'
+        : ag.agreementGrade === 'Good'
+        ? 'grade-good'
+        : ag.agreementGrade === 'Moderate'
+        ? 'grade-moderate'
+        : 'grade-review'
+    );
+    $('kpiCy7Enrich').textContent = ag.hasCy7 ? `${formatNum(ag.cy7EnrichmentRatio, 2)}×` : 'N/A';
+    $('kpiCy7Recall').textContent = ag.hasCy7 ? `${formatNum(ag.cy7RidgeRecallPct, 1)}%` : 'N/A';
+    $('kpiCy7Offset').textContent = ag.hasCy7
+      ? `${formatNum(ag.medianPeakOffsetPx, 1)} px`
+      : 'N/A';
+    $('kpiCy7Dice').textContent = ag.hasCy7 ? formatNum(ag.cy7Dice, 3) : 'N/A';
+
+    // 2. Colocalization Metrics
+    const chAName = CH_META[an.options.channelA]?.name || an.options.channelA;
+    const chBName = CH_META[an.options.channelB]?.name || an.options.channelB;
+    $('colocCardTitle').textContent = `Colocalization (${chAName} vs ${chBName})`;
+    const roiLabels = {
+      membrane: 'Membrane ROI',
+      cells: 'Whole Cells',
+      cytoplasm: 'Cytoplasm ROI',
+      nucleus: 'Nucleus ROI',
+    };
+    $('activeRoiBadge').textContent = roiLabels[an.options.roiMode] || an.options.roiMode;
+
+    const roi = an.activeRoi;
+    $('kpiPearson').textContent = formatNum(roi.pearsonR, 3);
+    $('kpiPearsonAbove').textContent = `Above Costes: ${formatNum(roi.rAboveCostes, 3)}`;
+    $('kpiSpearman').textContent = formatNum(roi.spearmanRho, 3);
+    $('kpiIcq').textContent = (roi.liICQ >= 0 ? '+' : '') + formatNum(roi.liICQ, 3);
+    $('kpiTM1').textContent = formatNum(roi.tM1, 3);
+    $('kpiTM2').textContent = formatNum(roi.tM2, 3);
+    const shuf = roi.costesShuffle || {};
+    $('kpiCostesP').textContent = shuf.iterations ? formatNum(shuf.pValue, 2) : '—';
+    $('kpiCostesZ').textContent = shuf.iterations ? `Z = ${formatNum(shuf.zScore, 1)}` : '—';
+
+    // Regional Comparison Table
+    const regBody = $('regionalTableBody');
+    regBody.innerHTML = ['membrane', 'cells', 'cytoplasm', 'nucleus']
+      .map((key) => {
+        const r = an.regions[key];
+        const isActive = key === an.options.roiMode;
+        return `<tr style="${isActive ? 'background: var(--accent-soft); font-weight: 700;' : ''}">
+          <td>${roiLabels[key]}</td>
+          <td>${formatNum(r.pearsonR, 3)}</td>
+          <td>${formatNum(r.tM1, 3)}</td>
+          <td>${formatNum(r.tM2, 3)}</td>
+          <td>${(r.liICQ >= 0 ? '+' : '') + formatNum(r.liICQ, 3)}</td>
+        </tr>`;
+      })
+      .join('');
+
+    // 3. Cytofluorogram
+    $('cytoLabelX').textContent = chAName;
+    $('cytoLabelY').textContent = chBName;
+    $('costesGateReadout').textContent = `TA=${formatNum(roi.costesTA, 1)} / TB=${formatNum(roi.costesTB, 1)}`;
+    $('cytoPixelCount').textContent = `${roi.pixelCount.toLocaleString()} ROI pixels`;
+    renderCytofluorogram(roi);
+
+    // 4. Subcellular POI Partitioning
+    const sum = an.summary;
+    $('cellCountBadge').textContent = `${sum.includedCells}/${sum.totalCells} cells`;
+    const memPct = Math.max(0, Math.min(100, sum.meanPoiMemFracPct));
+    const cytoPct = Math.max(0, Math.min(100, sum.meanPoiCytoFracPct));
+    const nucPct = Math.max(0, Math.min(100, sum.meanPoiNucFracPct));
+    $('barMem').style.width = `${memPct}%`;
+    $('barCyto').style.width = `${cytoPct}%`;
+    $('barNuc').style.width = `${nucPct}%`;
+    $('pctPoiMem').textContent = `${formatNum(memPct, 1)}%`;
+    $('pctPoiCyto').textContent = `${formatNum(cytoPct, 1)}%`;
+    $('pctPoiNuc').textContent = `${formatNum(nucPct, 1)}%`;
+    $('kpiMli').textContent = `${formatNum(sum.meanMLI, 2)}×`;
+    $('kpiCellMeanR').textContent = formatNum(sum.meanCellPearsonR, 3);
+    $('kpiCellSdR').textContent = `SD: ${formatNum(sum.sdCellPearsonR, 3)}`;
+
+    // 5. Single-Cell Table & Selected Cell Inspector
+    renderSingleCellTable();
+    renderSelectedCellBox();
+  }
+
+  function renderSingleCellTable() {
+    const tbody = $('singleCellTableBody');
+    const an = state.analysis;
+    if (!an || !an.perCell.length) {
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--muted)">No cells detected</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = an.perCell
+      .map((c) => {
+        const cls = [
+          'cell-row',
+          c.id === state.selectedCellId ? 'selected' : '',
+          c.excluded ? 'excluded' : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+        return `<tr class="${cls}" data-cell-id="${c.id}">
+          <td>#${c.id}${c.nucleiCount > 1 ? ` (${c.nucleiCount}n)` : ''}</td>
+          <td>${formatNum(c.cy7Enrichment, 1)}×</td>
+          <td>${formatNum(c.pearsonR, 2)}</td>
+          <td>${formatNum(c.tM1, 2)}</td>
+          <td>${formatNum(c.poiMemFracPct, 1)}%</td>
+          <td>${formatNum(c.membraneLocalizationIndex, 2)}</td>
+          <td><span class="qc-chip ${c.excluded ? 'qc-out' : 'qc-in'}">${c.excluded ? 'Excl' : 'OK'}</span></td>
+        </tr>`;
+      })
+      .join('');
+  }
+
+  function renderSelectedCellBox() {
+    const box = $('selectedCellBox');
+    if (!state.analysis || !state.selectedCellId) {
+      box.hidden = true;
+      return;
+    }
+    const c = state.analysis.perCell.find((x) => x.id === state.selectedCellId);
+    if (!c) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    $('selectedCellTitle').textContent = `Cell #${c.id} · Area ${formatNum(c.areaUm2, 1)} µm² (${c.nucleiCount} ${c.nucleiCount > 1 ? 'nuclei' : 'nucleus'})`;
+    $('btnToggleSelectedExclude').textContent = c.excluded ? 'Restore Cell' : 'Exclude Cell';
+    $('selectedCellDetails').textContent =
+      `Cy7 Enrich: ${formatNum(c.cy7Enrichment, 2)}× (${formatNum(c.cy7SupportPct, 0)}% ridge) | ` +
+      `r=${formatNum(c.pearsonR, 3)}, Mem r=${formatNum(c.membranePearsonR, 3)}, tM1=${formatNum(c.tM1, 3)}, tM2=${formatNum(c.tM2, 3)} | ` +
+      `POI Mem ${formatNum(c.poiMemFracPct, 1)}% / Cyto ${formatNum(c.poiCytoFracPct, 1)}% / Nuc ${formatNum(c.poiNucFracPct, 1)}% (MLI ${formatNum(c.membraneLocalizationIndex, 2)}×)`;
+  }
+
+  // --- 2D Cytofluorogram Renderer ---
+  function renderCytofluorogram(roi) {
+    const canvas = $('cytoCanvas');
+    if (!canvas || !roi || !roi.cytofluorogram) return;
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width;
+    const H = canvas.height;
+    ctx.fillStyle = '#0b1120';
+    ctx.fillRect(0, 0, W, H);
+
+    const cf = roi.cytofluorogram;
+    const B = cf.bins;
+    const pad = 16;
+    const plotW = W - pad - 6;
+    const plotH = H - pad - 6;
+    const cellW = plotW / B;
+    const cellH = plotH / B;
+    const logMax = Math.log1p(Math.max(1, cf.maxBin));
+
+    for (let iy = 0; iy < B; iy++) {
+      for (let ix = 0; ix < B; ix++) {
+        const cnt = cf.grid[iy * B + ix];
+        if (!cnt) continue;
+        const norm = Math.log1p(cnt) / logMax;
+        // Viridis-inspired teal -> yellow perceptual ramp
+        const r = Math.round(20 + 235 * Math.pow(norm, 1.4));
+        const g = Math.round(70 + 175 * Math.pow(norm, 0.8));
+        const b = Math.round(130 * (1 - norm * 0.7));
+        ctx.fillStyle = `rgb(${r},${g},${b})`;
+        const px = pad + ix * cellW;
+        const py = pad + plotH - (iy + 1) * cellH;
+        ctx.fillRect(px, py, Math.ceil(cellW), Math.ceil(cellH));
+      }
+    }
+
+    // Axes
+    ctx.strokeStyle = 'rgba(148,163,184,0.5)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(pad, 6);
+    ctx.lineTo(pad, pad + plotH);
+    ctx.lineTo(pad + plotW, pad + plotH);
+    ctx.stroke();
+
+    // Costes thresholds dashed lines
+    const tx = pad + Math.min(1, Math.max(0, roi.costesTA / cf.maxA)) * plotW;
+    const ty = pad + plotH - Math.min(1, Math.max(0, roi.costesTB / cf.maxB)) * plotH;
+    ctx.save();
+    ctx.setLineDash([4, 3]);
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(tx, 6);
+    ctx.lineTo(tx, pad + plotH);
+    ctx.moveTo(pad, ty);
+    ctx.lineTo(pad + plotW, ty);
+    ctx.stroke();
+
+    // Regression line
+    ctx.setLineDash([]);
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 1.3;
+    const yAt0 = roi.intercept;
+    const yAtMax = roi.slope * cf.maxA + roi.intercept;
+    ctx.beginPath();
+    ctx.moveTo(pad, pad + plotH - Math.min(1, Math.max(0, yAt0 / cf.maxB)) * plotH);
+    ctx.lineTo(pad + plotW, pad + plotH - Math.min(1, Math.max(0, yAtMax / cf.maxB)) * plotH);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // --- Cross-Membrane Line Profile ---
+  function autoSampleLineProfile(shouldRender) {
+    const seg = state.seg;
+    if (!seg || !seg.cells.length) return;
+    // Pick a well-defined central cell with strong Cy7 enrichment
+    const cxMid = seg.fullWidth * 0.5;
+    const cyMid = seg.fullHeight * 0.5;
+    const sorted = seg.cells
+      .filter((c) => !c.touchesBorder)
+      .sort((a, b) => {
+        const da = Math.hypot(a.centroidX - cxMid, a.centroidY - cyMid);
+        const db = Math.hypot(b.centroidX - cxMid, b.centroidY - cyMid);
+        return da - db;
+      });
+    const cell = sorted[0] || seg.cells[0];
+    const halfSpan = Math.max(30, (cell.bbox.x1 - cell.bbox.x0) * 0.72);
+    state.lineCoords = {
+      x0: Math.max(4, cell.centroidX - halfSpan),
+      y0: cell.centroidY,
+      x1: Math.min(seg.fullWidth - 5, cell.centroidX + halfSpan),
+      y1: cell.centroidY,
+    };
+    refreshLineProfile();
+    if (shouldRender !== false) renderStage();
+  }
+
+  function refreshLineProfile() {
+    if (!state.seg || !state.lineCoords) return;
+    const fullCh = {
+      hoechst: state.channels.hoechst ? state.channels.hoechst.rawIntensity : null,
+      poi: state.channels.poi ? state.channels.poi.rawIntensity : null,
+      cellmask: state.channels.cellmask ? state.channels.cellmask.rawIntensity : null,
+      cy7: state.channels.cy7 ? state.channels.cy7.rawIntensity : null,
+    };
+    const lc = state.lineCoords;
+    state.lineProfile = Colocalization.extractLineProfile(
+      fullCh,
+      state.seg,
+      lc.x0,
+      lc.y0,
+      lc.x1,
+      lc.y1,
+      state.umPerPixel
+    );
+    $('profileLengthBadge').textContent = `Length: ${formatNum(state.lineProfile.lengthUm, 1)} µm (${Math.round(state.lineProfile.lengthPx)} px)`;
+    renderLineProfileChart();
+  }
+
+  function renderLineProfileChart() {
+    const canvas = $('lineProfileCanvas');
+    if (!canvas) return;
+    const rect = canvas.parentElement.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const W = Math.max(300, Math.floor(rect.width));
+    const H = Math.max(150, Math.floor(rect.height));
+    if (canvas.width !== Math.floor(W * dpr) || canvas.height !== Math.floor(H * dpr)) {
+      canvas.width = Math.floor(W * dpr);
+      canvas.height = Math.floor(H * dpr);
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    ctx.fillStyle = '#0b1120';
+    ctx.fillRect(0, 0, W, H);
+
+    const prof = state.lineProfile;
+    if (!prof || !prof.points.length) {
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '12px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Select "Line Profile" and drag across any cell membrane to verify Cy7 peak alignment', W / 2, H / 2);
+      return;
+    }
+
+    const padL = 38;
+    const padR = 14;
+    const padT = 18;
+    const padB = 26;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const pts = prof.points;
+    const n = pts.length;
+
+    // Shaded Segmented Membrane Band regions!
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.24)';
+    for (let i = 0; i < n; i++) {
+      if (pts[i].isMembrane) {
+        const x = padL + (i / (n - 1)) * plotW;
+        const bw = Math.max(2, plotW / (n - 1) + 0.6);
+        ctx.fillRect(x - bw * 0.5, padT, bw, plotH);
+      }
+    }
+
+    // Horizontal grid lines
+    ctx.strokeStyle = 'rgba(148,163,184,0.16)';
+    ctx.lineWidth = 1;
+    for (let g = 0; g <= 4; g++) {
+      const gy = padT + (plotH * g) / 4;
+      ctx.beginPath();
+      ctx.moveTo(padL, gy);
+      ctx.lineTo(padL + plotW, gy);
+      ctx.stroke();
+    }
+
+    // Normalize each channel to its display [min, max] range for fair visual peak comparison
+    const series = [
+      { key: 'cellmask', color: 'rgba(239, 68, 68, 0.65)', width: 1.3 },
+      { key: 'hoechst', color: 'rgba(56, 189, 248, 0.72)', width: 1.3 },
+      { key: 'poi', color: '#22c55e', width: 1.9 },
+      { key: 'cy7', color: '#f8fafc', width: 2.1 },
+    ];
+
+    for (const s of series) {
+      if (!state.channels[s.key]) continue;
+      let maxV = 1;
+      for (let i = 0; i < n; i++) if (pts[i][s.key] > maxV) maxV = pts[i][s.key];
+      const dMax = Math.max(maxV, state.display[s.key].max * 0.5);
+      const dMin = Math.min(state.display[s.key].min, maxV * 0.2);
+      const span = Math.max(1, dMax - dMin);
+
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = s.width;
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const x = padL + (i / (n - 1)) * plotW;
+        const norm = Math.max(0, Math.min(1, (pts[i][s.key] - dMin) / span));
+        const y = padT + plotH * (1 - norm);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+
+    // Axes labels
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '10px monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText('100%', padL - 5, padT + 6);
+    ctx.fillText('0%', padL - 5, padT + plotH + 3);
+    ctx.textAlign = 'left';
+    ctx.fillText('0 µm', padL, H - 8);
+    ctx.textAlign = 'right';
+    ctx.fillText(`${formatNum(prof.lengthUm, 1)} µm`, padL + plotW, H - 8);
+
+    // Compact top legend
+    const leg = [
+      ['Cy7 (Grey)', '#f8fafc'],
+      ['POI (FITC)', '#22c55e'],
+      ['CellMask', '#ef4444'],
+      ['Hoechst', '#38bdf8'],
+      ['Seg. Membrane', '#f59e0b'],
+    ];
+    let lx = padL;
+    ctx.textAlign = 'left';
+    for (const [label, col] of leg) {
+      ctx.fillStyle = col;
+      ctx.fillRect(lx, 4, 8, 6);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillText(label, lx + 11, 10);
+      lx += ctx.measureText(label).width + 22;
+    }
+  }
+
+  // --- Offscreen Optical Composite Builder (Fast 60fps Pan/Zoom/Swipe!) ---
+  function rebuildOffscreenBuffer() {
+    if (!state.width || !state.height) return;
+    // Render at working grid resolution (or up to 1152px) for buttery-smooth interactive panning/zooming
+    const wf = state.seg ? state.seg.workFactor : Math.max(1, Math.round(Math.max(state.width, state.height) / 576));
+    const rw = state.seg ? state.seg.workWidth : Math.floor(state.width / wf);
+    const rh = state.seg ? state.seg.workHeight : Math.floor(state.height / wf);
+
+    if (!state.offscreenCanvas) state.offscreenCanvas = document.createElement('canvas');
+    state.offscreenCanvas.width = rw;
+    state.offscreenCanvas.height = rh;
+    const ctx = state.offscreenCanvas.getContext('2d');
+    const imgData = ctx.createImageData(rw, rh);
+    const out = imgData.data;
+
+    // Also prepare left-side raw Cy7 buffer for Split Swipe mode
+    if (!state.offscreenSwipeCanvas) state.offscreenSwipeCanvas = document.createElement('canvas');
+    state.offscreenSwipeCanvas.width = rw;
+    state.offscreenSwipeCanvas.height = rh;
+    const sCtx = state.offscreenSwipeCanvas.getContext('2d');
+    const sImgData = sCtx.createImageData(rw, rh);
+    const sOut = sImgData.data;
+
+    const wc = state.workChannels || {
+      hoechst: state.channels.hoechst ? Segmentation.downsampleBox(state.channels.hoechst.rawIntensity, state.width, state.height, wf).data : null,
+      poi: state.channels.poi ? Segmentation.downsampleBox(state.channels.poi.rawIntensity, state.width, state.height, wf).data : null,
+      cellmask: state.channels.cellmask ? Segmentation.downsampleBox(state.channels.cellmask.rawIntensity, state.width, state.height, wf).data : null,
+      cy7: state.channels.cy7 ? Segmentation.downsampleBox(state.channels.cy7.rawIntensity, state.width, state.height, wf).data : null,
+    };
+
+    const normCh = (key, v) => {
+      const d = state.display[key];
+      const span = Math.max(1, d.max - d.min);
+      return Math.max(0, Math.min(1, (v - d.min) / span));
+    };
+
+    const seg = state.seg;
+    const mode = state.viewMode;
+    const alpha = state.overlayOpacity;
+    const showMask = state.showMaskOverlay;
+    const N = rw * rh;
+
+    for (let i = 0; i < N; i++) {
+      const hoe = wc.hoechst ? normCh('hoechst', wc.hoechst[i]) : 0;
+      const poi = wc.poi ? normCh('poi', wc.poi[i]) : 0;
+      const cm = wc.cellmask ? normCh('cellmask', wc.cellmask[i]) : 0;
+      const cy7 = wc.cy7 ? normCh('cy7', wc.cy7[i]) : 0;
+
+      // Raw Cy7 grayscale for swipe left half
+      const cy7G = Math.round(cy7 * 255);
+      const j = i * 4;
+      sOut[j] = cy7G;
+      sOut[j + 1] = cy7G;
+      sOut[j + 2] = cy7G;
+      sOut[j + 3] = 255;
+
+      let r = 0;
+      let g = 0;
+      let b = 0;
+
+      if (mode === 'cy7-qc' || mode === 'swipe') {
+        r = cy7G;
+        g = cy7G;
+        b = cy7G;
+      } else if (mode === 'poi-mem') {
+        const bgCy7 = Math.round(cy7 * 75);
+        r = bgCy7;
+        g = Math.min(255, Math.round(poi * 255 + bgCy7));
+        b = bgCy7;
+      } else if (mode === 'cy7-ridge' && seg && seg.cy7RidgeNorm) {
+        const rv = Math.round(seg.cy7RidgeNorm[i] * 255);
+        r = Math.round(rv * 0.9);
+        g = rv;
+        b = Math.min(255, Math.round(rv * 1.05));
+      } else if (mode === 'compartments' && seg) {
+        const comp = seg.compartmentMap[i];
+        const cid = seg.cellLabels[i];
+        const isExcl = cid > 0 && state.excludedCellIds.has(cid);
+        if (comp === 3) { r = 20; g = 184; b = 166; } // Membrane teal
+        else if (comp === 2) { r = 180; g = 110; b = 20; } // Cytoplasm warm amber
+        else if (comp === 1) { r = 56; g = 130; b = 246; } // Nucleus blue
+        else { r = 12; g = 18; b = 32; }
+        if (isExcl) { r = Math.round(r * 0.3); g = Math.round(g * 0.3); b = Math.round(b * 0.3); }
+        if (seg.boundaryMask[i]) { r = 250; g = 204; b = 21; }
+      } else {
+        // 4-Ch Merge
+        if (state.display.hoechst.visible) {
+          r += hoe * 48;
+          g += hoe * 155;
+          b += hoe * 255;
+        }
+        if (state.display.poi.visible) {
+          r += poi * 34;
+          g += poi * 235;
+          b += poi * 75;
+        }
+        if (state.display.cellmask.visible) {
+          r += cm * 215;
+          g += cm * 28;
+          b += cm * 35;
+        }
+        if (state.display.cy7.visible) {
+          r += cy7 * 175;
+          g += cy7 * 175;
+          b += cy7 * 175;
+        }
+      }
+
+      // Overlay segmented membrane band & centerline on Merge, Cy7 QC, POI+Mem, Swipe
+      if (seg && mode !== 'compartments' && mode !== 'cy7-ridge' && (showMask || mode === 'cy7-qc' || mode === 'swipe')) {
+        const cid = seg.cellLabels[i];
+        const isSelected = cid > 0 && cid === state.selectedCellId;
+        const isExcl = cid > 0 && state.excludedCellIds.has(cid);
+
+        if (seg.compartmentMap[i] === 3) {
+          if (seg.boundaryMask[i]) {
+            const cR = isExcl ? 239 : isSelected ? 56 : 251;
+            const cG = isExcl ? 68 : isSelected ? 189 : 191;
+            const cB = isExcl ? 68 : isSelected ? 248 : 36;
+            const a2 = Math.min(1, alpha + 0.25);
+            r = r * (1 - a2) + cR * a2;
+            g = g * (1 - a2) + cG * a2;
+            b = b * (1 - a2) + cB * a2;
+          } else {
+            const cR = isExcl ? 220 : isSelected ? 14 : 20;
+            const cG = isExcl ? 38 : isSelected ? 165 : 184;
+            const cB = isExcl ? 38 : isSelected ? 233 : 166;
+            const a1 = alpha * 0.52;
+            r = r * (1 - a1) + cR * a1;
+            g = g * (1 - a1) + cG * a1;
+            b = b * (1 - a1) + cB * a1;
+          }
+        } else if (isSelected && seg.compartmentMap[i] > 0) {
+          r = r * 0.8 + 56 * 0.2;
+          g = g * 0.8 + 189 * 0.2;
+          b = b * 0.8 + 248 * 0.2;
+        }
+      }
+
+      out[j] = Math.min(255, Math.max(0, Math.round(r)));
+      out[j + 1] = Math.min(255, Math.max(0, Math.round(g)));
+      out[j + 2] = Math.min(255, Math.max(0, Math.round(b)));
+      out[j + 3] = 255;
+    }
+
+    ctx.putImageData(imgData, 0, 0);
+    sCtx.putImageData(sImgData, 0, 0);
+    state.offscreenDirty = false;
+  }
+
+  function fitImageToStage() {
+    const wrap = $('canvasWrap');
+    if (!wrap || !state.width || !state.height) return;
+    const rect = wrap.getBoundingClientRect();
+    const scale = Math.min((rect.width - 16) / state.width, (rect.height - 16) / state.height);
+    state.zoom = Math.max(0.05, scale);
+    state.panX = (rect.width - state.width * state.zoom) * 0.5;
+    state.panY = (rect.height - state.height * state.zoom) * 0.5;
+    $('zoomReadout').textContent = `${Math.round(state.zoom * 100)}%`;
+  }
+
+  function renderStage() {
+    const canvas = $('microscopyCanvas');
+    const wrap = $('canvasWrap');
+    if (!canvas || !wrap) return;
+    const rect = wrap.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const cw = Math.max(200, Math.floor(rect.width));
+    const ch = Math.max(200, Math.floor(rect.height));
+    if (canvas.width !== Math.floor(cw * dpr) || canvas.height !== Math.floor(ch * dpr)) {
+      canvas.width = Math.floor(cw * dpr);
+      canvas.height = Math.floor(ch * dpr);
+    }
+
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#0b1120';
+    ctx.fillRect(0, 0, cw, ch);
+
+    if (!state.width || !state.height) {
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '14px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Drop 4-channel TIFF/PNG images or click "Load Demo" to begin', cw / 2, ch / 2);
+      return;
+    }
+
+    if (state.offscreenDirty || !state.offscreenCanvas) {
+      rebuildOffscreenBuffer();
+    }
+
+    const drawW = state.width * state.zoom;
+    const drawH = state.height * state.zoom;
+
+    ctx.imageSmoothingEnabled = state.zoom < 2.5;
+    if (state.viewMode === 'swipe') {
+      const splitX = Math.round(cw * state.swipeFrac);
+      // Left side: Raw Cy7 (grey)
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, splitX, ch);
+      ctx.clip();
+      ctx.drawImage(state.offscreenSwipeCanvas, state.panX, state.panY, drawW, drawH);
+      ctx.restore();
+
+      // Right side: Cy7 + Segmented Membrane Overlay
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(splitX, 0, cw - splitX, ch);
+      ctx.clip();
+      ctx.drawImage(state.offscreenCanvas, state.panX, state.panY, drawW, drawH);
+      ctx.restore();
+
+      const handle = $('swipeHandle');
+      handle.classList.add('visible');
+      handle.style.left = `${splitX}px`;
+    } else {
+      $('swipeHandle').classList.remove('visible');
+      ctx.drawImage(state.offscreenCanvas, state.panX, state.panY, drawW, drawH);
+    }
+
+    // Cell ID labels
+    if (state.seg && state.showCellIds) {
+      ctx.save();
+      ctx.font = 'bold 11px monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const c of state.seg.cells) {
+        const sx = state.panX + c.centroidX * state.zoom;
+        const sy = state.panY + c.centroidY * state.zoom;
+        if (sx < -20 || sx > cw + 20 || sy < -20 || sy > ch + 20) continue;
+        const isExcl = state.excludedCellIds.has(c.id);
+        ctx.fillStyle = isExcl ? 'rgba(220,38,38,0.85)' : c.id === state.selectedCellId ? 'rgba(14,165,233,0.92)' : 'rgba(15,23,42,0.75)';
+        ctx.fillRect(sx - 12, sy - 8, 24, 16);
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillText(String(c.id), sx, sy);
+      }
+      ctx.restore();
+    }
+
+    // Line-profile vector overlay
+    if (state.lineCoords) {
+      const lc = state.lineCoords;
+      const x0 = state.panX + lc.x0 * state.zoom;
+      const y0 = state.panY + lc.y0 * state.zoom;
+      const x1 = state.panX + lc.x1 * state.zoom;
+      const y1 = state.panY + lc.y1 * state.zoom;
+      ctx.save();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 3]);
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(x0, y0, 4, 0, Math.PI * 2);
+      ctx.arc(x1, y1, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Dynamic 10 µm scale bar on canvas (bottom-right)
+    const barUm = state.width * state.umPerPixel > 100 ? 20 : 10;
+    const barPx = (barUm / state.umPerPixel) * state.zoom;
+    if (barPx >= 24 && barPx <= cw * 0.4) {
+      const bx = cw - barPx - 16;
+      const by = ch - 18;
+      ctx.fillStyle = 'rgba(15,23,42,0.72)';
+      ctx.fillRect(bx - 8, by - 18, barPx + 16, 26);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(bx, by, barPx, 3);
+      ctx.font = 'bold 11px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${barUm} µm`, bx + barPx * 0.5, by - 5);
+    }
+  }
+
+  function screenToImage(clientX, clientY) {
+    const rect = $('microscopyCanvas').getBoundingClientRect();
+    const sx = clientX - rect.left;
+    const sy = clientY - rect.top;
+    return {
+      sx,
+      sy,
+      ix: (sx - state.panX) / state.zoom,
+      iy: (sy - state.panY) / state.zoom,
+      rect,
+    };
+  }
+
+  function updateHudAt(ix, iy) {
+    if (!state.width || ix < 0 || iy < 0 || ix >= state.width || iy >= state.height) return;
+    const fx = Math.floor(ix);
+    const fy = Math.floor(iy);
+    const fi = fy * state.width + fx;
+    $('hudCoords').textContent = `x: ${fx} px (${formatNum(fx * state.umPerPixel, 1)} µm), y: ${fy} px (${formatNum(fy * state.umPerPixel, 1)} µm)`;
+
+    const vH = state.channels.hoechst ? Math.round(state.channels.hoechst.rawIntensity[fi]) : '—';
+    const vP = state.channels.poi ? Math.round(state.channels.poi.rawIntensity[fi]) : '—';
+    const vM = state.channels.cellmask ? Math.round(state.channels.cellmask.rawIntensity[fi]) : '—';
+    const vC = state.channels.cy7 ? Math.round(state.channels.cy7.rawIntensity[fi]) : '—';
+    $('hudIntensities').textContent = `Hoechst: ${vH} | POI: ${vP} | CellMask: ${vM} | Cy7: ${vC}`;
+
+    if (state.seg) {
+      const wx = Math.min(state.seg.workWidth - 1, Math.floor(fx / state.seg.workFactor));
+      const wy = Math.min(state.seg.workHeight - 1, Math.floor(fy / state.seg.workFactor));
+      const wi = wy * state.seg.workWidth + wx;
+      const compNames = ['Background', 'Nucleus (Hoechst)', 'Cytoplasm', 'Membrane (Cy7-Verified)'];
+      const cid = state.seg.cellLabels[wi];
+      $('hudRegion').textContent = `${compNames[state.seg.compartmentMap[wi]] || '—'}${cid > 0 ? ` · Cell #${cid}` : ''}`;
+    }
+  }
+
+  function getCellIdAtImageCoords(ix, iy) {
+    if (!state.seg || ix < 0 || iy < 0 || ix >= state.width || iy >= state.height) return 0;
+    const wx = Math.min(state.seg.workWidth - 1, Math.floor(ix / state.seg.workFactor));
+    const wy = Math.min(state.seg.workHeight - 1, Math.floor(iy / state.seg.workFactor));
+    return state.seg.cellLabels[wy * state.seg.workWidth + wx];
+  }
+
+  function toggleCellExclusion(cid) {
+    if (!cid) return;
+    if (state.excludedCellIds.has(cid)) state.excludedCellIds.delete(cid);
+    else state.excludedCellIds.add(cid);
+    runColocalizationOnly();
+    state.offscreenDirty = true;
+    renderStage();
+  }
+
+  // --- Wire Events ---
+  function bindEvents() {
+    // Topbar file & demo actions
+    $('btnLoadFiles').addEventListener('click', () => {
+      state.pendingReplaceChannel = null;
+      $('multiFileInput').click();
+    });
+    $('multiFileInput').addEventListener('change', (e) => {
+      handleFileList(e.target.files, null);
+      e.target.value = '';
+    });
+    $('singleChannelInput').addEventListener('change', (e) => {
+      handleFileList(e.target.files, state.pendingReplaceChannel);
+      e.target.value = '';
+    });
+
+    document.querySelectorAll('.btn-replace-ch').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.pendingReplaceChannel = btn.dataset.ch;
+        $('singleChannelInput').click();
+      });
+    });
+
+    // Dropzone
+    const dz = $('dropzone');
+    dz.addEventListener('click', () => $('multiFileInput').click());
+    dz.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('multiFileInput').click(); }
+    });
+    ['dragenter', 'dragover'].forEach((evt) => {
+      dz.addEventListener(evt, (e) => { e.preventDefault(); dz.classList.add('drag-over'); });
+    });
+    ['dragleave', 'drop'].forEach((evt) => {
+      dz.addEventListener(evt, (e) => { e.preventDefault(); dz.classList.remove('drag-over'); });
+    });
+    dz.addEventListener('drop', (e) => {
+      if (e.dataTransfer && e.dataTransfer.files.length) handleFileList(e.dataTransfer.files, null);
+    });
+
+    $('btnLoadDemo').addEventListener('click', () => loadDemo($('demoPhenotypeSelect').value));
+    $('btnRunAnalysis').addEventListener('click', () => runFullAnalysis());
+    $('btnAutoContrast').addEventListener('click', () => autoContrastAll(true));
+    $('btnAutoProfile').addEventListener('click', () => autoSampleLineProfile(true));
+
+    // Per-channel visibility & contrast sliders
+    const chBindings = [
+      ['hoechst', 'visHoechst', 'minHoechst', 'maxHoechst', 'minValHoechst', 'maxValHoechst'],
+      ['poi', 'visPoi', 'minPoi', 'maxPoi', 'minValPoi', 'maxValPoi'],
+      ['cellmask', 'visCellmask', 'minCellmask', 'maxCellmask', 'minValCellmask', 'maxValCellmask'],
+      ['cy7', 'visCy7', 'minCy7', 'maxCy7', 'minValCy7', 'maxValCy7'],
+    ];
+    chBindings.forEach(([key, visId, minId, maxId, minValId, maxValId]) => {
+      $(visId).addEventListener('change', (e) => {
+        state.display[key].visible = e.target.checked;
+        state.offscreenDirty = true;
+        renderStage();
+      });
+      $(minId).addEventListener('input', (e) => {
+        state.display[key].min = Number(e.target.value);
+        $(minValId).textContent = e.target.value;
+        state.offscreenDirty = true;
+        renderStage();
+      });
+      $(maxId).addEventListener('input', (e) => {
+        state.display[key].max = Number(e.target.value);
+        $(maxValId).textContent = e.target.value;
+        state.offscreenDirty = true;
+        renderStage();
+      });
+    });
+
+    // Segmentation sliders readout + re-run
+    const sliderReadouts = [
+      ['cy7WeightSlider', 'cy7WeightVal', (v) => Number(v).toFixed(2)],
+      ['memWidthSlider', 'memWidthVal', (v) => `${v} px`],
+      ['cy7FusionSlider', 'cy7FusionVal', (v) => Number(v).toFixed(2)],
+      ['binucRidgeSlider', 'binucRidgeVal', (v) => Number(v).toFixed(3)],
+      ['nucThreshSlider', 'nucThreshVal', (v) => Number(v).toFixed(2)],
+      ['cmThreshSlider', 'cmThreshVal', (v) => Number(v).toFixed(2)],
+    ];
+    sliderReadouts.forEach(([sid, vid, fmt]) => {
+      $(sid).addEventListener('input', (e) => { $(vid).textContent = fmt(e.target.value); });
+      $(sid).addEventListener('change', () => runFullAnalysis());
+    });
+
+    ['segModeSelect', 'mergeBinucleatedCheck', 'excludeScaleBarCheck', 'excludeBorderCellsCheck', 'workSizeSelect'].forEach((id) => {
+      $(id).addEventListener('change', () => runFullAnalysis());
+    });
+
+    // Colocalization controls (instant recompute without re-segmenting!)
+    ['colocChanA', 'colocChanB', 'colocRoiSelect', 'bgModeSelect', 'umPerPixelInput'].forEach((id) => {
+      $(id).addEventListener('change', () => {
+        runColocalizationOnly();
+        if (state.lineCoords) refreshLineProfile();
+        renderStage();
+      });
+    });
+    $('fovNameInput').addEventListener('input', (e) => { state.fovName = e.target.value || 'FOV_1'; });
+
+    // View mode tabs
+    document.querySelectorAll('.view-tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.view-tab').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.viewMode = btn.dataset.view;
+        state.offscreenDirty = true;
+        renderStage();
+      });
+    });
+
+    // Stage tools
+    const setTool = (tool) => {
+      state.toolMode = tool;
+      $('toolPan').classList.toggle('active', tool === 'pan');
+      $('toolLine').classList.toggle('active', tool === 'line');
+      $('toolExclude').classList.toggle('active', tool === 'exclude');
+      const cv = $('microscopyCanvas');
+      cv.classList.toggle('mode-line', tool === 'line');
+      cv.classList.toggle('mode-exclude', tool === 'exclude');
+    };
+    $('toolPan').addEventListener('click', () => setTool('pan'));
+    $('toolLine').addEventListener('click', () => setTool('line'));
+    $('toolExclude').addEventListener('click', () => setTool('exclude'));
+
+    $('showMaskOverlay').addEventListener('change', (e) => {
+      state.showMaskOverlay = e.target.checked;
+      state.offscreenDirty = true;
+      renderStage();
+    });
+    $('showCellIds').addEventListener('change', (e) => {
+      state.showCellIds = e.target.checked;
+      renderStage();
+    });
+    $('overlayOpacity').addEventListener('input', (e) => {
+      state.overlayOpacity = Number(e.target.value) / 100;
+      state.offscreenDirty = true;
+      renderStage();
+    });
+
+    // Zoom controls
+    const applyZoomAtCenter = (factor) => {
+      const rect = $('canvasWrap').getBoundingClientRect();
+      const cx = rect.width * 0.5;
+      const cy = rect.height * 0.5;
+      const ix = (cx - state.panX) / state.zoom;
+      const iy = (cy - state.panY) / state.zoom;
+      state.zoom = Math.max(0.08, Math.min(12, state.zoom * factor));
+      state.panX = cx - ix * state.zoom;
+      state.panY = cy - iy * state.zoom;
+      $('zoomReadout').textContent = `${Math.round(state.zoom * 100)}%`;
+      renderStage();
+    };
+    $('btnZoomIn').addEventListener('click', () => applyZoomAtCenter(1.3));
+    $('btnZoomOut').addEventListener('click', () => applyZoomAtCenter(1 / 1.3));
+    $('btnZoomFit').addEventListener('click', () => { fitImageToStage(); renderStage(); });
+
+    // Canvas mouse interactions (wheel zoom, pan, swipe drag, line profile drag, cell inspect/exclude)
+    const cv = $('microscopyCanvas');
+    cv.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const pos = screenToImage(e.clientX, e.clientY);
+      const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+      state.zoom = Math.max(0.08, Math.min(12, state.zoom * factor));
+      state.panX = pos.sx - pos.ix * state.zoom;
+      state.panY = pos.sy - pos.iy * state.zoom;
+      $('zoomReadout').textContent = `${Math.round(state.zoom * 100)}%`;
+      renderStage();
+    }, { passive: false });
+
+    cv.addEventListener('mousedown', (e) => {
+      const pos = screenToImage(e.clientX, e.clientY);
+      if (state.viewMode === 'swipe' && Math.abs(pos.sx - pos.rect.width * state.swipeFrac) < 22) {
+        state.isDraggingSwipe = true;
+        return;
+      }
+      if (state.toolMode === 'line') {
+        state.isDraggingLine = true;
+        state.lineCoords = { x0: pos.ix, y0: pos.iy, x1: pos.ix, y1: pos.iy };
+        return;
+      }
+      if (state.toolMode === 'exclude') {
+        const cid = getCellIdAtImageCoords(pos.ix, pos.iy);
+        if (cid > 0) {
+          state.selectedCellId = cid;
+          toggleCellExclusion(cid);
+        }
+        return;
+      }
+      state.isDragging = true;
+      state.dragStart = { x: e.clientX, y: e.clientY, panX: state.panX, panY: state.panY, moved: false };
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      const pos = screenToImage(e.clientX, e.clientY);
+      if (e.target === cv) updateHudAt(pos.ix, pos.iy);
+
+      if (state.isDraggingSwipe) {
+        state.swipeFrac = Math.max(0.05, Math.min(0.95, pos.sx / Math.max(1, pos.rect.width)));
+        renderStage();
+        return;
+      }
+      if (state.isDraggingLine && state.lineCoords) {
+        state.lineCoords.x1 = Math.max(0, Math.min(state.width - 1, pos.ix));
+        state.lineCoords.y1 = Math.max(0, Math.min(state.height - 1, pos.iy));
+        refreshLineProfile();
+        renderStage();
+        return;
+      }
+      if (state.isDragging && state.dragStart) {
+        const dx = e.clientX - state.dragStart.x;
+        const dy = e.clientY - state.dragStart.y;
+        if (Math.hypot(dx, dy) > 3) state.dragStart.moved = true;
+        state.panX = state.dragStart.panX + dx;
+        state.panY = state.dragStart.panY + dy;
+        renderStage();
+      }
+    });
+
+    window.addEventListener('mouseup', (e) => {
+      if (state.isDragging && state.dragStart && !state.dragStart.moved) {
+        // Click to inspect cell
+        const pos = screenToImage(e.clientX, e.clientY);
+        const cid = getCellIdAtImageCoords(pos.ix, pos.iy);
+        state.selectedCellId = cid > 0 ? cid : null;
+        renderSingleCellTable();
+        renderSelectedCellBox();
+        state.offscreenDirty = true;
+        renderStage();
+      }
+      state.isDragging = false;
+      state.isDraggingSwipe = false;
+      state.isDraggingLine = false;
+      state.dragStart = null;
+    });
+
+    // Single-cell table click & QC buttons
+    $('singleCellTableBody').addEventListener('click', (e) => {
+      const row = e.target.closest('tr[data-cell-id]');
+      if (!row) return;
+      state.selectedCellId = Number(row.dataset.cellId);
+      renderSingleCellTable();
+      renderSelectedCellBox();
+      state.offscreenDirty = true;
+      renderStage();
+    });
+
+    $('btnToggleSelectedExclude').addEventListener('click', () => {
+      if (state.selectedCellId) toggleCellExclusion(state.selectedCellId);
+    });
+    $('btnRestoreAllCells').addEventListener('click', () => {
+      state.excludedCellIds.clear();
+      runColocalizationOnly();
+      state.offscreenDirty = true;
+      renderStage();
+    });
+
+    // Exports
+    const buildExportMeta = () => ({
+      fovName: state.fovName,
+      umPerPixel: state.umPerPixel,
+      channelALabel: CH_META[$('colocChanA').value]?.name,
+      channelBLabel: CH_META[$('colocChanB').value]?.name,
+      files: {
+        hoechst: state.channels.hoechst?.filename,
+        poi: state.channels.poi?.filename,
+        cellmask: state.channels.cellmask?.filename,
+        cy7: state.channels.cy7?.filename,
+      },
+    });
+
+    $('btnExportXlsx').addEventListener('click', () => {
+      if (!state.seg || !state.analysis) return;
+      const bytes = Exporters.buildWorkbookXlsx(state.seg, state.analysis, buildExportMeta());
+      Exporters.triggerDownload(
+        new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+        `${state.fovName}_MembraneColoc.xlsx`
+      );
+    });
+
+    $('btnExportCsv').addEventListener('click', () => {
+      if (!state.analysis) return;
+      const csv = Exporters.buildSingleCellCsv(state.analysis, state.fovName);
+      Exporters.triggerDownload(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `${state.fovName}_SingleCell_Coloc.csv`);
+    });
+
+    $('btnExportPng').addEventListener('click', () => {
+      const cvEl = $('microscopyCanvas');
+      if (!cvEl) return;
+      cvEl.toBlob((blob) => {
+        if (blob) Exporters.triggerDownload(blob, `${state.fovName}_${state.viewMode}.png`);
+      }, 'image/png');
+    });
+
+    $('btnSaveSession').addEventListener('click', () => {
+      const json = Exporters.buildSessionJson(state.seg, state.analysis, buildExportMeta(), {
+        viewMode: state.viewMode,
+        display: state.display,
+      });
+      Exporters.triggerDownload(new Blob([json], { type: 'application/json' }), `${state.fovName}_session.json`);
+    });
+
+    $('btnLoadSession').addEventListener('click', () => $('sessionJsonInput').click());
+    $('sessionJsonInput').addEventListener('change', async (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      try {
+        const parsed = JSON.parse(await f.text());
+        if (parsed.segmentationParams) {
+          const p = parsed.segmentationParams;
+          if (p.mode) $('segModeSelect').value = p.mode;
+          if (typeof p.cy7Weight === 'number') { $('cy7WeightSlider').value = String(p.cy7Weight); $('cy7WeightVal').textContent = p.cy7Weight.toFixed(2); }
+          if (typeof p.membraneHalfWidthFullPx === 'number') { $('memWidthSlider').value = String(p.membraneHalfWidthFullPx); $('memWidthVal').textContent = `${p.membraneHalfWidthFullPx} px`; }
+          if (typeof p.cy7RidgeFusionThreshold === 'number') { $('cy7FusionSlider').value = String(p.cy7RidgeFusionThreshold); $('cy7FusionVal').textContent = p.cy7RidgeFusionThreshold.toFixed(2); }
+          if (typeof p.mergeBinucleated === 'boolean') $('mergeBinucleatedCheck').checked = p.mergeBinucleated;
+        }
+        if (parsed.colocalizationOptions) {
+          const co = parsed.colocalizationOptions;
+          if (co.channelA) $('colocChanA').value = co.channelA;
+          if (co.channelB) $('colocChanB').value = co.channelB;
+          if (co.roiMode) $('colocRoiSelect').value = co.roiMode;
+          if (co.umPerPixel) { state.umPerPixel = co.umPerPixel; $('umPerPixelInput').value = String(co.umPerPixel); }
+          state.excludedCellIds = new Set(co.excludedCellIds || []);
+        }
+        if (state.width) runFullAnalysis();
+        setStatus(`Loaded session parameters from ${f.name}.`, 'ok');
+      } catch (err) {
+        setStatus(`Invalid session JSON: ${err.message}`, 'idle');
+      }
+      e.target.value = '';
+    });
+
+    $('btnPrintReport').addEventListener('click', () => window.print());
+
+    window.addEventListener('resize', () => {
+      renderStage();
+      renderLineProfileChart();
+    });
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    state.viewMode = 'merge';
+    bindEvents();
+    // Auto-load demo immediately so the live browser tool is interactive on arrival
+    loadDemo('mixed');
+  });
+})();
