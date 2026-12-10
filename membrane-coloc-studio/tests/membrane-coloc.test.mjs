@@ -307,3 +307,49 @@ test('PlateBatch aggregates wells/conditions and Exporters builds valid 5-sheet 
   assert.ok(csv.includes('A01'));
   assert.ok(csv.includes('Treated'));
 });
+
+test('Weak / Dim Cy7 Boost preserves accurate membrane segmentation even when Cy7 signal is 4x weaker', () => {
+  const demo = DemoData.generateDemoDataset({ width: 256, height: 256, seed: 2026, phenotype: 'mixed' });
+  // Attenuate Cy7 membrane signal above background by 4x while preserving background haze & noise
+  const origCy7 = demo.channels.cy7.rawIntensity;
+  const medCy7 = Segmentation.percentile(origCy7, 45);
+  const weakCy7 = new Float32Array(origCy7.length);
+  for (let i = 0; i < origCy7.length; i++) {
+    weakCy7[i] = Math.max(0, medCy7 + (origCy7[i] - medCy7) * 0.25);
+  }
+
+  const segWeak = Segmentation.segmentMembranes(
+    {
+      hoechst: demo.channels.hoechst.rawIntensity,
+      poi: demo.channels.poi.rawIntensity,
+      cellmask: demo.channels.cellmask.rawIntensity,
+      cy7: weakCy7,
+    },
+    demo.width,
+    demo.height,
+    {
+      mode: 'cy7-watershed',
+      targetWorkSize: 256,
+      minNucleusAreaPx: 40,
+      cy7BgSigmaFullPx: 14,
+      membraneHalfWidthFullPx: 3,
+      cy7WeakBoost: 3.0,
+      cy7LocalAdapt: 0.82,
+      cy7BridgeGaps: true,
+      cy7NoiseSuppression: 1.15,
+      cy7RidgeFusionThreshold: 0.12,
+      cy7RidgeSnapRadiusFullPx: 16,
+      mergeBinucleated: false,
+    }
+  );
+
+  assert.ok(segWeak.cellCount >= 12, `Expected >=12 cells under weak Cy7, got ${segWeak.cellCount}`);
+  assert.ok(
+    segWeak.cy7Agreement.cy7EnrichmentRatio >= 2.5,
+    `Expected weak-Cy7 membrane enrichment >= 2.5x, got ${segWeak.cy7Agreement.cy7EnrichmentRatio.toFixed(2)}x`
+  );
+  assert.ok(
+    segWeak.cy7Agreement.cy7RidgeRecallPct >= 70,
+    `Expected weak-Cy7 ridge recall >= 70%, got ${segWeak.cy7Agreement.cy7RidgeRecallPct.toFixed(1)}%`
+  );
+});

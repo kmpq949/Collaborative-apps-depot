@@ -557,6 +557,7 @@
   function getSegmentationParams() {
     const defaultMinNucArea = state.width >= 1500 ? 1800 : 120;
     const defaultBgSigma = state.width >= 1500 ? 64 : 18;
+    const fusionT = Number($('cy7FusionSlider').value) || 0.22;
     return {
       mode: $('segModeSelect').value,
       targetWorkSize: Number($('workSizeSelect').value) || 576,
@@ -566,8 +567,14 @@
       cellMaskThresholdScale: Number($('cmThreshSlider').value) || 0.36,
       cy7Weight: Number($('cy7WeightSlider').value),
       cy7BgSigmaFullPx: defaultBgSigma,
-      cy7RidgeFusionThreshold: Number($('cy7FusionSlider').value) || 0.25,
-      cy7DirectThreshold: Math.max(0.12, (Number($('cy7FusionSlider').value) || 0.25) * 0.9),
+      cy7WeakBoost: Number($('cy7WeakBoostSlider').value) || 2.0,
+      cy7LocalAdapt: Number($('cy7LocalAdaptSlider').value),
+      cy7BridgeGaps: $('cy7BridgeGapsCheck').checked,
+      cy7Destripe: true,
+      cy7NoiseSuppression: Number($('cy7NoiseSuppSlider').value) || 1.5,
+      cy7RidgeFusionThreshold: fusionT,
+      cy7RidgeSnapRadiusFullPx: Number($('cy7SnapRadSlider').value) || 12,
+      cy7DirectThreshold: Math.max(0.06, fusionT * 0.9),
       membraneHalfWidthFullPx: Number($('memWidthSlider').value) || 8,
       mergeBinucleated: $('mergeBinucleatedCheck').checked,
       binucleatedRidgeMax: Number($('binucRidgeSlider').value) || 0.095,
@@ -1721,11 +1728,43 @@
       });
     });
 
+    // Cy7 Signal Strength Presets (one-click tuning for weak/dim Cy7 wells!)
+    const CY7_PRESETS = {
+      standard: { weakBoost: 2.0, localAdapt: 0.65, cy7Weight: 0.85, fusion: 0.22, noiseSupp: 1.50, snapRad: 12, bridgeGaps: true, mergeBinuc: true },
+      weak: { weakBoost: 3.0, localAdapt: 0.82, cy7Weight: 0.78, fusion: 0.12, noiseSupp: 1.15, snapRad: 16, bridgeGaps: true, mergeBinuc: false },
+      'ultra-weak': { weakBoost: 3.6, localAdapt: 0.90, cy7Weight: 0.58, fusion: 0.09, noiseSupp: 0.95, snapRad: 18, bridgeGaps: true, mergeBinuc: false },
+      bright: { weakBoost: 1.2, localAdapt: 0.30, cy7Weight: 0.90, fusion: 0.28, noiseSupp: 1.85, snapRad: 10, bridgeGaps: false, mergeBinuc: true },
+    };
+
+    $('cy7PresetSelect').addEventListener('change', (e) => {
+      const p = CY7_PRESETS[e.target.value];
+      if (!p) return;
+      $('cy7WeakBoostSlider').value = String(p.weakBoost);
+      $('cy7WeakBoostVal').textContent = `${p.weakBoost.toFixed(1)}×`;
+      $('cy7LocalAdaptSlider').value = String(p.localAdapt);
+      $('cy7LocalAdaptVal').textContent = p.localAdapt.toFixed(2);
+      $('cy7WeightSlider').value = String(p.cy7Weight);
+      $('cy7WeightVal').textContent = p.cy7Weight.toFixed(2);
+      $('cy7FusionSlider').value = String(p.fusion);
+      $('cy7FusionVal').textContent = p.fusion.toFixed(2);
+      $('cy7NoiseSuppSlider').value = String(p.noiseSupp);
+      $('cy7NoiseSuppVal').textContent = p.noiseSupp.toFixed(2);
+      $('cy7SnapRadSlider').value = String(p.snapRad);
+      $('cy7SnapRadVal').textContent = `${p.snapRad} px`;
+      $('cy7BridgeGapsCheck').checked = p.bridgeGaps;
+      $('mergeBinucleatedCheck').checked = p.mergeBinuc;
+      runFullAnalysis();
+    });
+
     // Segmentation sliders readout + re-run
     const sliderReadouts = [
+      ['cy7WeakBoostSlider', 'cy7WeakBoostVal', (v) => `${Number(v).toFixed(1)}×`],
+      ['cy7LocalAdaptSlider', 'cy7LocalAdaptVal', (v) => Number(v).toFixed(2)],
       ['cy7WeightSlider', 'cy7WeightVal', (v) => Number(v).toFixed(2)],
       ['memWidthSlider', 'memWidthVal', (v) => `${v} px`],
       ['cy7FusionSlider', 'cy7FusionVal', (v) => Number(v).toFixed(2)],
+      ['cy7NoiseSuppSlider', 'cy7NoiseSuppVal', (v) => Number(v).toFixed(2)],
+      ['cy7SnapRadSlider', 'cy7SnapRadVal', (v) => `${v} px`],
       ['binucRidgeSlider', 'binucRidgeVal', (v) => Number(v).toFixed(3)],
       ['nucThreshSlider', 'nucThreshVal', (v) => Number(v).toFixed(2)],
       ['cmThreshSlider', 'cmThreshVal', (v) => Number(v).toFixed(2)],
@@ -1735,7 +1774,7 @@
       $(sid).addEventListener('change', () => runFullAnalysis());
     });
 
-    ['segModeSelect', 'mergeBinucleatedCheck', 'excludeScaleBarCheck', 'excludeBorderCellsCheck', 'workSizeSelect'].forEach((id) => {
+    ['segModeSelect', 'cy7BridgeGapsCheck', 'mergeBinucleatedCheck', 'excludeScaleBarCheck', 'excludeBorderCellsCheck', 'workSizeSelect'].forEach((id) => {
       $(id).addEventListener('change', () => runFullAnalysis());
     });
 

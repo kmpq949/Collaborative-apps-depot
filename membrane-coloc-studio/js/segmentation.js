@@ -30,8 +30,14 @@
     cellMaskThresholdScale: 0.36,
     cy7Weight: 0.85, // 0..1 weight of Cy7 Hessian ridge vs CellMask dark-valley barrier
     cy7BgSigmaFullPx: 64, // background flattening sigma in full-res pixels
-    cy7RidgeFusionThreshold: 0.25, // normalized Cy7 ridge threshold for local membrane snapping
-    cy7DirectThreshold: 0.22, // threshold for 'cy7-direct' mode
+    cy7WeakBoost: 2.0, // 1.0..4.0 smooth non-linear amplification for weak Cy7 membranes
+    cy7LocalAdapt: 0.65, // 0..1 local adaptive RMS contrast normalization (rescues dim cells/wells)
+    cy7BridgeGaps: true, // Hessian tangent-aligned coherent line enhancement to bridge weak membrane gaps
+    cy7Destripe: true, // gentle column-median sCMOS vertical destriping
+    cy7NoiseSuppression: 1.5, // 0.8..2.4 noise-floor multiplier on ridge response
+    cy7RidgeFusionThreshold: 0.22, // 0.05..0.55 normalized Cy7 ridge threshold for local membrane fusion
+    cy7RidgeSnapRadiusFullPx: 12, // max capture radius (full-res px) for bounded ridge-region fusion
+    cy7DirectThreshold: 0.20, // threshold for 'cy7-direct' mode
     membraneHalfWidthFullPx: 8, // half-width of membrane ring in full-res pixels (total width ~16 px ≈ 1.1 µm)
     mergeBinucleated: true,
     binucleatedRidgeMax: 0.095, // merge adjacent cells if shared interface mean Cy7 ridge < threshold
@@ -426,10 +432,54 @@
   }
 
   /**
-   * Multi-scale 2D Hessian Membrane Ridge Filter on background-flattened Cy7.
-   * Suppresses shot noise, vertical banding, and diffuse haze while highlighting plasma membranes.
+   * Gentle column-median destriping to suppress sCMOS vertical readout banding before ridge filtering.
    */
-  function computeCy7MembraneRidge(cy7, w, h, validMask, bgSigmaWork, scales) {
+  function destripeColumns(src, w, h, validMask) {
+    const colMed = new Float32Array(w);
+    const colVals = [];
+    const stepY = Math.max(1, Math.floor(h / 160));
+    for (let x = 0; x < w; x++) {
+      colVals.length = 0;
+      for (let y = 0; y < h; y += stepY) {
+        const i = y * w + x;
+        if (!validMask || validMask[i]) colVals.push(src[i]);
+      }
+      colVals.sort((a, b) => a - b);
+      colMed[x] = colVals.length ? colVals[Math.floor(colVals.length * 0.5)] : 0;
+    }
+    const sortedCols = Float32Array.from(colMed).sort();
+    const globalMed = sortedCols[Math.floor(w * 0.5)];
+    const out = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        out[row + x] = Math.max(0, src[row + x] - 0.72 * (colMed[x] - globalMed));
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Weak-Signal-Aware Multi-Scale 2D Hessian Membrane Ridge Filter on background-flattened Cy7.
+   * Combines:
+   *   1. Gentle sCMOS column destriping + large-sigma background flattening.
+   *   2. Robust MAD shot-noise estimation for soft SNR gating on smoothed signal.
+   *   3. Multi-scale Hessian principal curvature (-l1) + tangent eigenvector extraction (v2).
+   *   4. Tangent-aligned coherent line enhancement to bridge 4-12 px dropouts in weak Cy7 membranes.
+   *   5. Adaptive ridge noise-floor subtraction + local RMS contrast normalization + weak-signal boost.
+   */
+  function computeCy7MembraneRidge(cy7, w, h, validMask, bgSigmaWork, scales, options) {
+    const opts = Object.assign(
+      {
+        weakBoost: 2.0,
+        localAdapt: 0.65,
+        bridgeGaps: true,
+        destripe: true,
+        noiseSuppression: 1.5,
+      },
+      options || {}
+    );
+
     const N = w * h;
     // Replace invalid (scale bar) pixels with local median before blurring so scale bar doesn't bleed
     const cleanCy7 = new Float32Array(cy7);
@@ -438,20 +488,33 @@
       for (let i = 0; i < N; i++) if (!validMask[i]) cleanCy7[i] = med;
     }
 
-    const bg = gaussianBlur(cleanCy7, w, h, Math.max(6, bgSigmaWork));
+    const prepared = opts.destripe ? destripeColumns(cleanCy7, w, h, validMask) : cleanCy7;
+    const bg = gaussianBlur(prepared, w, h, Math.max(6, bgSigmaWork));
     const flat = new Float32Array(N);
     for (let i = 0; i < N; i++) {
-      flat[i] = validMask && !validMask[i] ? 0 : Math.max(0, cleanCy7[i] - bg[i]);
+      flat[i] = validMask && !validMask[i] ? 0 : Math.max(0, prepared[i] - bg[i]);
     }
 
-    // Adaptive noise gate based on positive background-subtracted floor
-    const flatP75 = percentile(flat, 75, validMask);
-    const gate = Math.max(1.0, flatP75 * 0.45);
+    // Robust MAD shot-noise estimate from high-pass residual
+    const sm1 = gaussianBlur(prepared, w, h, 1.0);
+    const absRes = [];
+    const step = Math.max(1, Math.floor(N / 20000));
+    for (let i = 0; i < N; i += step) {
+      if (validMask && !validMask[i]) continue;
+      absRes.push(Math.abs(prepared[i] - sm1[i]));
+    }
+    absRes.sort((a, b) => a - b);
+    const noiseSigma = Math.max(0.15, (absRes.length ? absRes[Math.floor(absRes.length * 0.5)] : 1) * 1.4826);
 
     const ridge = new Float32Array(N);
+    const tanX = new Float32Array(N);
+    const tanY = new Float32Array(N);
+
     for (const sigma of scales) {
       const sm = gaussianBlur(flat, w, h, sigma);
       const s2 = sigma * sigma;
+      // Soft SNR floor scaled by Gaussian noise reduction so weak continuous membranes pass cleanly
+      const snrFloor = Math.max(0.2, (noiseSigma * 0.62) / Math.sqrt(sigma));
       for (let y = 1; y < h - 1; y++) {
         const row = y * w;
         for (let x = 1; x < w - 1; x++) {
@@ -466,22 +529,96 @@
           const l1 = 0.5 * (tr - disc); // most negative eigenvalue (perpendicular to bright ridge)
           const l2 = 0.5 * (tr + disc); // along ridge
           if (l1 < 0) {
-            const blobPenalty = Math.exp(-0.25 * Math.pow(Math.max(0, -l2) / (-l1 + 1e-6), 2));
-            const intensityGate = flat[i] >= gate ? 1 : flat[i] / gate;
-            const resp = -l1 * blobPenalty * intensityGate;
-            if (resp > ridge[i]) ridge[i] = resp;
+            const blobPenalty = Math.exp(-0.24 * Math.pow(Math.max(0, -l2) / (-l1 + 1e-6), 2));
+            const snrRatio = sm[i] >= snrFloor ? 1 : (sm[i] / snrFloor) * (sm[i] / snrFloor);
+            const resp = -l1 * blobPenalty * snrRatio;
+            if (resp > ridge[i]) {
+              ridge[i] = resp;
+              // Tangent eigenvector (corresponding to l2, parallel to the membrane)
+              let vx = dxy;
+              let vy = l2 - dxx;
+              let mag = Math.hypot(vx, vy);
+              if (mag < 1e-6) {
+                vx = l2 - dyy;
+                vy = dxy;
+                mag = Math.hypot(vx, vy);
+              }
+              if (mag > 1e-6) {
+                tanX[i] = vx / mag;
+                tanY[i] = vy / mag;
+              }
+            }
           }
         }
       }
     }
 
-    const r99 = Math.max(1e-3, percentile(ridge, 99.2, validMask));
-    const ridgeNorm = new Float32Array(N);
-    for (let i = 0; i < N; i++) {
-      ridgeNorm[i] = validMask && !validMask[i] ? 0 : Math.min(1, ridge[i] / r99);
+    // Tangent-aligned coherent line enhancement: bridges weak gaps along curved membranes without perpendicular thickening
+    let enhanced = ridge;
+    if (opts.bridgeGaps) {
+      enhanced = new Float32Array(N);
+      const halfLen = 3;
+      const weights = [0.6, 0.85, 1.0, 1.15, 1.0, 0.85, 0.6];
+      const wSum = 6.05;
+      for (let y = 3; y < h - 3; y++) {
+        const row = y * w;
+        for (let x = 3; x < w - 3; x++) {
+          const i = row + x;
+          const vx = tanX[i];
+          const vy = tanY[i];
+          if (vx === 0 && vy === 0) {
+            enhanced[i] = ridge[i];
+            continue;
+          }
+          let acc = 0;
+          for (let k = -halfLen; k <= halfLen; k++) {
+            const sx = Math.min(w - 1, Math.max(0, Math.round(x + vx * k)));
+            const sy = Math.min(h - 1, Math.max(0, Math.round(y + vy * k)));
+            acc += ridge[sy * w + sx] * weights[k + halfLen];
+          }
+          enhanced[i] = Math.max(ridge[i] * 0.65, (acc / wSum) * 1.15);
+        }
+      }
     }
 
-    return { ridge, ridgeNorm, flat, bg };
+    // Subtract background ridge noise floor so local contrast boost doesn't amplify empty background
+    const r99 = Math.max(1e-3, percentile(enhanced, 99.0, validMask));
+    const r50 = percentile(enhanced, 50.0, validMask);
+    const r75 = percentile(enhanced, 75.0, validMask);
+    const noiseFloor = r50 + Math.max(r75 - r50, r99 * 0.025) * Math.max(0.5, opts.noiseSuppression);
+
+    const cleaned = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      cleaned[i] = validMask && !validMask[i] ? 0 : Math.max(0, enhanced[i] - noiseFloor);
+    }
+
+    const c99 = Math.max(1e-3, percentile(cleaned, 99.1, validMask));
+    const localAdapt = Math.min(1, Math.max(0, opts.localAdapt));
+    const gain = Math.min(5, Math.max(1, opts.weakBoost));
+
+    let localScale = null;
+    if (localAdapt > 0.01) {
+      const r2 = new Float32Array(N);
+      for (let i = 0; i < N; i++) r2[i] = cleaned[i] * cleaned[i];
+      const localMeanSq = gaussianBlur(r2, w, h, Math.max(12, bgSigmaWork * 1.4));
+      const lFloor = c99 * 0.16;
+      localScale = new Float32Array(N);
+      for (let i = 0; i < N; i++) {
+        localScale[i] = Math.sqrt(Math.max(0, localMeanSq[i])) * 2.5 + lFloor;
+      }
+    }
+
+    const ridgeNorm = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      if (validMask && !validMask[i]) continue;
+      const gNorm = cleaned[i] / c99;
+      const lNorm = localScale ? cleaned[i] / localScale[i] : gNorm;
+      const blended = (1 - localAdapt) * gNorm + localAdapt * lNorm;
+      const boosted = gain > 1.01 ? 1 - Math.exp(-gain * blended) : Math.min(1, blended);
+      ridgeNorm[i] = Math.min(1, Math.max(0, boosted));
+    }
+
+    return { ridge: cleaned, ridgeNorm, flat, bg };
   }
 
   /**
@@ -533,20 +670,28 @@
     }
     const nucLabels = nucRes.labels;
 
-    // 2. Compute Cy7 Hessian Membrane Ridge
+    // 2. Compute Weak-Signal-Aware Cy7 Hessian Membrane Ridge
     const bgSigmaWork = Math.max(6, params.cy7BgSigmaFullPx / workFactor);
-    const ridgeScales = workFactor >= 4 ? [1.2, 2.0, 3.0] : workFactor >= 2 ? [1.6, 2.8, 4.2] : [2.0, 3.5, 5.0];
+    const ridgeScales = workFactor >= 4 ? [1.2, 2.0, 3.2] : workFactor >= 2 ? [1.6, 2.8, 4.2] : [2.0, 3.5, 5.0];
     const cy7Res = dsCy7
-      ? computeCy7MembraneRidge(dsCy7.data, w, h, validMask, bgSigmaWork, ridgeScales)
+      ? computeCy7MembraneRidge(dsCy7.data, w, h, validMask, bgSigmaWork, ridgeScales, {
+          weakBoost: params.cy7WeakBoost,
+          localAdapt: params.cy7LocalAdapt,
+          bridgeGaps: params.cy7BridgeGaps,
+          destripe: params.cy7Destripe,
+          noiseSuppression: params.cy7NoiseSuppression,
+        })
       : { ridge: new Float32Array(N), ridgeNorm: new Float32Array(N), flat: new Float32Array(N), bg: new Float32Array(N) };
     const { ridgeNorm, flat: cy7Flat } = cy7Res;
 
-    // 3. CellMask foreground + dark-valley barrier (immune to bright CellMask nucleoli)
+    // 3. CellMask foreground + dark-valley & outer-slope barrier (immune to bright CellMask nucleoli)
     const cmSm = dsCm ? gaussianBlur(dsCm.data, w, h, Math.max(1.2, 2.0)) : new Float32Array(N);
     const cmOtsu = dsCm ? otsuThreshold(cmSm, validMask) : 0;
     const cmT = dsCm ? Math.max(6, cmOtsu * params.cellMaskThresholdScale) : 0;
+    const cmP65 = dsCm ? percentile(cmSm, 65, validMask) : 0;
 
     const cellFg = new Uint8Array(N);
+    const fgRidgeGate = Math.max(0.10, params.cy7RidgeFusionThreshold * 0.72);
     for (let i = 0; i < N; i++) {
       if (!validMask[i]) {
         // Keep scale bar out of background seeding so it doesn't carve a hole in an overlapping cell
@@ -554,17 +699,35 @@
         continue;
       }
       if (dsCm) {
-        cellFg[i] = cmSm[i] >= cmT || nucLabels[i] > 0 || (dsCy7 && ridgeNorm[i] >= 0.16) ? 1 : 0;
+        cellFg[i] = cmSm[i] >= cmT || nucLabels[i] > 0 || (dsCy7 && ridgeNorm[i] >= fgRidgeGate) ? 1 : 0;
       } else {
         // Without CellMask, fill cells enclosed by Cy7 + nuclei
-        cellFg[i] = nucLabels[i] > 0 || ridgeNorm[i] >= 0.15 ? 1 : 0;
+        cellFg[i] = nucLabels[i] > 0 || ridgeNorm[i] >= fgRidgeGate ? 1 : 0;
       }
     }
 
     const cmCap = Math.max(1, cmT * 2.2);
     const cmValley = new Float32Array(N);
+    const cmOuterEdge = new Float32Array(N);
+    let maxOuterGrad = 1e-3;
+    if (dsCm) {
+      for (let y = 1; y < h - 1; y++) {
+        const row = y * w;
+        for (let x = 1; x < w - 1; x++) {
+          const i = row + x;
+          // Only compute CellMask gradient on outer cell slopes (<= cmP65), strictly ignoring bright nucleoli!
+          if (cmSm[i] <= cmP65) {
+            const g = Math.hypot(cmSm[i + 1] - cmSm[i - 1], cmSm[i + w] - cmSm[i - w]);
+            cmOuterEdge[i] = g;
+            if (g > maxOuterGrad) maxOuterGrad = g;
+          }
+        }
+      }
+    }
+    const edgeNormScale = Math.max(1e-3, maxOuterGrad * 0.35);
     for (let i = 0; i < N; i++) {
       cmValley[i] = dsCm ? 1 - Math.min(1, cmSm[i] / cmCap) : 0.2;
+      cmOuterEdge[i] = dsCm ? Math.min(1, cmOuterEdge[i] / edgeNormScale) : 0;
     }
 
     // 4. Hierarchical Priority-Queue Marker-Controlled Watershed
@@ -572,7 +735,8 @@
     const useCy7Weight = params.mode === 'cellmask-band' ? 0 : dsCy7 ? params.cy7Weight : 0;
     const barrier = new Float32Array(N);
     for (let i = 0; i < N; i++) {
-      barrier[i] = useCy7Weight * ridgeNorm[i] + (1 - useCy7Weight) * cmValley[i];
+      const cmHelper = 0.65 * cmValley[i] + 0.35 * cmOuterEdge[i];
+      barrier[i] = useCy7Weight * ridgeNorm[i] + (1 - useCy7Weight) * cmHelper;
     }
 
     if (nucRes.count > 0) {
@@ -629,7 +793,8 @@
     } else if (dsCm) {
       // Fallback without Hoechst: connected components on CellMask foreground split by Cy7 ridges
       const fgNoRidge = new Uint8Array(N);
-      for (let i = 0; i < N; i++) fgNoRidge[i] = cellFg[i] && validMask[i] && ridgeNorm[i] < 0.28 ? 1 : 0;
+      const splitGate = Math.max(0.18, params.cy7RidgeFusionThreshold * 1.1);
+      for (let i = 0; i < N; i++) fgNoRidge[i] = cellFg[i] && validMask[i] && ridgeNorm[i] < splitGate ? 1 : 0;
       let cid = 0;
       const q = new Int32Array(N);
       for (let i = 0; i < N; i++) {
@@ -655,9 +820,21 @@
       }
     }
 
-    // 5. Optional Binucleated / Low-Cy7 Septum Merge (eliminates false internal membranes in multinucleated cells)
+    // 5. Optional Binucleated / Low-Cy7 Septum Merge (guarded against merging dimly stained touching cells!)
     let mergedInterfaces = 0;
     if (params.mergeBinucleated && dsCy7 && params.mode === 'cy7-watershed' && nucRes.count > 1) {
+      // Precompute mean CellMask per basin so we never merge across a CellMask dark valley
+      const maxLbl = nucRes.count + 1;
+      const basinCmSum = new Float64Array(maxLbl);
+      const basinCnt = new Int32Array(maxLbl);
+      for (let i = 0; i < N; i++) {
+        const c = cellLabels[i];
+        if (c > 0 && c < maxLbl) {
+          basinCmSum[c] += cmSm[i];
+          basinCnt[c]++;
+        }
+      }
+
       const pairStats = new Map();
       for (let y = 1; y < h - 1; y++) {
         for (let x = 1; x < w - 1; x++) {
@@ -686,7 +863,6 @@
         }
       }
 
-      const maxLbl = nucRes.count + 1;
       const parent = new Int32Array(maxLbl);
       for (let i = 0; i < maxLbl; i++) parent[i] = i;
       const find = (x) => {
@@ -702,7 +878,12 @@
         const meanRidge = st.ridgeSum / st.len;
         const fracHigh = st.highRidge / st.len;
         const meanCm = st.cmSum / st.len;
-        if (meanRidge < params.binucleatedRidgeMax && fracHigh < 0.18 && (!dsCm || meanCm > cmT * 1.45)) {
+        const meanA = basinCnt[st.a] ? basinCmSum[st.a] / basinCnt[st.a] : 0;
+        const meanB = basinCnt[st.b] ? basinCmSum[st.b] / basinCnt[st.b] : 0;
+        const minNeighborCm = Math.min(meanA, meanB);
+        // Require BOTH absence of Cy7 ridge AND continuous CellMask without dark-valley dip!
+        const noValleyDip = !dsCm || (meanCm > cmT * 1.45 && meanCm >= minNeighborCm * 0.84);
+        if (meanRidge < params.binucleatedRidgeMax && fracHigh < 0.16 && noValleyDip) {
           const ra = find(st.a);
           const rb = find(st.b);
           if (ra !== rb) {
@@ -820,28 +1001,44 @@
         }
       }
 
-      // In 'cy7-watershed' mode, locally fuse strong Cy7 ridge pixels directly abutting the membrane band
+      // In 'cy7-watershed' mode, grow connected Cy7 ridge pixels directly attached to the membrane band
+      // via bounded BFS up to snapRad (captures weak/offset Cy7 membrane arcs while rejecting isolated interior specks!)
       if (params.mode === 'cy7-watershed' && dsCy7) {
-        const snapRad = Math.max(2, Math.min(4, memRad + 1));
-        const baseMem = new Uint8Array(membraneMask);
-        for (let y = 0; y < h; y++) {
-          for (let x = 0; x < w; x++) {
-            const ci = y * w + x;
-            if (!baseMem[ci]) continue;
-            const owner = membraneOwner[ci];
-            for (let dy = -snapRad; dy <= snapRad; dy++) {
-              const yy = y + dy;
-              if (yy < 0 || yy >= h) continue;
-              for (let dx = -snapRad; dx <= snapRad; dx++) {
-                const xx = x + dx;
-                if (xx < 0 || xx >= w) continue;
-                const ni = yy * w + xx;
-                if (!validMask[ni] || membraneMask[ni]) continue;
-                if (ridgeNorm[ni] >= params.cy7RidgeFusionThreshold) {
-                  membraneMask[ni] = 1;
-                  membraneOwner[ni] = cellLabels[ni] > 0 ? cellLabels[ni] : owner;
-                }
-              }
+        const snapRad = Math.max(2, Math.min(8, Math.round((params.cy7RidgeSnapRadiusFullPx || 12) / workFactor)));
+        const fuseT = params.cy7RidgeFusionThreshold;
+        const bfsQ = new Int32Array(N);
+        const bfsDist = new Uint8Array(N);
+        bfsDist.fill(255);
+        let head = 0;
+        let tail = 0;
+
+        for (let i = 0; i < N; i++) {
+          if (membraneMask[i]) {
+            bfsDist[i] = 0;
+            bfsQ[tail++] = i;
+          }
+        }
+
+        while (head < tail) {
+          const cur = bfsQ[head++];
+          const d = bfsDist[cur];
+          if (d >= snapRad) continue;
+          const owner = membraneOwner[cur];
+          const x = cur % w;
+          const y = (cur - x) / w;
+          const nbrs = [];
+          if (x > 0) nbrs.push(cur - 1);
+          if (x < w - 1) nbrs.push(cur + 1);
+          if (y > 0) nbrs.push(cur - w);
+          if (y < h - 1) nbrs.push(cur + w);
+          for (let k = 0; k < nbrs.length; k++) {
+            const ni = nbrs[k];
+            if (!validMask[ni] || bfsDist[ni] <= d + 1) continue;
+            if (ridgeNorm[ni] >= fuseT) {
+              bfsDist[ni] = d + 1;
+              membraneMask[ni] = 1;
+              if (!membraneOwner[ni]) membraneOwner[ni] = cellLabels[ni] > 0 ? cellLabels[ni] : owner;
+              bfsQ[tail++] = ni;
             }
           }
         }

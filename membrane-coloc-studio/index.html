@@ -198,6 +198,32 @@
             </div>
 
             <div class="field">
+              <label class="field-label" for="cy7PresetSelect">Cy7 Signal Strength Preset</label>
+              <select id="cy7PresetSelect">
+                <option value="standard" selected>Standard Cy7 (Auto Adaptive)</option>
+                <option value="weak">Weak / Dim Cy7 Boost</option>
+                <option value="ultra-weak">Ultra-Weak / Partial Cy7 (CellMask Assist)</option>
+                <option value="bright">Bright / High-SNR Cy7</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <div class="field-label">
+                <label for="cy7WeakBoostSlider">Weak Cy7 Signal Boost</label>
+                <span id="cy7WeakBoostVal" class="field-val">2.0×</span>
+              </div>
+              <input type="range" id="cy7WeakBoostSlider" min="1.0" max="4.0" step="0.1" value="2.0" />
+            </div>
+
+            <div class="field">
+              <div class="field-label">
+                <label for="cy7LocalAdaptSlider">Local Contrast Adaptation</label>
+                <span id="cy7LocalAdaptVal" class="field-val">0.65</span>
+              </div>
+              <input type="range" id="cy7LocalAdaptSlider" min="0" max="1" step="0.05" value="0.65" />
+            </div>
+
+            <div class="field">
               <div class="field-label">
                 <label for="cy7WeightSlider">Cy7 Membrane Guidance Weight</label>
                 <span id="cy7WeightVal" class="field-val">0.85</span>
@@ -216,11 +242,15 @@
             <div class="field">
               <div class="field-label">
                 <label for="cy7FusionSlider">Cy7 Ridge Fusion Threshold</label>
-                <span id="cy7FusionVal" class="field-val">0.25</span>
+                <span id="cy7FusionVal" class="field-val">0.22</span>
               </div>
-              <input type="range" id="cy7FusionSlider" min="0.10" max="0.55" step="0.01" value="0.25" />
+              <input type="range" id="cy7FusionSlider" min="0.05" max="0.55" step="0.01" value="0.22" />
             </div>
 
+            <label class="check-row">
+              <input type="checkbox" id="cy7BridgeGapsCheck" checked />
+              <span>Bridge weak Cy7 membrane gaps (tangent coherence)</span>
+            </label>
             <label class="check-row">
               <input type="checkbox" id="mergeBinucleatedCheck" checked />
               <span>Merge binucleated / low-Cy7 internal boundaries</span>
@@ -236,6 +266,20 @@
 
             <details class="advanced-box">
               <summary>Advanced Segmentation Thresholds</summary>
+              <div class="field">
+                <div class="field-label">
+                  <label for="cy7NoiseSuppSlider">Cy7 Noise Floor Suppression</label>
+                  <span id="cy7NoiseSuppVal" class="field-val">1.50</span>
+                </div>
+                <input type="range" id="cy7NoiseSuppSlider" min="0.70" max="2.40" step="0.05" value="1.50" />
+              </div>
+              <div class="field">
+                <div class="field-label">
+                  <label for="cy7SnapRadSlider">Ridge Capture Radius (full px)</label>
+                  <span id="cy7SnapRadVal" class="field-val">12 px</span>
+                </div>
+                <input type="range" id="cy7SnapRadSlider" min="4" max="32" step="2" value="12" />
+              </div>
               <div class="field">
                 <div class="field-label">
                   <label for="binucRidgeSlider">Binucleated Merge Cy7 Max</label>
