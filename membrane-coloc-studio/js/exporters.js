@@ -479,11 +479,224 @@
     }, 100);
   }
 
+  function buildPlateWellsRows(plateAgg) {
+    const header = [
+      'Well_ID',
+      'Condition',
+      'FOV_Count',
+      'Included_Cells',
+      'Total_Cells',
+      'Cy7_Enrichment_Mean',
+      'Cy7_Ridge_Recall_Pct',
+      'Pearson_r_ActiveROI',
+      'SD_Pearson_r_FOV',
+      'Pearson_r_Membrane',
+      'Manders_tM1',
+      'Manders_tM2',
+      'Li_ICQ',
+      'POI_Membrane_Pct_Mean',
+      'POI_Membrane_Pct_SD',
+      'POI_Cytoplasm_Pct_Mean',
+      'POI_Nucleus_Pct_Mean',
+      'MLI_Mean',
+      'MLI_SD',
+    ];
+    const rows = [header];
+    for (const w of plateAgg.wells || []) {
+      rows.push([
+        w.wellId,
+        w.condition,
+        w.fovCount,
+        w.includedCells,
+        w.totalCells,
+        round(w.cy7Enrichment, 3),
+        round(w.cy7RidgeRecallPct, 1),
+        round(w.pearsonR, 4),
+        round(w.sdPearsonR, 4),
+        round(w.membranePearsonR, 4),
+        round(w.tM1, 4),
+        round(w.tM2, 4),
+        round(w.liICQ, 4),
+        round(w.poiMemFracPct, 2),
+        round(w.sdPoiMemFracPct, 2),
+        round(w.poiCytoFracPct, 2),
+        round(w.poiNucFracPct, 2),
+        round(w.mli, 3),
+        round(w.sdMli, 3),
+      ]);
+    }
+    return rows;
+  }
+
+  function buildConditionSummaryRows(plateAgg) {
+    const header = [
+      'Condition',
+      'Well_Count',
+      'FOV_Count',
+      'Included_Cells',
+      'POI_Membrane_Pct_Mean',
+      'POI_Membrane_Pct_SD',
+      'MLI_Mean',
+      'MLI_SD',
+      'Pearson_r_Mean',
+      'Pearson_r_SD',
+      'Manders_tM1_Mean',
+      'Manders_tM1_SD',
+      'Manders_tM2_Mean',
+      'Cy7_Enrichment_Mean',
+    ];
+    const rows = [header];
+    for (const c of plateAgg.conditions || []) {
+      rows.push([
+        c.condition,
+        c.wellCount,
+        c.totalFovs,
+        c.totalCells,
+        round(c.meanPoiMemPct, 2),
+        round(c.sdPoiMemPct, 2),
+        round(c.meanMLI, 3),
+        round(c.sdMLI, 3),
+        round(c.meanPearsonR, 4),
+        round(c.sdPearsonR, 4),
+        round(c.meanTM1, 4),
+        round(c.sdTM1, 4),
+        round(c.meanTM2, 4),
+        round(c.meanCy7Enrichment, 3),
+      ]);
+    }
+    return rows;
+  }
+
+  function buildAllFovSummaryRows(fovs) {
+    const header = [
+      'Well_ID',
+      'Field_ID',
+      'FOV_Name',
+      'Condition',
+      'Status',
+      'Included_Cells',
+      'Nuclei_Count',
+      'Cy7_Agreement_Grade',
+      'Cy7_Enrichment',
+      'Cy7_Ridge_Recall_Pct',
+      'Median_Peak_Offset_px',
+      'Pearson_r',
+      'Spearman_rho',
+      'Manders_tM1',
+      'Manders_tM2',
+      'Li_ICQ',
+      'Costes_PVal',
+      'POI_Membrane_Pct',
+      'POI_Cytoplasm_Pct',
+      'POI_Nucleus_Pct',
+      'MLI',
+    ];
+    const rows = [header];
+    for (const fov of fovs || []) {
+      if (fov.status !== 'done' || !fov.result) continue;
+      const r = fov.result;
+      rows.push([
+        fov.wellId,
+        fov.fieldId,
+        fov.name,
+        fov.condition || 'Unassigned',
+        fov.status,
+        r.summary.includedCells,
+        r.nucleiCount,
+        r.cy7Agreement.agreementGrade,
+        round(r.cy7Agreement.cy7EnrichmentRatio, 3),
+        round(r.cy7Agreement.cy7RidgeRecallPct, 1),
+        round(r.cy7Agreement.medianPeakOffsetPx, 2),
+        round(r.activeRoi.pearsonR, 4),
+        round(r.activeRoi.spearmanRho, 4),
+        round(r.activeRoi.tM1, 4),
+        round(r.activeRoi.tM2, 4),
+        round(r.activeRoi.liICQ, 4),
+        round(r.activeRoi.costesShuffle?.pValue ?? 0, 3),
+        round(r.summary.meanPoiMemFracPct, 2),
+        round(r.summary.meanPoiCytoFracPct, 2),
+        round(r.summary.meanPoiNucFracPct, 2),
+        round(r.summary.meanMLI, 3),
+      ]);
+    }
+    return rows;
+  }
+
+  function buildAllPlateSingleCellRows(fovs) {
+    const header = [
+      'Well_ID',
+      'Field_ID',
+      'Condition',
+      'Cell_ID',
+      'QC_Status',
+      'Nuclei_Count',
+      'Cell_Area_um2',
+      'Membrane_Area_um2',
+      'Cy7_Enrichment',
+      'Pearson_r_Cell',
+      'Pearson_r_Membrane',
+      'Manders_tM1',
+      'Manders_tM2',
+      'Li_ICQ',
+      'POI_Membrane_Pct',
+      'POI_Cytoplasm_Pct',
+      'POI_Nucleus_Pct',
+      'MLI',
+      'Membrane_to_Internal_Ratio',
+    ];
+    const rows = [header];
+    for (const fov of fovs || []) {
+      if (fov.status !== 'done' || !fov.result) continue;
+      for (const c of fov.result.perCell || []) {
+        rows.push([
+          fov.wellId,
+          fov.fieldId,
+          fov.condition || 'Unassigned',
+          c.id,
+          c.excluded ? 'Excluded' : 'Included',
+          c.nucleiCount,
+          round(c.areaUm2, 2),
+          round(c.membraneAreaUm2, 2),
+          round(c.cy7Enrichment, 3),
+          round(c.pearsonR, 4),
+          round(c.membranePearsonR, 4),
+          round(c.tM1, 4),
+          round(c.tM2, 4),
+          round(c.liICQ, 4),
+          round(c.poiMemFracPct, 2),
+          round(c.poiCytoFracPct, 2),
+          round(c.poiNucFracPct, 2),
+          round(c.membraneLocalizationIndex, 3),
+          round(c.memToInternalRatio, 3),
+        ]);
+      }
+    }
+    return rows;
+  }
+
+  function buildPlateWellsCsv(plateAgg) {
+    return buildPlateWellsRows(plateAgg)
+      .map((row) => row.map(csvEscape).join(','))
+      .join('\n');
+  }
+
+  function buildPlateWorkbookXlsx(fovs, plateAgg, seg, analysis, meta) {
+    return buildXlsxBytes([
+      { name: 'Plate_Well_Summary', rows: buildPlateWellsRows(plateAgg) },
+      { name: 'Condition_Summary', rows: buildConditionSummaryRows(plateAgg) },
+      { name: 'All_FOV_Summary', rows: buildAllFovSummaryRows(fovs) },
+      { name: 'All_Single_Cells', rows: buildAllPlateSingleCellRows(fovs) },
+      { name: 'Parameters_Provenance', rows: buildProvenanceRows(seg, analysis, meta || {}) },
+    ]);
+  }
+
   return {
     buildZipStore,
     buildXlsxBytes,
     buildSingleCellCsv,
     buildWorkbookXlsx,
+    buildPlateWellsCsv,
+    buildPlateWorkbookXlsx,
     buildSessionJson,
     triggerDownload,
   };

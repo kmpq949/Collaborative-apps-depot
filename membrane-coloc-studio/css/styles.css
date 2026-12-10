@@ -899,6 +899,155 @@ details.advanced-box summary {
   font-weight: 700;
 }
 
+/* Multi-Well Plate Batch & Heatmap */
+.plate-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.plate-progress-wrap {
+  margin-bottom: 10px;
+}
+
+.plate-progress-track {
+  height: 7px;
+  border-radius: 99px;
+  background: var(--border);
+  overflow: hidden;
+  margin-top: 4px;
+}
+
+.plate-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  width: 0%;
+  transition: width 0.15s ease;
+}
+
+.plate-grid-scroll {
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.plate-grid {
+  display: grid;
+  gap: 3px;
+  user-select: none;
+  min-width: 480px;
+}
+
+.plate-grid.format-96 {
+  grid-template-columns: 22px repeat(12, minmax(34px, 1fr));
+}
+
+.plate-grid.format-384 {
+  grid-template-columns: 20px repeat(24, minmax(20px, 1fr));
+  min-width: 600px;
+}
+
+.plate-hdr {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  padding: 2px 0;
+}
+
+.plate-well {
+  appearance: none;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  min-height: 30px;
+  padding: 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: default;
+  transition: transform 0.08s, border-color 0.12s;
+  line-height: 1.1;
+}
+
+.plate-grid.format-384 .plate-well {
+  min-height: 20px;
+  font-size: 8px;
+  border-radius: 3px;
+}
+
+.plate-well.has-data {
+  cursor: pointer;
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+
+.plate-well.has-data:hover {
+  transform: scale(1.05);
+  border-color: var(--ink);
+  z-index: 2;
+}
+
+.plate-well.active-well {
+  outline: 2px solid #0284c7;
+  outline-offset: 1px;
+  z-index: 3;
+}
+
+.plate-well-sub {
+  font-size: 8px;
+  opacity: 0.85;
+}
+
+.condition-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 10px 0;
+  padding: 8px 10px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+
+.condition-bar input[type='text'] {
+  width: 170px;
+}
+
+.plate-subtabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.plate-subtab {
+  appearance: none;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.plate-subtab.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
 /* Responsive Breakpoints */
 @media (max-width: 1320px) {
   .workbench {

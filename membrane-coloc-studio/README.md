@@ -36,7 +36,14 @@ Supports **8/16/32-bit Grayscale & RGB TIFF / OME-TIFF** (Uncompressed, **LZW wi
   - Li's Intensity Correlation Quotient (`ICQ`)
   - 2D Cytofluorogram density plot with Costes gates & regression line
 - **Subcellular POI Partitioning**: Per-cell & FOV `% POI on Membrane`, `% Cytoplasm`, `% Nucleus`, **Membrane Localization Index (MLI)**, and `Membrane / Internalized` ratio.
-- **Offline Exports**: 4-sheet **Excel (`.xlsx`)**, **CSV**, annotated **PNG**, shareable **Session JSON**, and **Print / PDF** scientific report.
+- **Offline Exports**: 4-sheet single-FOV or **5-sheet Multi-Well Plate Excel (`.xlsx`)** (`Plate_Well_Summary`, `Condition_Summary`, `All_FOV_Summary`, `All_Single_Cells`, `Parameters_Provenance`), **CSV**, annotated **PNG**, shareable **Session JSON**, and **Print / PDF** scientific report.
+
+## Multi-Well Plate Workflow (96-Well & 384-Well)
+
+1. Click **Load Plate Folder** (or drag-and-drop all multi-well TIFFs into the dropzone at once).
+2. Filenames are automatically grouped by Well & Field/Site (`..._D6_F0_T1_Z1.tif` + `_(1)`..`_(3)`, Operetta Harmony `r04c06f01...`, ImageXpress `B03_s2_w1...`, etc.), and channels are auto-assigned by RGB pseudocolor + filename cues.
+3. Inspect the first FOV to verify your **Cy7 Membrane Agreement QC**, then click **Analyze All FOVs** to stream-process the entire plate locally in browser memory.
+4. Assign treatment/condition labels by Well, Row, or Column, click any well on the live **96/384-Well Plate Heatmap** to inspect its microscopy view & single-cell QC, and click **Excel (.xlsx)** to export pooled well, condition, FOV, and single-cell sheets.
 
 ## Development & Automated Testing
 

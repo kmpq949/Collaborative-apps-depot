@@ -7,6 +7,7 @@ const TiffDecoder = require('../js/tiff-decoder.js');
 const Segmentation = require('../js/segmentation.js');
 const Colocalization = require('../js/colocalization.js');
 const DemoData = require('../js/demo-data.js');
+const PlateBatch = require('../js/plate-batch.js');
 const Exporters = require('../js/exporters.js');
 
 /**
@@ -220,4 +221,89 @@ test('Phenotype discrimination: Membrane-Enriched POI yields higher MLI and Memb
   const session = JSON.parse(Exporters.buildSessionJson(mem.seg, mem.analysis, { fovName: 'Test_FOV' }));
   assert.equal(session.schema, 'membrane-coloc-studio/session/v1');
   assert.equal(session.perCell.length, mem.seg.cellCount);
+});
+
+test('PlateBatch parses multi-well microscopy filenames (Cytation/EVOS, Harmony, ImageXpress) and groups FOVs', () => {
+  const files = [
+    { name: 'Re-run_the_anti488-647_and_cy7_rabbit_D6_F0_T1_Z1.tif' },
+    { name: 'Re-run_the_anti488-647_and_cy7_rabbit_D6_F0_T1_Z1_(1).tif' },
+    { name: 'Re-run_the_anti488-647_and_cy7_rabbit_D6_F0_T1_Z1_(2).tif' },
+    { name: 'Re-run_the_anti488-647_and_cy7_rabbit_D6_F0_T1_Z1_(3).tif' },
+    { name: 'Re-run_the_anti488-647_and_cy7_rabbit_D6_F1_T1_Z1.tif' },
+    { name: 'Re-run_the_anti488-647_and_cy7_rabbit_D6_F1_T1_Z1_(1).tif' },
+    { name: 'Re-run_the_anti488-647_and_cy7_rabbit_D6_F1_T1_Z1_(2).tif' },
+    { name: 'Re-run_the_anti488-647_and_cy7_rabbit_D6_F1_T1_Z1_(3).tif' },
+    { name: 'Re-run_the_anti488-647_and_cy7_rabbit_B2_F0_T1_Z1.tif' },
+    { name: 'Re-run_the_anti488-647_and_cy7_rabbit_B2_F0_T1_Z1_(1).tif' },
+    { name: 'r03c11f02p01-ch1sk1fk1fl1.tiff' },
+    { name: 'r03c11f02p01-ch2sk1fk1fl1.tiff' },
+  ];
+
+  const grouped = PlateBatch.groupFilesIntoFovs(files);
+  assert.equal(grouped.plateFormat, 96);
+  assert.equal(grouped.wellCount, 3);
+  assert.equal(grouped.fovs.length, 4);
+
+  // Naturally sorted: B02 -> C11 -> D06_F0 -> D06_F1
+  assert.equal(grouped.fovs[0].wellId, 'B02');
+  assert.equal(grouped.fovs[0].files.length, 2);
+  assert.equal(grouped.fovs[1].wellId, 'C11');
+  assert.equal(grouped.fovs[1].fieldId, 'F2');
+  assert.equal(grouped.fovs[2].wellId, 'D06');
+  assert.equal(grouped.fovs[2].fieldId, 'F0');
+  assert.equal(grouped.fovs[2].files.length, 4);
+  assert.equal(grouped.fovs[3].wellId, 'D06');
+  assert.equal(grouped.fovs[3].fieldId, 'F1');
+  assert.equal(grouped.fovs[3].files.length, 4);
+
+  // 384-well auto-detection when row > H or col > 12
+  const g384 = PlateBatch.groupFilesIntoFovs([{ name: 'Plate_M22_F0_Cy7.tif' }]);
+  assert.equal(g384.plateFormat, 384);
+  assert.equal(g384.fovs[0].wellId, 'M22');
+});
+
+test('PlateBatch aggregates wells/conditions and Exporters builds valid 5-sheet Plate XLSX', () => {
+  const makeDoneFov = (wellId, fieldId, condition, memPct, mli) => ({
+    wellId,
+    fieldId,
+    name: `${wellId}_${fieldId}`,
+    condition,
+    status: 'done',
+    result: {
+      nucleiCount: 10,
+      cy7Agreement: { agreementGrade: 'Excellent', cy7EnrichmentRatio: 8.5, cy7RidgeRecallPct: 95, medianPeakOffsetPx: 0 },
+      summary: { totalCells: 10, includedCells: 10, meanPoiMemFracPct: memPct, meanPoiCytoFracPct: 100 - memPct, meanPoiNucFracPct: 0, meanMLI: mli },
+      activeRoi: { pearsonR: 0.42, spearmanRho: 0.45, tM1: 0.72, tM2: 0.68, liICQ: 0.21, costesShuffle: { pValue: 1.0 } },
+      regions: { membrane: { pearsonR: 0.42 }, cells: { pearsonR: 0.35 } },
+      perCell: [
+        { id: 1, excluded: false, nucleiCount: 1, areaUm2: 120, membraneAreaUm2: 28, cy7Enrichment: 8.5, pearsonR: 0.4, membranePearsonR: 0.42, tM1: 0.72, tM2: 0.68, liICQ: 0.21, poiMemFracPct: memPct, poiCytoFracPct: 100 - memPct, poiNucFracPct: 0, membraneLocalizationIndex: mli, memToInternalRatio: memPct / (100 - memPct) },
+      ],
+    },
+  });
+
+  const fovs = [
+    makeDoneFov('A01', 'F0', 'Control', 62, 2.8),
+    makeDoneFov('A01', 'F1', 'Control', 66, 3.0),
+    makeDoneFov('B01', 'F0', 'Treated', 22, 0.7),
+  ];
+
+  const agg = PlateBatch.aggregatePlateResults(fovs);
+  assert.equal(agg.wells.length, 2);
+  assert.equal(agg.wells[0].wellId, 'A01');
+  assert.equal(agg.wells[0].fovCount, 2);
+  assert.equal(agg.wells[0].includedCells, 20);
+  assert.ok(Math.abs(agg.wells[0].poiMemFracPct - 64) < 1e-6);
+  assert.equal(agg.conditions.length, 2);
+
+  const mockSeg = { params: Segmentation.DEFAULT_PARAMS };
+  const mockAn = { options: { subtractBackground: true }, backgrounds: { hoechst: 1, poi: 2, cellmask: 3, cy7: 10 } };
+  const xlsx = Exporters.buildPlateWorkbookXlsx(fovs, agg, mockSeg, mockAn, { fovName: 'Plate1' });
+  assert.equal(xlsx[0], 0x50);
+  assert.equal(xlsx[1], 0x4b);
+  assert.ok(xlsx.length > 3500);
+
+  const csv = Exporters.buildPlateWellsCsv(agg);
+  assert.ok(csv.includes('Well_ID'));
+  assert.ok(csv.includes('A01'));
+  assert.ok(csv.includes('Treated'));
 });

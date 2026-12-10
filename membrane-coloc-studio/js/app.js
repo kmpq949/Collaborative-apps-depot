@@ -11,6 +11,7 @@
   const Segmentation = MC.Segmentation;
   const Colocalization = MC.Colocalization;
   const DemoData = MC.DemoData;
+  const PlateBatch = MC.PlateBatch;
   const Exporters = MC.Exporters;
 
   const CH_META = {
@@ -44,7 +45,7 @@
     analysis: null,
     excludedCellIds: new Set(),
     selectedCellId: null,
-    viewMode: 'cy7-qc', // Start on Membrane vs Cy7 QC or Merge? Let's start on 4-Ch Merge with Membrane overlay visible!
+    viewMode: 'merge',
     toolMode: 'pan', // 'pan' | 'line' | 'exclude'
     showMaskOverlay: true,
     showCellIds: false,
@@ -63,6 +64,14 @@
     dragStart: null,
     isDraggingSwipe: false,
     isDraggingLine: false,
+    // Multi-Well Plate Batch State
+    plateFovs: [],
+    activeFovIndex: -1,
+    plateFormat: 96,
+    plateMetric: 'poiMemFracPct',
+    plateSubtab: 'fovs',
+    batchRunning: false,
+    batchCancelRequested: false,
   };
 
   // DOM helpers
@@ -115,114 +124,291 @@
     }
   }
 
-  async function handleFileList(fileList, targetChannel) {
-    const files = Array.from(fileList || []);
-    if (!files.length) return;
-    setStatus(`Decoding ${files.length} microscopy file(s) locally in browser…`, 'busy');
+  function makeCompactFovResult(seg, analysis) {
+    return {
+      nucleiCount: seg.nucleiCount,
+      mergedInterfaces: seg.mergedInterfaces,
+      cy7Agreement: { ...seg.cy7Agreement },
+      summary: { ...analysis.summary },
+      activeRoi: {
+        pixelCount: analysis.activeRoi.pixelCount,
+        pearsonR: analysis.activeRoi.pearsonR,
+        spearmanRho: analysis.activeRoi.spearmanRho,
+        tM1: analysis.activeRoi.tM1,
+        tM2: analysis.activeRoi.tM2,
+        liICQ: analysis.activeRoi.liICQ,
+        costesShuffle: analysis.activeRoi.costesShuffle,
+      },
+      regions: {
+        membrane: { pearsonR: analysis.regions.membrane.pearsonR, tM1: analysis.regions.membrane.tM1, tM2: analysis.regions.membrane.tM2 },
+        cells: { pearsonR: analysis.regions.cells.pearsonR, tM1: analysis.regions.cells.tM1, tM2: analysis.regions.cells.tM2 },
+      },
+      perCell: analysis.perCell.map((c) => ({ ...c })),
+    };
+  }
 
+  function syncActiveFovToPlate() {
+    const idx = state.activeFovIndex;
+    if (idx < 0 || idx >= state.plateFovs.length || !state.seg || !state.analysis) return;
+    const fov = state.plateFovs[idx];
+    fov.status = 'done';
+    fov.error = null;
+    fov.excludedCellIds = Array.from(state.excludedCellIds);
+    fov.result = makeCompactFovResult(state.seg, state.analysis);
+    renderPlatePanel();
+  }
+
+  async function decodeFovIntoState(fov) {
+    if (fov.demoSpec) {
+      const demo = DemoData.generateDemoDataset(fov.demoSpec);
+      state.fovName = fov.name;
+      state.width = demo.width;
+      state.height = demo.height;
+      state.umPerPixel = demo.umPerPixel;
+      state.scaleBarBox = demo.scaleBarBox;
+      CH_KEYS.forEach((k) => {
+        state.channels[k] = { ...demo.channels[k], width: demo.width, height: demo.height };
+      });
+      $('fovNameInput').value = state.fovName;
+      $('umPerPixelInput').value = String(state.umPerPixel);
+      $('memWidthSlider').value = '4';
+      $('memWidthVal').textContent = '4 px';
+      return;
+    }
+
+    const entries = [];
+    for (const f of fov.files) {
+      const pages = await decodeImageFile(f);
+      entries.push(...pages);
+    }
+    if (!entries.length) throw new Error(`No decodable images in ${fov.displayName}`);
+
+    const assigned = TiffDecoder.autoAssignChannels(entries);
+    const ref = assigned.cy7 || assigned.cellmask || assigned.hoechst || assigned.poi || entries[0];
+    state.width = ref.width;
+    state.height = ref.height;
+    state.scaleBarBox = null;
+    CH_KEYS.forEach((k) => {
+      const ch = assigned[k];
+      if (ch && ch.width === state.width && ch.height === state.height) {
+        state.channels[k] = ch;
+        if (ch.scaleBarBox && !state.scaleBarBox) state.scaleBarBox = ch.scaleBarBox;
+      } else {
+        state.channels[k] = null;
+      }
+    });
+
+    state.fovName = fov.name;
+    $('fovNameInput').value = state.fovName;
+    if (state.scaleBarBox && state.scaleBarBox.barWidthPx >= 20) {
+      const estUm = +(10 / state.scaleBarBox.barWidthPx).toFixed(4);
+      if (estUm >= 0.02 && estUm <= 1.0) {
+        state.umPerPixel = estUm;
+        $('umPerPixelInput').value = String(estUm);
+      }
+    }
+  }
+
+  async function activatePlateFov(index, shouldAnalyze) {
+    if (index < 0 || index >= state.plateFovs.length) return;
+    state.activeFovIndex = index;
+    const fov = state.plateFovs[index];
+    setStatus(`Loading ${fov.displayName} (${fov.files ? fov.files.length : 4} channels)…`, 'busy');
     try {
-      const entries = [];
-      for (const f of files) {
-        const pages = await decodeImageFile(f);
-        entries.push(...pages);
+      await decodeFovIntoState(fov);
+      state.excludedCellIds = new Set(fov.excludedCellIds || []);
+      state.selectedCellId = null;
+      state.lineCoords = null;
+      state.lineProfile = null;
+      updateChannelFileLabels();
+      autoContrastAll(false);
+      fitImageToStage();
+      renderPlatePanel();
+      if (shouldAnalyze !== false) {
+        await runFullAnalysisSync();
       }
-      if (!entries.length) {
-        setStatus('No valid image pages found.', 'idle');
-        return;
-      }
+    } catch (err) {
+      fov.status = 'error';
+      fov.error = err.message;
+      renderPlatePanel();
+      setStatus(`Error loading ${fov.displayName}: ${err.message}`, 'idle');
+    }
+  }
 
-      if (targetChannel) {
-        const entry = entries[0];
+  async function handleFileList(fileList, targetChannel) {
+    const files = Array.from(fileList || []).filter((f) => /\.(tiff?|png|jpe?g|webp)$/i.test(f.name || ''));
+    if (!files.length) return;
+
+    if (targetChannel) {
+      setStatus(`Decoding ${files[0].name} for ${CH_META[targetChannel].name}…`, 'busy');
+      try {
+        const pages = await decodeImageFile(files[0]);
+        const entry = pages[0];
         if (!state.width || (entry.width === state.width && entry.height === state.height)) {
           state.width = entry.width;
           state.height = entry.height;
           state.channels[targetChannel] = entry;
           if (entry.scaleBarBox && !state.scaleBarBox) state.scaleBarBox = entry.scaleBarBox;
         } else {
-          // Different dimensions: start fresh with this image
           state.width = entry.width;
           state.height = entry.height;
           CH_KEYS.forEach((k) => { state.channels[k] = null; });
           state.channels[targetChannel] = entry;
           state.scaleBarBox = entry.scaleBarBox || null;
         }
-      } else {
-        // Multi-file or multi-page auto-assignment
-        const assigned = TiffDecoder.autoAssignChannels(entries);
-        const ref = assigned.cy7 || assigned.cellmask || assigned.hoechst || assigned.poi || entries[0];
-        state.width = ref.width;
-        state.height = ref.height;
-        state.scaleBarBox = null;
-        CH_KEYS.forEach((k) => {
-          const ch = assigned[k];
-          if (ch && ch.width === state.width && ch.height === state.height) {
-            state.channels[k] = ch;
-            if (ch.scaleBarBox && !state.scaleBarBox) state.scaleBarBox = ch.scaleBarBox;
-          } else {
-            state.channels[k] = null;
-          }
-        });
-
-        // Clean FOV name from first filename
-        const baseName = files[0].name.replace(/\.(tiff?|png|jpe?g|webp)$/i, '').replace(/_\(\d+\)$/, '');
-        state.fovName = baseName || 'FOV_1';
-        $('fovNameInput').value = state.fovName;
-
-        // Auto-calibrate pixel size if 10 µm scale bar detected around ~145 px on 2304px image
-        if (state.scaleBarBox && state.scaleBarBox.barWidthPx >= 20) {
-          const estUm = +(10 / state.scaleBarBox.barWidthPx).toFixed(4);
-          if (estUm >= 0.02 && estUm <= 1.0) {
-            state.umPerPixel = estUm;
-            $('umPerPixelInput').value = String(estUm);
-          }
-        }
+        state.excludedCellIds = new Set();
+        state.selectedCellId = null;
+        state.lineCoords = null;
+        updateChannelFileLabels();
+        autoContrastAll(false);
+        fitImageToStage();
+        runFullAnalysis();
+      } catch (err) {
+        console.error(err);
+        setStatus(`Error decoding file: ${err.message}`, 'idle');
       }
+      return;
+    }
 
-      state.excludedCellIds = new Set();
-      state.selectedCellId = null;
-      state.lineCoords = null;
-      state.lineProfile = null;
+    // Group files into multi-well / multi-FOV queue automatically!
+    const grouped = PlateBatch.groupFilesIntoFovs(files);
+    if (!grouped.fovs.length) {
+      setStatus('No supported TIFF/PNG/JPG microscopy files found.', 'idle');
+      return;
+    }
 
-      updateChannelFileLabels();
-      autoContrastAll(false);
-      fitImageToStage();
-      runFullAnalysis();
-    } catch (err) {
-      console.error(err);
-      setStatus(`Error decoding file: ${err.message}`, 'idle');
+    state.plateFovs = grouped.fovs;
+    state.plateFormat = grouped.plateFormat;
+    $('plateFormatSelect').value = String(grouped.plateFormat);
+
+    // Activate & analyze the first FOV immediately so the user can inspect Cy7 segmentation settings
+    await activatePlateFov(0, true);
+
+    if (grouped.fovs.length > 1) {
+      setStatus(
+        `Queued ${grouped.fovs.length} FOVs across ${grouped.wellCount || grouped.fovs.length} wells. Inspect ${grouped.fovs[0].displayName}, then click "Analyze All FOVs" to process the full plate.`,
+        'ok'
+      );
     }
   }
 
-  function loadDemo(phenotype) {
-    setStatus('Generating realistic 4-channel synthetic microscopy demo…', 'busy');
-    const demo = DemoData.generateDemoDataset({ width: 512, height: 512, seed: 2026, phenotype: phenotype || 'mixed' });
-    state.fovName = demo.name;
-    state.width = demo.width;
-    state.height = demo.height;
-    state.umPerPixel = demo.umPerPixel;
-    state.scaleBarBox = demo.scaleBarBox;
-    CH_KEYS.forEach((k) => {
-      state.channels[k] = {
-        ...demo.channels[k],
-        width: demo.width,
-        height: demo.height,
-      };
-    });
-    $('fovNameInput').value = state.fovName;
-    $('umPerPixelInput').value = String(state.umPerPixel);
-    state.excludedCellIds = new Set();
-    state.selectedCellId = null;
-    state.lineCoords = null;
-    state.lineProfile = null;
+  async function runBatchAnalyzeAll() {
+    if (state.batchRunning || !state.plateFovs.length) return;
+    state.batchRunning = true;
+    state.batchCancelRequested = false;
+    $('btnRunBatchAll').disabled = true;
+    $('btnCancelBatch').hidden = false;
+    $('plateProgressWrap').hidden = false;
 
-    // Adjust demo defaults smoothly (512px full-res -> 4 px half-width ≈ 1 µm)
-    $('memWidthSlider').value = '4';
-    $('memWidthVal').textContent = '4 px';
+    const total = state.plateFovs.length;
+    let done = 0;
+    const tStart = performance.now();
 
-    updateChannelFileLabels();
-    autoContrastAll(false);
+    for (let i = 0; i < total; i++) {
+      if (state.batchCancelRequested) break;
+      const fov = state.plateFovs[i];
+      fov.status = 'running';
+      state.activeFovIndex = i;
+      const pct = Math.round((i / total) * 100);
+      $('plateProgressText').textContent = `Analyzing ${fov.displayName} (${i + 1} / ${total})…`;
+      $('plateProgressPct').textContent = `${pct}%`;
+      $('plateProgressFill').style.width = `${pct}%`;
+      renderPlatePanel();
+
+      // Yield to browser paint so progress bar stays live
+      await new Promise((r) => setTimeout(r, 12));
+
+      try {
+        await decodeFovIntoState(fov);
+        state.excludedCellIds = new Set(fov.excludedCellIds || []);
+        state.selectedCellId = null;
+        state.lineCoords = null;
+        updateChannelFileLabels();
+        autoContrastAll(false);
+        await runFullAnalysisSync();
+        done++;
+      } catch (err) {
+        console.error(err);
+        fov.status = 'error';
+        fov.error = err.message;
+      }
+    }
+
+    state.batchRunning = false;
+    $('btnRunBatchAll').disabled = false;
+    $('btnCancelBatch').hidden = true;
+    $('plateProgressFill').style.width = '100%';
+    $('plateProgressPct').textContent = '100%';
+    $('plateProgressText').textContent = state.batchCancelRequested
+      ? `Cancelled after ${done}/${total} FOVs`
+      : `Completed ${done}/${total} FOVs in ${formatNum((performance.now() - tStart) / 1000, 1)} s`;
+
     fitImageToStage();
-    runFullAnalysis();
+    renderStage();
+    renderPlatePanel();
+    const agg = PlateBatch.aggregatePlateResults(state.plateFovs);
+    setStatus(
+      `Plate batch complete: ${done}/${total} FOVs across ${agg.wells.length} wells analyzed. Click any well on the plate heatmap to inspect or export 5-sheet Plate Excel (.xlsx).`,
+      'ok'
+    );
+  }
+
+  async function loadDemo(phenotype) {
+    if (phenotype === 'plate-6well') {
+      setStatus('Generating 6-well synthetic plate across 3 trafficking conditions…', 'busy');
+      const plateSpecs = [
+        { wellId: 'A01', fieldId: 'F0', condition: 'Control (Membrane)', phenotype: 'membrane', seed: 2026 },
+        { wellId: 'A02', fieldId: 'F0', condition: 'Control (Membrane)', phenotype: 'membrane', seed: 2027 },
+        { wellId: 'B01', fieldId: 'F0', condition: '10 nM Treatment (Mixed)', phenotype: 'mixed', seed: 2031 },
+        { wellId: 'B02', fieldId: 'F0', condition: '10 nM Treatment (Mixed)', phenotype: 'mixed', seed: 2032 },
+        { wellId: 'C01', fieldId: 'F0', condition: '100 nM Treatment (Internalized)', phenotype: 'internalized', seed: 2041 },
+        { wellId: 'C02', fieldId: 'F0', condition: '100 nM Treatment (Internalized)', phenotype: 'internalized', seed: 2042 },
+      ];
+      state.plateFormat = 96;
+      $('plateFormatSelect').value = '96';
+      state.plateFovs = plateSpecs.map((s) => ({
+        id: `${s.wellId}__${s.fieldId}`,
+        wellId: s.wellId,
+        fieldId: s.fieldId,
+        name: `${s.wellId}_${s.fieldId}`,
+        displayName: `${s.wellId} · ${s.fieldId}`,
+        condition: s.condition,
+        files: [],
+        demoSpec: { width: 320, height: 320, seed: s.seed, phenotype: s.phenotype },
+        status: 'pending',
+        error: null,
+        result: null,
+        excludedCellIds: [],
+      }));
+      await runBatchAnalyzeAll();
+      return;
+    }
+
+    setStatus('Generating realistic 4-channel synthetic microscopy demo…', 'busy');
+    const condMap = {
+      mixed: 'Mixed Membrane + Puncta',
+      membrane: 'Membrane-Enriched POI',
+      internalized: 'Internalized POI',
+    };
+    state.plateFormat = 96;
+    $('plateFormatSelect').value = '96';
+    state.plateFovs = [
+      {
+        id: 'D06__F0',
+        wellId: 'D06',
+        fieldId: 'F0',
+        name: `Demo_${phenotype || 'mixed'}_D06_F0`,
+        displayName: 'D06 · F0',
+        condition: condMap[phenotype] || 'Demo',
+        files: [],
+        demoSpec: { width: 512, height: 512, seed: 2026, phenotype: phenotype || 'mixed' },
+        status: 'pending',
+        error: null,
+        result: null,
+        excludedCellIds: [],
+      },
+    ];
+    await activatePlateFov(0, true);
   }
 
   function updateChannelFileLabels() {
@@ -301,6 +487,48 @@
     };
   }
 
+  async function runFullAnalysisSync() {
+    if (!state.width || !state.height) return;
+    const t0 = performance.now();
+    const fullCh = {
+      hoechst: state.channels.hoechst ? state.channels.hoechst.rawIntensity : null,
+      poi: state.channels.poi ? state.channels.poi.rawIntensity : null,
+      cellmask: state.channels.cellmask ? state.channels.cellmask.rawIntensity : null,
+      cy7: state.channels.cy7 ? state.channels.cy7.rawIntensity : null,
+    };
+
+    const segParams = getSegmentationParams();
+    const seg = Segmentation.segmentMembranes(fullCh, state.width, state.height, segParams);
+    state.seg = seg;
+
+    state.workChannels = {
+      hoechst: fullCh.hoechst ? Segmentation.downsampleBox(fullCh.hoechst, state.width, state.height, seg.workFactor).data : null,
+      poi: fullCh.poi ? Segmentation.downsampleBox(fullCh.poi, state.width, state.height, seg.workFactor).data : null,
+      cellmask: fullCh.cellmask ? Segmentation.downsampleBox(fullCh.cellmask, state.width, state.height, seg.workFactor).data : null,
+      cy7: fullCh.cy7 ? Segmentation.downsampleBox(fullCh.cy7, state.width, state.height, seg.workFactor).data : null,
+    };
+
+    runColocalizationOnly();
+
+    if (!state.lineCoords && seg.cells.length > 0) {
+      autoSampleLineProfile(false);
+    } else if (state.lineCoords) {
+      refreshLineProfile();
+    }
+
+    state.offscreenDirty = true;
+    renderStage();
+
+    const ms = Math.round(performance.now() - t0);
+    const ag = seg.cy7Agreement;
+    if (!state.batchRunning) {
+      setStatus(
+        `Analyzed ${seg.cellCount} cells (${seg.nucleiCount} nuclei) in ${ms} ms · Cy7 Membrane Agreement: ${ag.agreementGrade} (${formatNum(ag.cy7EnrichmentRatio, 2)}× enrichment, ${formatNum(ag.cy7RidgeRecallPct, 1)}% ridge recall).`,
+        'ok'
+      );
+    }
+  }
+
   function runFullAnalysis() {
     if (!state.width || !state.height) {
       setStatus('Load microscopy images or click Load Demo first.', 'idle');
@@ -308,52 +536,11 @@
     }
 
     setStatus('Running Cy7-guided membrane segmentation and colocalization…', 'busy');
-
-    // Yield one frame so status indicator updates visibly before computation
     setTimeout(() => {
-      try {
-        const t0 = performance.now();
-        const fullCh = {
-          hoechst: state.channels.hoechst ? state.channels.hoechst.rawIntensity : null,
-          poi: state.channels.poi ? state.channels.poi.rawIntensity : null,
-          cellmask: state.channels.cellmask ? state.channels.cellmask.rawIntensity : null,
-          cy7: state.channels.cy7 ? state.channels.cy7.rawIntensity : null,
-        };
-
-        const segParams = getSegmentationParams();
-        const seg = Segmentation.segmentMembranes(fullCh, state.width, state.height, segParams);
-        state.seg = seg;
-
-        // Build downsampled working channels for fast colocalization
-        state.workChannels = {
-          hoechst: fullCh.hoechst ? Segmentation.downsampleBox(fullCh.hoechst, state.width, state.height, seg.workFactor).data : null,
-          poi: fullCh.poi ? Segmentation.downsampleBox(fullCh.poi, state.width, state.height, seg.workFactor).data : null,
-          cellmask: fullCh.cellmask ? Segmentation.downsampleBox(fullCh.cellmask, state.width, state.height, seg.workFactor).data : null,
-          cy7: fullCh.cy7 ? Segmentation.downsampleBox(fullCh.cy7, state.width, state.height, seg.workFactor).data : null,
-        };
-
-        runColocalizationOnly();
-
-        // Auto-place a cross-membrane line profile across a representative cell if none drawn yet
-        if (!state.lineCoords && seg.cells.length > 0) {
-          autoSampleLineProfile(false);
-        } else if (state.lineCoords) {
-          refreshLineProfile();
-        }
-
-        state.offscreenDirty = true;
-        renderStage();
-
-        const ms = Math.round(performance.now() - t0);
-        const ag = seg.cy7Agreement;
-        setStatus(
-          `Analyzed ${seg.cellCount} cells (${seg.nucleiCount} nuclei) in ${ms} ms · Cy7 Membrane Agreement: ${ag.agreementGrade} (${formatNum(ag.cy7EnrichmentRatio, 2)}× enrichment, ${formatNum(ag.cy7RidgeRecallPct, 1)}% ridge recall).`,
-          'ok'
-        );
-      } catch (err) {
+      runFullAnalysisSync().catch((err) => {
         console.error(err);
         setStatus(`Analysis error: ${err.message}`, 'idle');
-      }
+      });
     }, 16);
   }
 
@@ -387,6 +574,154 @@
     });
 
     renderAnalyticsUI();
+    syncActiveFovToPlate();
+  }
+
+  // --- Multi-Well Plate Heatmap, FOV Queue & Condition Summary Renderer ---
+  function renderPlatePanel() {
+    const fovs = state.plateFovs;
+    const doneCount = fovs.filter((f) => f.status === 'done').length;
+    const agg = PlateBatch.aggregatePlateResults(fovs);
+    const loadedWells = new Map();
+    for (const f of fovs) {
+      const rc = PlateBatch.wellToRowCol(f.wellId);
+      if (rc && !loadedWells.has(rc.wellId)) loadedWells.set(rc.wellId, f);
+    }
+
+    $('plateSummaryBadge').textContent = `${loadedWells.size || (fovs.length ? 1 : 0)} well${loadedWells.size === 1 ? '' : 's'} · ${doneCount}/${fovs.length} FOVs analyzed`;
+
+    const activeFov = state.activeFovIndex >= 0 ? fovs[state.activeFovIndex] : null;
+    $('activeWellLabel').textContent = activeFov ? `Active: ${activeFov.displayName}` : 'Active Well: —';
+    if (activeFov && document.activeElement !== $('wellConditionInput')) {
+      $('wellConditionInput').value = activeFov.condition === 'Unassigned' ? '' : activeFov.condition || '';
+    }
+
+    // Build well data lookup from aggregated results
+    const wellStats = new Map();
+    for (const w of agg.wells) {
+      const rc = PlateBatch.wellToRowCol(w.wellId);
+      if (rc) wellStats.set(rc.wellId, w);
+    }
+
+    const metric = state.plateMetric;
+    const vals = [];
+    for (const w of wellStats.values()) {
+      const v = w[metric];
+      if (typeof v === 'number' && Number.isFinite(v)) vals.push(v);
+    }
+    const minV = vals.length ? Math.min(...vals) : 0;
+    const maxV = vals.length ? Math.max(...vals) : 1;
+    const span = Math.max(1e-6, maxV - minV);
+
+    const is384 = state.plateFormat === 384;
+    const nRows = is384 ? 16 : 8;
+    const nCols = is384 ? 24 : 12;
+    const grid = $('plateHeatmapGrid');
+    grid.className = `plate-grid ${is384 ? 'format-384' : 'format-96'}`;
+
+    const fmtWellVal = (v) => {
+      if (metric === 'poiMemFracPct') return `${Math.round(v)}%`;
+      if (metric === 'includedCells') return String(Math.round(v));
+      if (metric === 'mli' || metric === 'cy7Enrichment') return `${v.toFixed(1)}×`;
+      return v.toFixed(2);
+    };
+
+    let html = '<div class="plate-hdr"></div>';
+    for (let c = 1; c <= nCols; c++) html += `<div class="plate-hdr">${c}</div>`;
+
+    const activeWellRc = activeFov ? PlateBatch.wellToRowCol(activeFov.wellId) : null;
+    const activeWellKey = activeWellRc ? activeWellRc.wellId : null;
+
+    for (let r = 0; r < nRows; r++) {
+      const rowChar = PlateBatch.ROWS_384[r];
+      html += `<div class="plate-hdr">${rowChar}</div>`;
+      for (let c = 1; c <= nCols; c++) {
+        const wId = PlateBatch.normalizeWell(rowChar, c);
+        const wData = wellStats.get(wId);
+        const hasQueued = loadedWells.has(wId);
+        const isActive = wId === activeWellKey;
+        let style = '';
+        let label = is384 ? '' : wId;
+        let sub = '';
+        let title = `${wId}: Empty`;
+
+        if (wData) {
+          const val = wData[metric];
+          const norm = vals.length > 1 ? (val - minV) / span : 0.65;
+          // Crisp light-mint -> deep-teal scientific ramp
+          const bgR = Math.round(230 - norm * 215);
+          const bgG = Math.round(245 - norm * 125);
+          const bgB = Math.round(240 - norm * 130);
+          const inkColor = norm > 0.52 ? '#ffffff' : '#0f172a';
+          style = `background: rgb(${bgR},${bgG},${bgB}); color: ${inkColor}; border-color: rgba(15,118,110,0.4);`;
+          label = fmtWellVal(val);
+          sub = is384 ? '' : wId;
+          title = `${wId} (${wData.condition}) · ${wData.fovCount} FOV, ${wData.includedCells} cells · POI Mem=${wData.poiMemFracPct.toFixed(1)}%, MLI=${wData.mli.toFixed(2)}×, r=${wData.pearsonR.toFixed(3)}, tM1=${wData.tM1.toFixed(3)}, Cy7=${wData.cy7Enrichment.toFixed(1)}×`;
+        } else if (hasQueued) {
+          style = 'background: #fef3c7; color: #92400e; border-color: #f59e0b;';
+          label = is384 ? '•' : wId;
+          sub = is384 ? '' : 'queued';
+          title = `${wId}: Queued (click to inspect or click Analyze All FOVs)`;
+        }
+
+        const cls = ['plate-well', wData || hasQueued ? 'has-data' : '', isActive ? 'active-well' : '']
+          .filter(Boolean)
+          .join(' ');
+        html += `<button type="button" class="${cls}" data-well="${wId}" style="${style}" title="${title}"><span>${label}</span>${sub ? `<span class="plate-well-sub">${sub}</span>` : ''}</button>`;
+      }
+    }
+    grid.innerHTML = html;
+
+    // FOV Queue Table
+    const fovBody = $('plateFovTableBody');
+    if (!fovs.length) {
+      fovBody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--muted)">Load a plate folder or drop multi-well TIFFs to queue FOVs</td></tr>';
+    } else {
+      fovBody.innerHTML = fovs
+        .map((f, idx) => {
+          const r = f.result;
+          const isSel = idx === state.activeFovIndex;
+          const statusChip =
+            f.status === 'done'
+              ? '<span class="qc-chip qc-in">Done</span>'
+              : f.status === 'running'
+              ? '<span class="qc-chip" style="background:var(--amber-soft);color:#92400e">Run…</span>'
+              : f.status === 'error'
+              ? '<span class="qc-chip qc-out">Error</span>'
+              : '<span class="qc-chip" style="background:#e2e8f0;color:#334155">Queued</span>';
+          return `<tr class="cell-row ${isSel ? 'selected' : ''}" data-fov-idx="${idx}">
+            <td>${f.displayName}</td>
+            <td style="font-family:var(--font-sans)">${f.condition || 'Unassigned'}</td>
+            <td>${f.files && f.files.length ? f.files.length : 4}</td>
+            <td>${r ? r.summary.includedCells : '—'}</td>
+            <td>${r ? `${formatNum(r.cy7Agreement.cy7EnrichmentRatio, 1)}×` : '—'}</td>
+            <td>${r ? `${formatNum(r.summary.meanPoiMemFracPct, 1)}%` : '—'}</td>
+            <td>${r ? `${formatNum(r.summary.meanMLI, 2)}×` : '—'}</td>
+            <td>${statusChip}</td>
+          </tr>`;
+        })
+        .join('');
+    }
+
+    // Condition Summary Table
+    const condBody = $('plateCondTableBody');
+    if (!agg.conditions.length) {
+      condBody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--muted)">Analyze wells to view condition summaries</td></tr>';
+    } else {
+      condBody.innerHTML = agg.conditions
+        .map(
+          (c) => `<tr>
+          <td>${c.condition}</td>
+          <td>${c.wellCount}</td>
+          <td>${c.totalCells}</td>
+          <td>${formatNum(c.meanPoiMemPct, 1)} ± ${formatNum(c.sdPoiMemPct, 1)}%</td>
+          <td>${formatNum(c.meanMLI, 2)} ± ${formatNum(c.sdMLI, 2)}×</td>
+          <td>${formatNum(c.meanPearsonR, 3)} ± ${formatNum(c.sdPearsonR, 3)}</td>
+          <td>${formatNum(c.meanTM1, 3)}</td>
+        </tr>`
+        )
+        .join('');
+    }
   }
 
   // --- Analytics UI Rendering ---
@@ -1105,13 +1440,82 @@
       state.pendingReplaceChannel = null;
       $('multiFileInput').click();
     });
+    $('btnLoadPlateFolder').addEventListener('click', () => {
+      state.pendingReplaceChannel = null;
+      $('plateFolderInput').click();
+    });
     $('multiFileInput').addEventListener('change', (e) => {
+      handleFileList(e.target.files, null);
+      e.target.value = '';
+    });
+    $('plateFolderInput').addEventListener('change', (e) => {
       handleFileList(e.target.files, null);
       e.target.value = '';
     });
     $('singleChannelInput').addEventListener('change', (e) => {
       handleFileList(e.target.files, state.pendingReplaceChannel);
       e.target.value = '';
+    });
+
+    // Multi-Well Plate controls
+    $('plateFormatSelect').addEventListener('change', (e) => {
+      state.plateFormat = Number(e.target.value) === 384 ? 384 : 96;
+      renderPlatePanel();
+    });
+    $('plateMetricSelect').addEventListener('change', (e) => {
+      state.plateMetric = e.target.value;
+      renderPlatePanel();
+    });
+    $('btnRunBatchAll').addEventListener('click', () => runBatchAnalyzeAll());
+    $('btnCancelBatch').addEventListener('click', () => { state.batchCancelRequested = true; });
+
+    $('plateHeatmapGrid').addEventListener('click', (e) => {
+      const btn = e.target.closest('button.plate-well[data-well]');
+      if (!btn || !btn.classList.contains('has-data') || state.batchRunning) return;
+      const wId = btn.dataset.well;
+      const idx = state.plateFovs.findIndex((f) => {
+        const rc = PlateBatch.wellToRowCol(f.wellId);
+        return rc && rc.wellId === wId;
+      });
+      if (idx >= 0) activatePlateFov(idx, true);
+    });
+
+    $('plateFovTableBody').addEventListener('click', (e) => {
+      const row = e.target.closest('tr[data-fov-idx]');
+      if (!row || state.batchRunning) return;
+      activatePlateFov(Number(row.dataset.fovIdx), true);
+    });
+
+    const applyConditionScope = (scope) => {
+      const active = state.activeFovIndex >= 0 ? state.plateFovs[state.activeFovIndex] : null;
+      if (!active) return;
+      const label = ($('wellConditionInput').value || '').trim() || 'Unassigned';
+      const rcActive = PlateBatch.wellToRowCol(active.wellId);
+      for (const f of state.plateFovs) {
+        const rc = PlateBatch.wellToRowCol(f.wellId);
+        if (scope === 'well' && f.wellId === active.wellId) f.condition = label;
+        else if (scope === 'row' && rc && rcActive && rc.row === rcActive.row) f.condition = label;
+        else if (scope === 'col' && rc && rcActive && rc.col === rcActive.col) f.condition = label;
+      }
+      renderPlatePanel();
+    };
+    $('btnApplyCondWell').addEventListener('click', () => applyConditionScope('well'));
+    $('btnApplyCondRow').addEventListener('click', () => applyConditionScope('row'));
+    $('btnApplyCondCol').addEventListener('click', () => applyConditionScope('col'));
+
+    $('tabPlateFovs').addEventListener('click', () => {
+      state.plateSubtab = 'fovs';
+      $('tabPlateFovs').classList.add('active');
+      $('tabPlateConditions').classList.remove('active');
+      $('plateFovQueueWrap').hidden = false;
+      $('plateCondWrap').hidden = true;
+    });
+    $('tabPlateConditions').addEventListener('click', () => {
+      state.plateSubtab = 'conditions';
+      $('tabPlateConditions').classList.add('active');
+      $('tabPlateFovs').classList.remove('active');
+      $('plateFovQueueWrap').hidden = true;
+      $('plateCondWrap').hidden = false;
     });
 
     document.querySelectorAll('.btn-replace-ch').forEach((btn) => {
@@ -1370,17 +1774,34 @@
 
     $('btnExportXlsx').addEventListener('click', () => {
       if (!state.seg || !state.analysis) return;
-      const bytes = Exporters.buildWorkbookXlsx(state.seg, state.analysis, buildExportMeta());
-      Exporters.triggerDownload(
-        new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
-        `${state.fovName}_MembraneColoc.xlsx`
-      );
+      const analyzedFovs = state.plateFovs.filter((f) => f.status === 'done' && f.result);
+      if (analyzedFovs.length >= 2) {
+        const agg = PlateBatch.aggregatePlateResults(state.plateFovs);
+        const bytes = Exporters.buildPlateWorkbookXlsx(state.plateFovs, agg, state.seg, state.analysis, buildExportMeta());
+        Exporters.triggerDownload(
+          new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+          `Plate_${agg.wells.length}Wells_MembraneColoc.xlsx`
+        );
+      } else {
+        const bytes = Exporters.buildWorkbookXlsx(state.seg, state.analysis, buildExportMeta());
+        Exporters.triggerDownload(
+          new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+          `${state.fovName}_MembraneColoc.xlsx`
+        );
+      }
     });
 
     $('btnExportCsv').addEventListener('click', () => {
       if (!state.analysis) return;
-      const csv = Exporters.buildSingleCellCsv(state.analysis, state.fovName);
-      Exporters.triggerDownload(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `${state.fovName}_SingleCell_Coloc.csv`);
+      const analyzedFovs = state.plateFovs.filter((f) => f.status === 'done' && f.result);
+      if (analyzedFovs.length >= 2) {
+        const agg = PlateBatch.aggregatePlateResults(state.plateFovs);
+        const csv = Exporters.buildPlateWellsCsv(agg);
+        Exporters.triggerDownload(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `Plate_${agg.wells.length}Wells_Summary.csv`);
+      } else {
+        const csv = Exporters.buildSingleCellCsv(state.analysis, state.fovName);
+        Exporters.triggerDownload(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `${state.fovName}_SingleCell_Coloc.csv`);
+      }
     });
 
     $('btnExportPng').addEventListener('click', () => {
