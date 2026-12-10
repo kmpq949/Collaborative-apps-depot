@@ -114,12 +114,15 @@
   }
 
   /**
-   * Group an array of File-like objects (each with `.name`) into FOV sets for multi-well batch processing.
+   * Group an array of File-like objects (each with `.name`, optional `.handle`) into FOV sets for multi-well batch processing.
    */
   function groupFilesIntoFovs(fileList) {
-    const files = Array.from(fileList || []).filter((f) =>
-      /\.(tiff?|png|jpe?g|webp)$/i.test(f.name || '')
-    );
+    const files = Array.from(fileList || []).filter((f) => {
+      const name = String((f && f.name) || '');
+      if (!name || name.startsWith('.') || name.startsWith('._')) return false;
+      if (typeof f.size === 'number' && f.size === 0) return false;
+      return /\.(tiff?|png|jpe?g|webp)$/i.test(name);
+    });
 
     // Group primarily by parsed groupKey (or stem when no well token exists)
     const map = new Map();

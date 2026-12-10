@@ -91,13 +91,58 @@
     return v.toFixed(digits ?? 2);
   }
 
+  function readFileAsArrayBuffer(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error || new Error(`Failed to read ${file.name}`));
+      reader.readAsArrayBuffer(file);
+    });
+  }
+
+  async function resolveAndReadBytes(fileOrEntry) {
+    const name = fileOrEntry.name || 'image';
+    let lastErr = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const file =
+          fileOrEntry && typeof fileOrEntry.getFile === 'function'
+            ? await fileOrEntry.getFile()
+            : fileOrEntry && fileOrEntry.handle && typeof fileOrEntry.handle.getFile === 'function'
+            ? await fileOrEntry.handle.getFile()
+            : fileOrEntry;
+        let ab;
+        if (typeof file.arrayBuffer === 'function') {
+          try {
+            ab = await file.arrayBuffer();
+          } catch (_e) {
+            ab = await readFileAsArrayBuffer(file);
+          }
+        } else {
+          ab = await readFileAsArrayBuffer(file);
+        }
+        return { file, name: file.name || name, ab };
+      } catch (err) {
+        lastErr = err;
+        // Brief retry in case cloud-synced folder (OneDrive/SharePoint) is hydrating the file on first read
+        if (attempt === 0) await new Promise((r) => setTimeout(r, 180));
+      }
+    }
+    if (lastErr && (lastErr.name === 'NotFoundError' || /could not be found/i.test(lastErr.message))) {
+      throw new Error(
+        `Could not read "${name}" from disk. If this folder is in OneDrive/SharePoint/Box, right-click the folder → "Always keep on this device" (or copy locally) and retry.`
+      );
+    }
+    throw lastErr || new Error(`Unable to read "${name}".`);
+  }
+
   // --- Image Decoding (TIFF + PNG/JPG) ---
-  async function decodeImageFile(file) {
-    const ab = await file.arrayBuffer();
+  async function decodeImageFile(fileOrEntry) {
+    const { file, name, ab } = await resolveAndReadBytes(fileOrEntry);
     if (TiffDecoder.isTiffBuffer(ab)) {
       const decoded = await TiffDecoder.decodeTiff(ab);
       return decoded.pages.map((page, idx) => ({
-        filename: decoded.pageCount > 1 ? `${file.name} [Page ${idx + 1}]` : file.name,
+        filename: decoded.pageCount > 1 ? `${name} [Page ${idx + 1}]` : name,
         ...page,
       }));
     }
@@ -108,7 +153,7 @@
       const img = await new Promise((resolve, reject) => {
         const el = new Image();
         el.onload = () => resolve(el);
-        el.onerror = () => reject(new Error(`Unable to decode image: ${file.name}`));
+        el.onerror = () => reject(new Error(`Unable to decode image: ${name}`));
         el.src = url;
       });
       const c = document.createElement('canvas');
@@ -118,9 +163,49 @@
       ctx.drawImage(img, 0, 0);
       const idata = ctx.getImageData(0, 0, c.width, c.height);
       const page = TiffDecoder.decodeRgbaImageData(idata.data, c.width, c.height);
-      return [{ filename: file.name, ...page }];
+      return [{ filename: name, ...page }];
     } finally {
       URL.revokeObjectURL(url);
+    }
+  }
+
+  async function collectFilesFromDirectoryHandle(dirHandle, out) {
+    for await (const entry of dirHandle.values()) {
+      if (entry.kind === 'file') {
+        if (!entry.name.startsWith('.') && !entry.name.startsWith('._') && /\.(tiff?|png|jpe?g|webp)$/i.test(entry.name)) {
+          out.push({ name: entry.name, handle: entry });
+        }
+      } else if (entry.kind === 'directory' && !entry.name.startsWith('.')) {
+        await collectFilesFromDirectoryHandle(entry, out);
+      }
+    }
+  }
+
+  function readAllDirectoryEntries(reader) {
+    return new Promise((resolve, reject) => {
+      const all = [];
+      function step() {
+        reader.readEntries((batch) => {
+          if (!batch.length) resolve(all);
+          else { all.push(...batch); step(); }
+        }, reject);
+      }
+      step();
+    });
+  }
+
+  async function collectFilesFromWebkitEntry(entry, out) {
+    if (!entry || entry.name.startsWith('.') || entry.name.startsWith('._')) return;
+    if (entry.isFile) {
+      if (/\.(tiff?|png|jpe?g|webp)$/i.test(entry.name)) {
+        const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+        out.push(file);
+      }
+    } else if (entry.isDirectory) {
+      const entries = await readAllDirectoryEntries(entry.createReader());
+      for (const child of entries) {
+        await collectFilesFromWebkitEntry(child, out);
+      }
     }
   }
 
@@ -236,7 +321,12 @@
   }
 
   async function handleFileList(fileList, targetChannel) {
-    const files = Array.from(fileList || []).filter((f) => /\.(tiff?|png|jpe?g|webp)$/i.test(f.name || ''));
+    const files = Array.from(fileList || []).filter((f) => {
+      const name = String((f && f.name) || '');
+      if (!name || name.startsWith('.') || name.startsWith('._')) return false;
+      if (typeof f.size === 'number' && f.size === 0) return false;
+      return /\.(tiff?|png|jpe?g|webp)$/i.test(name);
+    });
     if (!files.length) return;
 
     if (targetChannel) {
@@ -284,7 +374,7 @@
     // Activate & analyze the first FOV immediately so the user can inspect Cy7 segmentation settings
     await activatePlateFov(0, true);
 
-    if (grouped.fovs.length > 1) {
+    if (grouped.fovs.length > 1 && grouped.fovs[0].status !== 'error') {
       setStatus(
         `Queued ${grouped.fovs.length} FOVs across ${grouped.wellCount || grouped.fovs.length} wells. Inspect ${grouped.fovs[0].displayName}, then click "Analyze All FOVs" to process the full plate.`,
         'ok'
@@ -1435,26 +1525,48 @@
 
   // --- Wire Events ---
   function bindEvents() {
-    // Topbar file & demo actions
+    // Topbar file & demo actions (IMPORTANT: never clear input.value inside change handler, which revokes Chromium webkitdirectory File handles!)
     $('btnLoadFiles').addEventListener('click', () => {
       state.pendingReplaceChannel = null;
+      $('multiFileInput').value = '';
       $('multiFileInput').click();
     });
-    $('btnLoadPlateFolder').addEventListener('click', () => {
+    $('btnLoadPlateFolder').addEventListener('click', async () => {
       state.pendingReplaceChannel = null;
+      if (typeof window.showDirectoryPicker === 'function' && window.isSecureContext) {
+        try {
+          const dirHandle = await window.showDirectoryPicker({ mode: 'read' });
+          setStatus(`Scanning folder "${dirHandle.name}" for multi-well images…`, 'busy');
+          const entries = [];
+          await collectFilesFromDirectoryHandle(dirHandle, entries);
+          if (!entries.length) {
+            setStatus(`No TIFF/PNG/JPG images found inside "${dirHandle.name}".`, 'idle');
+            return;
+          }
+          state.activeFileList = entries;
+          await handleFileList(entries, null);
+          return;
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+          // Fall back to standard webkitdirectory input if picker fails or is blocked
+        }
+      }
+      $('plateFolderInput').value = '';
       $('plateFolderInput').click();
     });
     $('multiFileInput').addEventListener('change', (e) => {
+      if (!e.target.files || !e.target.files.length) return;
+      state.activeFileList = e.target.files;
       handleFileList(e.target.files, null);
-      e.target.value = '';
     });
     $('plateFolderInput').addEventListener('change', (e) => {
+      if (!e.target.files || !e.target.files.length) return;
+      state.activeFileList = e.target.files;
       handleFileList(e.target.files, null);
-      e.target.value = '';
     });
     $('singleChannelInput').addEventListener('change', (e) => {
+      if (!e.target.files || !e.target.files.length) return;
       handleFileList(e.target.files, state.pendingReplaceChannel);
-      e.target.value = '';
     });
 
     // Multi-Well Plate controls
@@ -1521,15 +1633,23 @@
     document.querySelectorAll('.btn-replace-ch').forEach((btn) => {
       btn.addEventListener('click', () => {
         state.pendingReplaceChannel = btn.dataset.ch;
+        $('singleChannelInput').value = '';
         $('singleChannelInput').click();
       });
     });
 
-    // Dropzone
+    // Dropzone (supports both individual files AND dragged multi-well folders!)
     const dz = $('dropzone');
-    dz.addEventListener('click', () => $('multiFileInput').click());
+    dz.addEventListener('click', () => {
+      $('multiFileInput').value = '';
+      $('multiFileInput').click();
+    });
     dz.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('multiFileInput').click(); }
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        $('multiFileInput').value = '';
+        $('multiFileInput').click();
+      }
     });
     ['dragenter', 'dragover'].forEach((evt) => {
       dz.addEventListener(evt, (e) => { e.preventDefault(); dz.classList.add('drag-over'); });
@@ -1537,8 +1657,36 @@
     ['dragleave', 'drop'].forEach((evt) => {
       dz.addEventListener(evt, (e) => { e.preventDefault(); dz.classList.remove('drag-over'); });
     });
-    dz.addEventListener('drop', (e) => {
-      if (e.dataTransfer && e.dataTransfer.files.length) handleFileList(e.dataTransfer.files, null);
+    dz.addEventListener('drop', async (e) => {
+      const dt = e.dataTransfer;
+      if (!dt) return;
+      if (dt.items && dt.items.length) {
+        const webkitEntries = [];
+        for (const item of Array.from(dt.items)) {
+          if (typeof item.webkitGetAsEntry === 'function') {
+            const ent = item.webkitGetAsEntry();
+            if (ent) webkitEntries.push(ent);
+          }
+        }
+        if (webkitEntries.some((ent) => ent.isDirectory)) {
+          setStatus('Scanning dropped folder for multi-well images…', 'busy');
+          const collected = [];
+          for (const ent of webkitEntries) {
+            await collectFilesFromWebkitEntry(ent, collected);
+          }
+          if (collected.length) {
+            state.activeFileList = collected;
+            await handleFileList(collected, null);
+          } else {
+            setStatus('No supported TIFF/PNG/JPG images found in dropped folder.', 'idle');
+          }
+          return;
+        }
+      }
+      if (dt.files && dt.files.length) {
+        state.activeFileList = dt.files;
+        handleFileList(dt.files, null);
+      }
     });
 
     $('btnLoadDemo').addEventListener('click', () => loadDemo($('demoPhenotypeSelect').value));
