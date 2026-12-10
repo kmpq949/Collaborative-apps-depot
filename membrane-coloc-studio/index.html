@@ -84,7 +84,10 @@
                     <span class="channel-swatch" style="background: var(--ch-hoechst)"></span>
                     <span class="channel-label">Hoechst 33342</span>
                   </label>
-                  <button type="button" class="btn btn-xs btn-replace-ch" data-ch="hoechst">Load</button>
+                  <div class="channel-token-wrap">
+                    <input type="text" id="tokenHoechst" class="channel-token-input" value="w0" title="Filename channel token(s) for Hoechst 33342 (e.g. w0, ch0, dapi)" aria-label="Hoechst channel token" />
+                    <button type="button" class="btn btn-xs btn-replace-ch" data-ch="hoechst">Load</button>
+                  </div>
                 </div>
                 <div id="fileHoechst" class="channel-file">No file loaded</div>
                 <div class="channel-sliders">
@@ -107,7 +110,10 @@
                     <span class="channel-swatch" style="background: var(--ch-poi)"></span>
                     <span class="channel-label">POI (FITC)</span>
                   </label>
-                  <button type="button" class="btn btn-xs btn-replace-ch" data-ch="poi">Load</button>
+                  <div class="channel-token-wrap">
+                    <input type="text" id="tokenPoi" class="channel-token-input" value="w1" title="Filename channel token(s) for POI FITC (e.g. w1, ch1, fitc)" aria-label="POI channel token" />
+                    <button type="button" class="btn btn-xs btn-replace-ch" data-ch="poi">Load</button>
+                  </div>
                 </div>
                 <div id="filePoi" class="channel-file">No file loaded</div>
                 <div class="channel-sliders">
@@ -130,7 +136,10 @@
                     <span class="channel-swatch" style="background: var(--ch-cellmask)"></span>
                     <span class="channel-label">CellMask (TxRed)</span>
                   </label>
-                  <button type="button" class="btn btn-xs btn-replace-ch" data-ch="cellmask">Load</button>
+                  <div class="channel-token-wrap">
+                    <input type="text" id="tokenCellmask" class="channel-token-input" value="w2" title="Filename channel token(s) for CellMask Texas Red (e.g. w2, ch2, txred)" aria-label="CellMask channel token" />
+                    <button type="button" class="btn btn-xs btn-replace-ch" data-ch="cellmask">Load</button>
+                  </div>
                 </div>
                 <div id="fileCellmask" class="channel-file">No file loaded</div>
                 <div class="channel-sliders">
@@ -145,16 +154,19 @@
                 </div>
               </div>
 
-              <!-- CellBrite in Cy7 -->
+              <!-- CellBrite / Cy7 Membrane -->
               <div class="channel-row" data-channel="cy7">
                 <div class="channel-row-top">
                   <label class="channel-ident">
                     <input type="checkbox" id="visCy7" checked />
                     <span class="channel-swatch" style="background: var(--ch-cy7)"></span>
-                    <span class="channel-label">CellBrite (Cy7)</span>
-                    <span class="ref-badge">Mem Ref</span>
+                    <span class="channel-label">Membrane (Cy7)</span>
+                    <span class="ref-badge">Ref</span>
                   </label>
-                  <button type="button" class="btn btn-xs btn-replace-ch" data-ch="cy7">Load</button>
+                  <div class="channel-token-wrap">
+                    <input type="text" id="tokenCy7" class="channel-token-input" value="w4, w3" title="Filename channel token(s) for Membrane (e.g. w4, w3, cy7, cy4)" aria-label="Membrane channel token" />
+                    <button type="button" class="btn btn-xs btn-replace-ch" data-ch="cy7">Load</button>
+                  </div>
                 </div>
                 <div id="fileCy7" class="channel-file">No file loaded</div>
                 <div class="channel-sliders">
@@ -472,6 +484,18 @@
 
             <div class="plate-grid-scroll">
               <div id="plateHeatmapGrid" class="plate-grid format-96" role="grid" aria-label="Multi-well plate heatmap"></div>
+            </div>
+
+            <div id="wellFieldsBar" class="well-fields-bar" hidden>
+              <div class="field-pills">
+                <span id="wellFieldsTitle" style="font-size: 11.5px; font-weight: 700; color: var(--accent)">Well Fields:</span>
+                <div id="wellFieldsPills" class="field-pills"></div>
+              </div>
+              <div style="display: flex; gap: 5px; align-items: center">
+                <button type="button" id="btnPrevFov" class="btn btn-xs" title="Previous FOV in queue">‹ Prev</button>
+                <button type="button" id="btnNextFov" class="btn btn-xs" title="Next FOV in queue">Next ›</button>
+                <button type="button" id="btnAnalyzeActiveWell" class="btn btn-soft btn-xs" title="Analyze all fields of the currently selected well">Analyze Well</button>
+              </div>
             </div>
 
             <div class="condition-bar">

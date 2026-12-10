@@ -243,6 +243,15 @@
     renderPlatePanel();
   }
 
+  function getChannelTokenMap() {
+    return {
+      hoechst: ($('tokenHoechst') && $('tokenHoechst').value) || 'w0',
+      poi: ($('tokenPoi') && $('tokenPoi').value) || 'w1',
+      cellmask: ($('tokenCellmask') && $('tokenCellmask').value) || 'w2',
+      cy7: ($('tokenCy7') && $('tokenCy7').value) || 'w4, w3',
+    };
+  }
+
   async function decodeFovIntoState(fov) {
     if (fov.demoSpec) {
       const demo = DemoData.generateDemoDataset(fov.demoSpec);
@@ -268,7 +277,7 @@
     }
     if (!entries.length) throw new Error(`No decodable images in ${fov.displayName}`);
 
-    const assigned = TiffDecoder.autoAssignChannels(entries);
+    const assigned = TiffDecoder.autoAssignChannels(entries, getChannelTokenMap());
     const ref = assigned.cy7 || assigned.cellmask || assigned.hoechst || assigned.poi || entries[0];
     state.width = ref.width;
     state.height = ref.height;
@@ -382,30 +391,31 @@
     }
   }
 
-  async function runBatchAnalyzeAll() {
-    if (state.batchRunning || !state.plateFovs.length) return;
+  async function runBatchIndices(indices, label) {
+    if (state.batchRunning || !indices.length) return;
     state.batchRunning = true;
     state.batchCancelRequested = false;
     $('btnRunBatchAll').disabled = true;
+    if ($('btnAnalyzeActiveWell')) $('btnAnalyzeActiveWell').disabled = true;
     $('btnCancelBatch').hidden = false;
     $('plateProgressWrap').hidden = false;
 
-    const total = state.plateFovs.length;
+    const total = indices.length;
     let done = 0;
     const tStart = performance.now();
 
-    for (let i = 0; i < total; i++) {
+    for (let step = 0; step < total; step++) {
       if (state.batchCancelRequested) break;
+      const i = indices[step];
       const fov = state.plateFovs[i];
       fov.status = 'running';
       state.activeFovIndex = i;
-      const pct = Math.round((i / total) * 100);
-      $('plateProgressText').textContent = `Analyzing ${fov.displayName} (${i + 1} / ${total})…`;
+      const pct = Math.round((step / total) * 100);
+      $('plateProgressText').textContent = `Analyzing ${fov.displayName} (${step + 1} / ${total})…`;
       $('plateProgressPct').textContent = `${pct}%`;
       $('plateProgressFill').style.width = `${pct}%`;
       renderPlatePanel();
 
-      // Yield to browser paint so progress bar stays live
       await new Promise((r) => setTimeout(r, 12));
 
       try {
@@ -426,21 +436,37 @@
 
     state.batchRunning = false;
     $('btnRunBatchAll').disabled = false;
+    if ($('btnAnalyzeActiveWell')) $('btnAnalyzeActiveWell').disabled = false;
     $('btnCancelBatch').hidden = true;
     $('plateProgressFill').style.width = '100%';
     $('plateProgressPct').textContent = '100%';
     $('plateProgressText').textContent = state.batchCancelRequested
       ? `Cancelled after ${done}/${total} FOVs`
-      : `Completed ${done}/${total} FOVs in ${formatNum((performance.now() - tStart) / 1000, 1)} s`;
+      : `${label || 'Batch'} completed ${done}/${total} FOVs in ${formatNum((performance.now() - tStart) / 1000, 1)} s`;
 
     fitImageToStage();
     renderStage();
     renderPlatePanel();
     const agg = PlateBatch.aggregatePlateResults(state.plateFovs);
     setStatus(
-      `Plate batch complete: ${done}/${total} FOVs across ${agg.wells.length} wells analyzed. Click any well on the plate heatmap to inspect or export 5-sheet Plate Excel (.xlsx).`,
+      `Plate batch complete: ${done}/${total} FOVs analyzed (${agg.wells.length} well${agg.wells.length === 1 ? '' : 's'} pooled). Click any well or field pill to inspect, or export 5-sheet Plate Excel (.xlsx).`,
       'ok'
     );
+  }
+
+  async function runBatchAnalyzeAll() {
+    const allIdx = state.plateFovs.map((_, i) => i);
+    await runBatchIndices(allIdx, 'Plate');
+  }
+
+  async function runBatchAnalyzeActiveWell() {
+    const active = state.activeFovIndex >= 0 ? state.plateFovs[state.activeFovIndex] : null;
+    if (!active) return;
+    const wellIdx = [];
+    state.plateFovs.forEach((f, idx) => {
+      if (f.wellId === active.wellId) wellIdx.push(idx);
+    });
+    await runBatchIndices(wellIdx, `Well ${active.wellId}`);
   }
 
   async function loadDemo(phenotype) {
@@ -679,18 +705,44 @@
     const fovs = state.plateFovs;
     const doneCount = fovs.filter((f) => f.status === 'done').length;
     const agg = PlateBatch.aggregatePlateResults(fovs);
-    const loadedWells = new Map();
+    const loadedWellCounts = new Map();
     for (const f of fovs) {
       const rc = PlateBatch.wellToRowCol(f.wellId);
-      if (rc && !loadedWells.has(rc.wellId)) loadedWells.set(rc.wellId, f);
+      if (rc) loadedWellCounts.set(rc.wellId, (loadedWellCounts.get(rc.wellId) || 0) + 1);
     }
 
-    $('plateSummaryBadge').textContent = `${loadedWells.size || (fovs.length ? 1 : 0)} well${loadedWells.size === 1 ? '' : 's'} · ${doneCount}/${fovs.length} FOVs analyzed`;
+    $('plateSummaryBadge').textContent = `${loadedWellCounts.size || (fovs.length ? 1 : 0)} well${loadedWellCounts.size === 1 ? '' : 's'} · ${doneCount}/${fovs.length} FOVs analyzed`;
 
     const activeFov = state.activeFovIndex >= 0 ? fovs[state.activeFovIndex] : null;
     $('activeWellLabel').textContent = activeFov ? `Active: ${activeFov.displayName}` : 'Active Well: —';
     if (activeFov && document.activeElement !== $('wellConditionInput')) {
       $('wellConditionInput').value = activeFov.condition === 'Unassigned' ? '' : activeFov.condition || '';
+    }
+
+    // Populate Well Fields switcher bar whenever >= 2 FOVs are queued
+    const wfBar = $('wellFieldsBar');
+    if (wfBar) {
+      if (fovs.length > 1 && activeFov) {
+        wfBar.hidden = false;
+        const sameWellFovs = [];
+        fovs.forEach((f, idx) => {
+          if (f.wellId === activeFov.wellId) sameWellFovs.push({ f, idx });
+        });
+        const wAgg = agg.wells.find((w) => w.wellId === activeFov.wellId);
+        $('wellFieldsTitle').textContent = wAgg
+          ? `Well ${activeFov.wellId} (${sameWellFovs.length} field${sameWellFovs.length === 1 ? '' : 's'} · pooled Mem ${formatNum(wAgg.poiMemFracPct, 1)}%, MLI ${formatNum(wAgg.mli, 2)}×):`
+          : `Well ${activeFov.wellId} (${sameWellFovs.length} field${sameWellFovs.length === 1 ? '' : 's'}):`;
+        $('wellFieldsPills').innerHTML = sameWellFovs
+          .map(({ f, idx }) => {
+            const mark = f.status === 'done' ? ' ✓' : f.status === 'error' ? ' !' : '';
+            return `<button type="button" class="field-pill ${idx === state.activeFovIndex ? 'active' : ''}" data-fov-idx="${idx}">${f.fieldId}${mark}</button>`;
+          })
+          .join('');
+        $('btnPrevFov').disabled = state.activeFovIndex <= 0 || state.batchRunning;
+        $('btnNextFov').disabled = state.activeFovIndex >= fovs.length - 1 || state.batchRunning;
+      } else {
+        wfBar.hidden = true;
+      }
     }
 
     // Build well data lookup from aggregated results
@@ -735,7 +787,8 @@
       for (let c = 1; c <= nCols; c++) {
         const wId = PlateBatch.normalizeWell(rowChar, c);
         const wData = wellStats.get(wId);
-        const hasQueued = loadedWells.has(wId);
+        const totalFieldsInWell = loadedWellCounts.get(wId) || 0;
+        const hasQueued = totalFieldsInWell > 0;
         const isActive = wId === activeWellKey;
         let style = '';
         let label = is384 ? '' : wId;
@@ -752,13 +805,13 @@
           const inkColor = norm > 0.52 ? '#ffffff' : '#0f172a';
           style = `background: rgb(${bgR},${bgG},${bgB}); color: ${inkColor}; border-color: rgba(15,118,110,0.4);`;
           label = fmtWellVal(val);
-          sub = is384 ? '' : wId;
-          title = `${wId} (${wData.condition}) · ${wData.fovCount} FOV, ${wData.includedCells} cells · POI Mem=${wData.poiMemFracPct.toFixed(1)}%, MLI=${wData.mli.toFixed(2)}×, r=${wData.pearsonR.toFixed(3)}, tM1=${wData.tM1.toFixed(3)}, Cy7=${wData.cy7Enrichment.toFixed(1)}×`;
+          sub = is384 ? '' : totalFieldsInWell > 1 ? `${wId}·${wData.fovCount}/${totalFieldsInWell}f` : wId;
+          title = `${wId} (${wData.condition}) · ${wData.fovCount}/${totalFieldsInWell} fields analyzed, ${wData.includedCells} cells · POI Mem=${wData.poiMemFracPct.toFixed(1)}%, MLI=${wData.mli.toFixed(2)}×, r=${wData.pearsonR.toFixed(3)}, tM1=${wData.tM1.toFixed(3)}, Cy7=${wData.cy7Enrichment.toFixed(1)}×`;
         } else if (hasQueued) {
           style = 'background: #fef3c7; color: #92400e; border-color: #f59e0b;';
           label = is384 ? '•' : wId;
-          sub = is384 ? '' : 'queued';
-          title = `${wId}: Queued (click to inspect or click Analyze All FOVs)`;
+          sub = is384 ? '' : `${totalFieldsInWell}f`;
+          title = `${wId}: ${totalFieldsInWell} field(s) queued (click to inspect or click Analyze All FOVs)`;
         }
 
         const cls = ['plate-well', wData || hasQueued ? 'has-data' : '', isActive ? 'active-well' : '']
@@ -1586,7 +1639,29 @@
       renderPlatePanel();
     });
     $('btnRunBatchAll').addEventListener('click', () => runBatchAnalyzeAll());
+    $('btnAnalyzeActiveWell').addEventListener('click', () => runBatchAnalyzeActiveWell());
     $('btnCancelBatch').addEventListener('click', () => { state.batchCancelRequested = true; });
+
+    $('wellFieldsPills').addEventListener('click', (e) => {
+      const btn = e.target.closest('button.field-pill[data-fov-idx]');
+      if (!btn || state.batchRunning) return;
+      activatePlateFov(Number(btn.dataset.fovIdx), true);
+    });
+    $('btnPrevFov').addEventListener('click', () => {
+      if (!state.batchRunning && state.activeFovIndex > 0) activatePlateFov(state.activeFovIndex - 1, true);
+    });
+    $('btnNextFov').addEventListener('click', () => {
+      if (!state.batchRunning && state.activeFovIndex < state.plateFovs.length - 1) activatePlateFov(state.activeFovIndex + 1, true);
+    });
+
+    // Live channel token remapping (e.g. w0, w1, w2, w4)
+    ['tokenHoechst', 'tokenPoi', 'tokenCellmask', 'tokenCy7'].forEach((id) => {
+      $(id).addEventListener('change', () => {
+        if (state.activeFovIndex >= 0 && !state.batchRunning) {
+          activatePlateFov(state.activeFovIndex, true);
+        }
+      });
+    });
 
     $('plateHeatmapGrid').addEventListener('click', (e) => {
       const btn = e.target.closest('button.plate-well[data-well]');

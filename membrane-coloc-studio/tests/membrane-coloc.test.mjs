@@ -353,3 +353,47 @@ test('Weak / Dim Cy7 Boost preserves accurate membrane segmentation even when Cy
     `Expected weak-Cy7 ridge recall >= 70%, got ${segWeak.cy7Agreement.cy7RidgeRecallPct.toFixed(1)}%`
   );
 });
+
+test('Grayscale multi-field w0/w1/w2/w4 filenames group by well/site and map channels deterministically', () => {
+  const mkGray = (filename) => ({
+    filename,
+    samplesPerPixel: 1,
+    rgbProfile: { rMean: 0, gMean: 0, bMean: 0, grayFraction: 1, dominantColor: 'grey' },
+  });
+
+  // Deliberately scrambled OS directory order + extra unused w3 channel!
+  const entries = [
+    mkGray('IF_ Anti488recy 63x-skbr3-live_2_projection_t0_B06_s0_w4_z0.tif'),
+    mkGray('IF_ Anti488recy 63x-skbr3-live_2_projection_t0_B06_s0_w2_z0.tif'),
+    mkGray('IF_ Anti488recy 63x-skbr3-live_2_projection_t0_B06_s0_w3_z0.tif'),
+    mkGray('IF_ Anti488recy 63x-skbr3-live_2_projection_t0_B06_s0_w0_z0.tif'),
+    mkGray('IF_ Anti488recy 63x-skbr3-live_2_projection_t0_B06_s0_w1_z0.tif'),
+  ];
+
+  const assigned = TiffDecoder.autoAssignChannels(entries);
+  assert.ok(assigned.hoechst.filename.includes('_w0_'), `Expected w0 -> hoechst, got ${assigned.hoechst.filename}`);
+  assert.ok(assigned.poi.filename.includes('_w1_'), `Expected w1 -> poi, got ${assigned.poi.filename}`);
+  assert.ok(assigned.cellmask.filename.includes('_w2_'), `Expected w2 -> cellmask, got ${assigned.cellmask.filename}`);
+  assert.ok(assigned.cy7.filename.includes('_w4_'), `Expected w4 -> cy7 membrane, got ${assigned.cy7.filename}`);
+
+  // Multi-field grouping across s0, s1, s2 in Well B06
+  const multiFieldFiles = [
+    { name: 'IF_ Anti488recy 63x-skbr3-live_2_projection_t0_B06_s2_w0_z0.tif' },
+    { name: 'IF_ Anti488recy 63x-skbr3-live_2_projection_t0_B06_s2_w4_z0.tif' },
+    { name: 'IF_ Anti488recy 63x-skbr3-live_2_projection_t0_B06_s0_w0_z0.tif' },
+    { name: 'IF_ Anti488recy 63x-skbr3-live_2_projection_t0_B06_s0_w1_z0.tif' },
+    { name: 'IF_ Anti488recy 63x-skbr3-live_2_projection_t0_B06_s0_w2_z0.tif' },
+    { name: 'IF_ Anti488recy 63x-skbr3-live_2_projection_t0_B06_s0_w4_z0.tif' },
+    { name: 'IF_ Anti488recy 63x-skbr3-live_2_projection_t0_B06_s1_w0_z0.tif' },
+    { name: 'IF_ Anti488recy 63x-skbr3-live_2_projection_t0_B06_s1_w4_z0.tif' },
+  ];
+
+  const grouped = PlateBatch.groupFilesIntoFovs(multiFieldFiles);
+  assert.equal(grouped.wellCount, 1);
+  assert.equal(grouped.fovs.length, 3);
+  assert.equal(grouped.fovs[0].wellId, 'B06');
+  assert.equal(grouped.fovs[0].fieldId, 'F0');
+  assert.equal(grouped.fovs[0].files.length, 4);
+  assert.equal(grouped.fovs[1].fieldId, 'F1');
+  assert.equal(grouped.fovs[2].fieldId, 'F2');
+});

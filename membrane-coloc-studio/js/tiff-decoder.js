@@ -658,26 +658,86 @@
     return { pages, pageCount: pages.length };
   }
 
+  const DEFAULT_CHANNEL_TOKENS = {
+    hoechst: ['w0', 'ch0', 'c0', 'd0', 'hoechst', 'dapi', '405'],
+    poi: ['w1', 'ch1', 'c1', 'd1', 'fitc', 'poi', 'gfp', 'alexa488', 'af488'],
+    cellmask: ['w2', 'ch2', 'c2', 'd2', 'cellmask', 'txred', 'texas', '561', '594', 'tritc'],
+    cy7: ['w4', 'w3', 'ch4', 'ch3', 'c4', 'c3', 'd3', 'cellbrite', 'cy7', 'cy4', '750', 'af750'],
+  };
+
   /**
-   * Infer biological channel role from filename keywords and/or RGB pseudocolor profile.
+   * Extract an explicit wavelength/channel token (e.g. w0, w1, w2, w4, ch0..ch4, c0..c4) from a filename.
+   */
+  function extractChannelToken(filename) {
+    const base = String(filename || '')
+      .replace(/^.*[\\/]/, '')
+      .replace(/\.(tiff?|ome\.tif|png|jpe?g|webp)$/i, '');
+    const m = /(?:^|[_\-\s.])(w\d+|ch\d+|c\d+|d\d+)(?=$|[_\-\s.])/i.exec(base);
+    return m ? m[1].toLowerCase() : null;
+  }
+
+  function parseTokenList(input, fallbackList) {
+    if (Array.isArray(input)) {
+      const cleaned = input.map((t) => String(t || '').trim().toLowerCase()).filter(Boolean);
+      return cleaned.length ? cleaned : fallbackList;
+    }
+    if (typeof input === 'string') {
+      const cleaned = input
+        .split(/[\s,;]+/)
+        .map((t) => t.trim().toLowerCase())
+        .filter(Boolean);
+      return cleaned.length ? cleaned : fallbackList;
+    }
+    return fallbackList;
+  }
+
+  function filenameMatchesToken(filename, token) {
+    if (!token) return false;
+    const tok = token.toLowerCase();
+    const extracted = extractChannelToken(filename);
+    // Exact channel token match (e.g. w0, w1, w2, w4, ch1)
+    if (/^(w|ch|c|d)\d+$/.test(tok)) {
+      return extracted === tok;
+    }
+    // Biological keyword match (delimiter-bounded so "Anti488recy" does not falsely match "488")
+    const base = String(filename || '')
+      .toLowerCase()
+      .replace(/^.*[\\/]/, '')
+      .replace(/\.(tiff?|ome\.tif|png|jpe?g|webp)$/i, '');
+    if (/anti488.*(cy7|recy)/.test(base) && (tok === '488' || tok === 'cy7')) {
+      return false;
+    }
+    const escaped = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?:^|[_\\-\\s.])${escaped}(?=$|[_\\-\\s.])`, 'i').test(base);
+  }
+
+  /**
+   * Infer biological channel role from explicit filename tokens/keywords and/or true RGB pseudocolor profile.
    * Returns one of: 'hoechst' | 'poi' | 'cellmask' | 'cy7' | null
    */
-  function inferChannelRole(filename, rgbProfile) {
-    const name = String(filename || '').toLowerCase();
+  function inferChannelRole(filename, rgbProfile, options) {
+    const opts = options || {};
+    const tokenMap = {
+      hoechst: parseTokenList(opts.tokenMap && opts.tokenMap.hoechst, DEFAULT_CHANNEL_TOKENS.hoechst),
+      poi: parseTokenList(opts.tokenMap && opts.tokenMap.poi, DEFAULT_CHANNEL_TOKENS.poi),
+      cellmask: parseTokenList(opts.tokenMap && opts.tokenMap.cellmask, DEFAULT_CHANNEL_TOKENS.cellmask),
+      cy7: parseTokenList(opts.tokenMap && opts.tokenMap.cy7, DEFAULT_CHANNEL_TOKENS.cy7),
+    };
 
-    // 1. Explicit filename keywords take highest precedence
-    if (/\b(hoechst|dapi|nuc|nuclei|405|ch0|blue)\b/.test(name)) return 'hoechst';
-    if (/\b(fitc|poi|488|gfp|af488|alexa488|green)\b/.test(name) && !/anti488.*cy7/.test(name)) return 'poi';
-    if (/\b(cellmask|txred|texas|561|594|tritc|mcherry|red)\b/.test(name)) return 'cellmask';
-    if (/\b(cellbrite|cy7|750|af750|nir|membrane|mem|grey|gray)\b/.test(name) && !/anti488.*cy7/.test(name)) return 'cy7';
+    // 1. Explicit wavelength/channel token match (e.g. w0 -> hoechst, w1 -> poi, w2 -> cellmask, w4 -> cy7)
+    for (const role of ['hoechst', 'poi', 'cellmask', 'cy7']) {
+      for (const tok of tokenMap[role]) {
+        if (filenameMatchesToken(filename, tok)) return role;
+      }
+    }
 
-    // 2. Pseudocolor RGB signature (works seamlessly on Harmony / EVOS / Nikon / ImageJ exports like *_Z1.tif, *_Z1_(1).tif, ...)
-    if (rgbProfile && rgbProfile.dominantColor) {
+    // 2. Pseudocolor RGB signature (ONLY when caller confirms pseudocolored RGB export, NOT 4 grayscale TIFFs!)
+    if (opts.allowRgbColor !== false && rgbProfile && rgbProfile.dominantColor) {
       const c = rgbProfile.dominantColor;
       if (c === 'blue' || c === 'cyan-blue') return 'hoechst';
       if (c === 'green') return 'poi';
       if (c === 'red') return 'cellmask';
-      if (c === 'grey') return 'cy7';
+      if (c === 'grey' && opts.allowGreyAsCy7) return 'cy7';
     }
 
     return null;
@@ -685,26 +745,72 @@
 
   /**
    * Assign an array of loaded image entries to the 4 default channel slots without duplicates.
+   * Priority:
+   *   1. Explicit wavelength/channel tokens (w0=Hoechst, w1=POI, w2=CellMask, w4/w3=Cy7, customizable via customTokenMap).
+   *   2. True pseudocolored RGB signatures (only when the image set actually contains colored RGB channels).
+   *   3. Natural filename sort fallback (never arbitrary OS directory order).
    */
-  function autoAssignChannels(entries) {
+  function autoAssignChannels(entries, customTokenMap) {
     const roles = ['hoechst', 'poi', 'cellmask', 'cy7'];
     const assigned = { hoechst: null, poi: null, cellmask: null, cy7: null };
-    const unassigned = [];
+    const used = new Set();
 
-    // First pass: confident filename or RGB pseudocolor matches
-    for (const entry of entries) {
-      const role = inferChannelRole(entry.filename, entry.rgbProfile);
-      if (role && !assigned[role]) {
-        assigned[role] = entry;
-      } else {
-        unassigned.push(entry);
+    const tokenMap = {
+      hoechst: parseTokenList(customTokenMap && customTokenMap.hoechst, DEFAULT_CHANNEL_TOKENS.hoechst),
+      poi: parseTokenList(customTokenMap && customTokenMap.poi, DEFAULT_CHANNEL_TOKENS.poi),
+      cellmask: parseTokenList(customTokenMap && customTokenMap.cellmask, DEFAULT_CHANNEL_TOKENS.cellmask),
+      cy7: parseTokenList(customTokenMap && customTokenMap.cy7, DEFAULT_CHANNEL_TOKENS.cy7),
+    };
+
+    // Natural sort copy so order is 100% deterministic regardless of OS directory listing order
+    const sortedEntries = Array.from(entries || []).sort((a, b) =>
+      String(a.filename || '').localeCompare(String(b.filename || ''), undefined, { numeric: true, sensitivity: 'base' })
+    );
+
+    // Pass 1: Explicit token/keyword match in token preference order (so cy7 ['w4','w3'] prefers w4 over unused w3!)
+    for (const role of roles) {
+      for (const tok of tokenMap[role]) {
+        if (assigned[role]) break;
+        const match = sortedEntries.find((e) => !used.has(e) && filenameMatchesToken(e.filename, tok));
+        if (match) {
+          assigned[role] = match;
+          used.add(match);
+        }
       }
     }
 
-    // Second pass: fill remaining open slots in canonical order (Hoechst, POI, CellMask, Cy7)
-    for (const entry of unassigned) {
+    // Pass 2: Pseudocolor RGB signature ONLY when the set actually has non-grey RGB channels
+    const hasColoredRgb = sortedEntries.some(
+      (e) => (e.samplesPerPixel || 1) >= 3 && e.rgbProfile && e.rgbProfile.dominantColor && e.rgbProfile.dominantColor !== 'grey'
+    );
+    if (hasColoredRgb) {
+      for (const entry of sortedEntries) {
+        if (used.has(entry)) continue;
+        const c = entry.rgbProfile && entry.rgbProfile.dominantColor;
+        let role = null;
+        if (c === 'blue' || c === 'cyan-blue') role = 'hoechst';
+        else if (c === 'green') role = 'poi';
+        else if (c === 'red') role = 'cellmask';
+        else if (c === 'grey') role = 'cy7';
+        if (role && !assigned[role]) {
+          assigned[role] = entry;
+          used.add(entry);
+        }
+      }
+    }
+
+    // Pass 3: Fill any remaining unassigned slots in natural sorted order ONLY if no explicit tokens were present
+    // (When explicit w0/w1/w2/w4 tokens exist and there's an extra unmapped w3 channel, don't put w3 into an already-mapped slot)
+    const anyTokenMatched = used.size > 0;
+    for (const entry of sortedEntries) {
+      if (used.has(entry)) continue;
       const openRole = roles.find((r) => !assigned[r]);
-      if (openRole) assigned[openRole] = entry;
+      if (!openRole) break;
+      // If we have an explicit token on this entry that doesn't match any open slot, still allow filling only if no better match exists
+      if (!anyTokenMatched || !extractChannelToken(entry.filename) || sortedEntries.length <= 4) {
+        assigned[openRole] = entry;
+        used.add(entry);
+      }
     }
 
     return assigned;
@@ -736,6 +842,8 @@
   }
 
   return {
+    DEFAULT_CHANNEL_TOKENS,
+    extractChannelToken,
     isTiffBuffer,
     decodeLZW,
     decodePackBits,

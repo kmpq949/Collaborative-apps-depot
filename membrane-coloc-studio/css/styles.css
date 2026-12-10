@@ -1048,6 +1048,64 @@ details.advanced-box summary {
   color: #ffffff;
 }
 
+.channel-token-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.channel-token-input {
+  width: 58px !important;
+  padding: 2px 5px !important;
+  font-family: var(--font-mono) !important;
+  font-size: 10.5px !important;
+  text-align: center;
+}
+
+.well-fields-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding: 7px 10px;
+  background: var(--accent-soft);
+  border: 1px solid rgba(15, 118, 110, 0.25);
+  border-radius: 7px;
+}
+
+.field-pills {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.field-pill {
+  appearance: none;
+  border: 1px solid rgba(15, 118, 110, 0.35);
+  background: #ffffff;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 99px;
+  cursor: pointer;
+}
+
+.field-pill:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.field-pill.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
 /* Responsive Breakpoints */
 @media (max-width: 1320px) {
   .workbench {
