@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const TiffDecoder = require('../js/tiff-decoder.js');
 const Segmentation = require('../js/segmentation.js');
+const SamMembrane = require('../js/sam-membrane.js');
 const Colocalization = require('../js/colocalization.js');
 const DemoData = require('../js/demo-data.js');
 const PlateBatch = require('../js/plate-batch.js');
@@ -439,4 +440,99 @@ test('16-bit sCMOS camera pedestal offsets (200+ ADU dark floor) segment cleanly
   for (let i = 0; i < seg16.compartmentMap.length; i++) if (seg16.compartmentMap[i] === 0) bgPx++;
   assert.ok(bgPx > seg16.compartmentMap.length * 0.15, `Expected extracellular background to remain unflooded (>15%), got ${(100 * bgPx / seg16.compartmentMap.length).toFixed(1)}%`);
   assert.ok(seg16.cy7Agreement.cy7EnrichmentRatio >= 3.0);
+});
+
+test('SamMembrane auto-segments exact closed-loop plasma membranes and integrates with Colocalization', () => {
+  const demo = DemoData.generateDemoDataset({ width: 256, height: 256, seed: 2026, phenotype: 'membrane' });
+  const fullCh = {
+    hoechst: demo.channels.hoechst.rawIntensity,
+    poi: demo.channels.poi.rawIntensity,
+    cellmask: demo.channels.cellmask.rawIntensity,
+    cy7: demo.channels.cy7.rawIntensity,
+  };
+
+  const ctx = SamMembrane.buildEnergyContext(fullCh, demo.width, demo.height, {
+    targetWorkSize: 256,
+    minNucleusAreaPx: 40,
+    cy7BgSigmaFullPx: 14,
+  });
+
+  const loops = SamMembrane.autoSegmentClosedLoops(ctx);
+  assert.ok(loops.length >= 10, `Expected >=10 auto closed loops, got ${loops.length}`);
+  for (const loop of loops) {
+    assert.equal(loop.closed, true, 'Every SAM membrane contour must be topologically closed');
+    assert.equal(loop.pointsWork.length, SamMembrane.DEFAULT_SAM_PARAMS.numAngles);
+    // Verify wrap-around smoothness between last vertex and first vertex (exact periodic closure!)
+    const first = loop.pointsWork[0];
+    const last = loop.pointsWork[loop.pointsWork.length - 1];
+    assert.ok(Math.hypot(first.x - last.x, first.y - last.y) < 10, 'Closed loop wrap-around gap must be continuous');
+    assert.ok(loop.circularity > 0.25 && loop.circularity <= 1.0);
+  }
+
+  const seg = SamMembrane.rasterizeClosedLoopsToSegmentation(ctx, loops, {
+    membraneHalfWidthFullPx: 3,
+    cy7RidgeFusionThreshold: 0.2,
+    cy7RidgeSnapRadiusFullPx: 10,
+  });
+
+  assert.equal(seg.cellCount, loops.length);
+  assert.ok(seg.cy7Agreement.cy7EnrichmentRatio >= 3.0, `Expected SAM Cy7 enrichment >= 3.0x, got ${seg.cy7Agreement.cy7EnrichmentRatio.toFixed(2)}x`);
+  assert.ok(seg.cy7Agreement.cy7RidgeRecallPct >= 75, `Expected SAM Cy7 ridge recall >= 75%, got ${seg.cy7Agreement.cy7RidgeRecallPct.toFixed(1)}%`);
+
+  // Seamless Colocalization integration check
+  const an = Colocalization.analyzeColocalization(fullCh, seg, {
+    channelA: 'poi',
+    channelB: 'cy7',
+    roiMode: 'membrane',
+    costesIterations: 20,
+  });
+  assert.equal(an.perCell.length, seg.cellCount);
+  assert.ok(an.summary.meanMLI > 1.5, `Expected Membrane phenotype MLI > 1.5 under SAM loops, got ${an.summary.meanMLI.toFixed(2)}`);
+});
+
+test('SamMembrane interactive Point, Box, + Include, and - Exclude prompts steer closed-loop radius accurately', () => {
+  const demo = DemoData.generateDemoDataset({ width: 256, height: 256, seed: 2026, phenotype: 'mixed' });
+  const ctx = SamMembrane.buildEnergyContext(
+    {
+      hoechst: demo.channels.hoechst.rawIntensity,
+      poi: demo.channels.poi.rawIntensity,
+      cellmask: demo.channels.cellmask.rawIntensity,
+      cy7: demo.channels.cy7.rawIntensity,
+    },
+    demo.width,
+    demo.height,
+    { targetWorkSize: 256, minNucleusAreaPx: 40, cy7BgSigmaFullPx: 14 }
+  );
+
+  const seed = ctx.nucleiInfo[0];
+  assert.ok(seed, 'Expected at least one nucleus seed');
+
+  // 1. Point Prompt
+  const ptLoop = SamMembrane.solveClosedLoop(ctx, { cx: seed.cx, cy: seed.cy });
+  assert.equal(ptLoop.closed, true);
+  assert.equal(SamMembrane.findLoopAtPoint([ptLoop], seed.cx, seed.cy), 0);
+
+  // 2. Box Prompt constrains loop inside the drawn box
+  const box = { x0: seed.cx - 26, y0: seed.cy - 26, x1: seed.cx + 26, y1: seed.cy + 26 };
+  const boxLoop = SamMembrane.solveClosedLoop(ctx, { box });
+  assert.equal(boxLoop.closed, true);
+  assert.ok(boxLoop.bboxWork.x0 >= box.x0 - 4 && boxLoop.bboxWork.x1 <= box.x1 + 4);
+  assert.ok(boxLoop.bboxWork.y0 >= box.y0 - 4 && boxLoop.bboxWork.y1 <= box.y1 + 4);
+
+  // 3. + Include pushes loop outward; - Exclude pulls loop inward
+  const incLoop = SamMembrane.solveClosedLoop(ctx, {
+    cx: ptLoop.cx,
+    cy: ptLoop.cy,
+    positivePoints: [{ x: ptLoop.cx + 34, y: ptLoop.cy }],
+  });
+  const excLoop = SamMembrane.solveClosedLoop(ctx, {
+    cx: ptLoop.cx,
+    cy: ptLoop.cy,
+    negativePoints: [{ x: ptLoop.cx + 12, y: ptLoop.cy }],
+  });
+  // Theta = 0 (index 0) points along +X
+  assert.ok(
+    incLoop.pointsWork[0].x > excLoop.pointsWork[0].x + 8,
+    `Expected + Include x (${incLoop.pointsWork[0].x.toFixed(1)}) > - Exclude x (${excLoop.pointsWork[0].x.toFixed(1)}) + 8`
+  );
 });

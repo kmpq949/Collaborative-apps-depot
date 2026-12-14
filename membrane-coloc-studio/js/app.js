@@ -9,6 +9,7 @@
   const MC = window.MembraneColoc || {};
   const TiffDecoder = MC.TiffDecoder;
   const Segmentation = MC.Segmentation;
+  const SamMembrane = MC.SamMembrane;
   const Colocalization = MC.Colocalization;
   const DemoData = MC.DemoData;
   const PlateBatch = MC.PlateBatch;
@@ -46,7 +47,7 @@
     excludedCellIds: new Set(),
     selectedCellId: null,
     viewMode: 'merge',
-    toolMode: 'pan', // 'pan' | 'line' | 'exclude'
+    toolMode: 'pan', // 'pan' | 'line' | 'exclude' | 'sam-point' | 'sam-box'
     showMaskOverlay: true,
     showCellIds: false,
     overlayOpacity: 0.65,
@@ -64,6 +65,13 @@
     dragStart: null,
     isDraggingSwipe: false,
     isDraggingLine: false,
+    // SAM Closed-Loop Membrane State
+    samCtx: null,
+    samCtxKey: '',
+    samLoops: [],
+    activeSamLoopIdx: -1,
+    isDraggingSamBox: false,
+    samBoxPreview: null,
     // Multi-Well Plate Batch State
     plateFovs: [],
     activeFovIndex: -1,
@@ -303,6 +311,15 @@
     }
   }
 
+  function resetSamState() {
+    state.samCtx = null;
+    state.samCtxKey = '';
+    state.samLoops = [];
+    state.activeSamLoopIdx = -1;
+    state.isDraggingSamBox = false;
+    state.samBoxPreview = null;
+  }
+
   async function activatePlateFov(index, shouldAnalyze) {
     if (index < 0 || index >= state.plateFovs.length) return;
     state.activeFovIndex = index;
@@ -310,6 +327,7 @@
     setStatus(`Loading ${fov.displayName} (${fov.files ? fov.files.length : 4} channels)…`, 'busy');
     try {
       await decodeFovIntoState(fov);
+      resetSamState();
       state.excludedCellIds = new Set(fov.excludedCellIds || []);
       state.selectedCellId = null;
       state.lineCoords = null;
@@ -355,6 +373,7 @@
           state.channels[targetChannel] = entry;
           state.scaleBarBox = entry.scaleBarBox || null;
         }
+        resetSamState();
         state.excludedCellIds = new Set();
         state.selectedCellId = null;
         state.lineCoords = null;
@@ -420,6 +439,7 @@
 
       try {
         await decodeFovIntoState(fov);
+        resetSamState();
         state.excludedCellIds = new Set(fov.excludedCellIds || []);
         state.selectedCellId = null;
         state.lineCoords = null;
@@ -621,18 +641,266 @@
     };
   }
 
-  async function runFullAnalysisSync() {
-    if (!state.width || !state.height) return;
-    const t0 = performance.now();
-    const fullCh = {
+  function getFullChannelsObj() {
+    return {
       hoechst: state.channels.hoechst ? state.channels.hoechst.rawIntensity : null,
       poi: state.channels.poi ? state.channels.poi.rawIntensity : null,
       cellmask: state.channels.cellmask ? state.channels.cellmask.rawIntensity : null,
       cy7: state.channels.cy7 ? state.channels.cy7.rawIntensity : null,
     };
+  }
 
+  function getSamOptions() {
+    return {
+      smoothnessWeight: ($('samSmoothSlider') && Number($('samSmoothSlider').value)) || 0.42,
+    };
+  }
+
+  function getSamContextKey(segParams) {
+    return [
+      state.fovName,
+      state.width,
+      state.height,
+      segParams.targetWorkSize,
+      segParams.cy7WeakBoost,
+      segParams.cy7LocalAdapt,
+      segParams.cy7Weight,
+      segParams.cy7BridgeGaps ? 1 : 0,
+      segParams.cy7NoiseSuppression,
+      segParams.nucleiThresholdScale,
+      segParams.cellMaskThresholdScale,
+      segParams.excludeScaleBar ? 1 : 0,
+    ].join('|');
+  }
+
+  function ensureSamContext(segParams) {
+    if (!SamMembrane) throw new Error('SAM Closed-Loop module is not loaded.');
+    const key = getSamContextKey(segParams);
+    if (state.samCtx && state.samCtxKey === key) return state.samCtx;
+    const ctx = SamMembrane.buildEnergyContext(getFullChannelsObj(), state.width, state.height, segParams);
+    state.samCtx = ctx;
+    state.samCtxKey = key;
+    return ctx;
+  }
+
+  function updateSamStatusBadge() {
+    const el = $('samStatusBadge');
+    if (!el) return;
+    if (!state.samLoops.length) {
+      el.textContent = state.toolMode === 'sam-point'
+        ? 'Point mode · Click any cell to snap closed loop'
+        : state.toolMode === 'sam-box'
+        ? 'Box mode · Drag box around any cell'
+        : 'Ready · Click Point/Box or Auto Loops';
+      return;
+    }
+    const avgArc = state.samLoops.reduce((s, l) => s + (l.cy7ArcCoveragePct || 0), 0) / state.samLoops.length;
+    const selTag = state.activeSamLoopIdx >= 0 ? ` · #${state.activeSamLoopIdx + 1} sel` : '';
+    el.textContent = `${state.samLoops.length} closed loop${state.samLoops.length === 1 ? '' : 's'} · Avg Cy7 Arc ${formatNum(avgArc, 0)}%${selTag}`;
+  }
+
+  function applySamLoopsToAnalysis(customStatus) {
+    if (!state.width || !state.height || !SamMembrane) return;
     const segParams = getSegmentationParams();
-    const seg = Segmentation.segmentMembranes(fullCh, state.width, state.height, segParams);
+    const ctx = ensureSamContext(segParams);
+    const fullCh = getFullChannelsObj();
+
+    const seg = SamMembrane.rasterizeClosedLoopsToSegmentation(ctx, state.samLoops, segParams);
+    state.seg = seg;
+
+    state.workChannels = {
+      hoechst: fullCh.hoechst ? Segmentation.downsampleBox(fullCh.hoechst, state.width, state.height, seg.workFactor).data : null,
+      poi: fullCh.poi ? Segmentation.downsampleBox(fullCh.poi, state.width, state.height, seg.workFactor).data : null,
+      cellmask: fullCh.cellmask ? Segmentation.downsampleBox(fullCh.cellmask, state.width, state.height, seg.workFactor).data : null,
+      cy7: fullCh.cy7 ? Segmentation.downsampleBox(fullCh.cy7, state.width, state.height, seg.workFactor).data : null,
+    };
+
+    state.selectedCellId = state.activeSamLoopIdx >= 0 ? state.activeSamLoopIdx + 1 : null;
+    runColocalizationOnly();
+
+    if (!state.lineCoords && seg.cells.length > 0) {
+      autoSampleLineProfile(false);
+    } else if (state.lineCoords) {
+      refreshLineProfile();
+    }
+
+    updateSamStatusBadge();
+    state.offscreenDirty = true;
+    renderStage();
+
+    if (customStatus && !state.batchRunning) {
+      setStatus(customStatus, 'ok');
+    }
+  }
+
+  function handleSamPointPrompt(ix, iy, actionType) {
+    if (!state.width || !state.height || !SamMembrane) return;
+    if (ix < 0 || iy < 0 || ix >= state.width || iy >= state.height) return;
+    const t0 = performance.now();
+    const segParams = getSegmentationParams();
+    const ctx = ensureSamContext(segParams);
+    const wx = ix / ctx.workFactor;
+    const wy = iy / ctx.workFactor;
+    const samOpts = getSamOptions();
+
+    // Ensure mode dropdown reflects SAM closed-loop workflow
+    if ($('segModeSelect').value !== 'sam-closed-loop') {
+      $('segModeSelect').value = 'sam-closed-loop';
+    }
+
+    if ((actionType === 'include' || actionType === 'exclude') && state.activeSamLoopIdx >= 0 && state.samLoops[state.activeSamLoopIdx]) {
+      const cur = state.samLoops[state.activeSamLoopIdx];
+      const posPts = (cur.prompt && cur.prompt.positivePoints ? cur.prompt.positivePoints : []).slice();
+      const negPts = (cur.prompt && cur.prompt.negativePoints ? cur.prompt.negativePoints : []).slice();
+      if (actionType === 'include') posPts.push({ x: wx, y: wy });
+      else negPts.push({ x: wx, y: wy });
+
+      const refined = SamMembrane.solveClosedLoop(
+        ctx,
+        {
+          cx: cur.cx,
+          cy: cur.cy,
+          box: cur.prompt ? cur.prompt.box : null,
+          positivePoints: posPts,
+          negativePoints: negPts,
+        },
+        samOpts
+      );
+      state.samLoops[state.activeSamLoopIdx] = refined;
+      const ms = Math.round(performance.now() - t0);
+      applySamLoopsToAnalysis(
+        `Refined closed loop #${state.activeSamLoopIdx + 1} (${actionType === 'include' ? '+ Include' : '− Exclude'}) in ${ms} ms · Cy7 Arc ${formatNum(refined.cy7ArcCoveragePct, 0)}%, Conf ${formatNum(refined.loopConfidence, 2)}.`
+      );
+      return;
+    }
+
+    // Standard left-click: select existing closed loop if clicking inside one, else solve a brand-new closed loop!
+    const hitIdx = SamMembrane.findLoopAtPoint(state.samLoops, wx, wy);
+    if (hitIdx >= 0 && hitIdx !== state.activeSamLoopIdx) {
+      state.activeSamLoopIdx = hitIdx;
+      state.selectedCellId = hitIdx + 1;
+      updateSamStatusBadge();
+      renderSingleCellTable();
+      renderSelectedCellBox();
+      state.offscreenDirty = true;
+      renderStage();
+      setStatus(
+        `Selected SAM closed loop #${hitIdx + 1} (Cy7 Arc ${formatNum(state.samLoops[hitIdx].cy7ArcCoveragePct, 0)}%). Shift+Click to expand (+ Include), Right-Click/Alt+Click to trim (− Exclude), or click Delete.`,
+        'ok'
+      );
+      return;
+    }
+
+    const newLoop = SamMembrane.solveClosedLoop(ctx, { cx: wx, cy: wy }, samOpts);
+    if (hitIdx >= 0 && hitIdx === state.activeSamLoopIdx) {
+      // Re-clicking inside the already-selected loop re-centers/re-solves it at the new point
+      state.samLoops[hitIdx] = newLoop;
+      state.activeSamLoopIdx = hitIdx;
+    } else {
+      state.samLoops.push(newLoop);
+      state.activeSamLoopIdx = state.samLoops.length - 1;
+    }
+    const ms = Math.round(performance.now() - t0);
+    applySamLoopsToAnalysis(
+      `SAM snapped closed-loop membrane #${state.activeSamLoopIdx + 1} in ${ms} ms · Closed ✓ · Cy7 Arc ${formatNum(newLoop.cy7ArcCoveragePct, 0)}%, Conf ${formatNum(newLoop.loopConfidence, 2)} (Shift+Click to expand, Right-Click to trim).`
+    );
+  }
+
+  function handleSamBoxPrompt(boxFull) {
+    if (!state.width || !state.height || !SamMembrane || !boxFull) return;
+    const t0 = performance.now();
+    const segParams = getSegmentationParams();
+    const ctx = ensureSamContext(segParams);
+    const boxWork = {
+      x0: Math.max(1, Math.min(boxFull.x0, boxFull.x1) / ctx.workFactor),
+      y0: Math.max(1, Math.min(boxFull.y0, boxFull.y1) / ctx.workFactor),
+      x1: Math.min(ctx.workWidth - 2, Math.max(boxFull.x0, boxFull.x1) / ctx.workFactor),
+      y1: Math.min(ctx.workHeight - 2, Math.max(boxFull.y0, boxFull.y1) / ctx.workFactor),
+    };
+    if (boxWork.x1 - boxWork.x0 < 4 || boxWork.y1 - boxWork.y0 < 4) return;
+
+    if ($('segModeSelect').value !== 'sam-closed-loop') {
+      $('segModeSelect').value = 'sam-closed-loop';
+    }
+
+    const newLoop = SamMembrane.solveClosedLoop(ctx, { box: boxWork }, getSamOptions());
+    // Replace existing loop if its center lies inside the drawn box; otherwise append
+    const overlapIdx = state.samLoops.findIndex(
+      (l) => l.cx >= boxWork.x0 && l.cx <= boxWork.x1 && l.cy >= boxWork.y0 && l.cy <= boxWork.y1
+    );
+    if (overlapIdx >= 0) {
+      state.samLoops[overlapIdx] = newLoop;
+      state.activeSamLoopIdx = overlapIdx;
+    } else {
+      state.samLoops.push(newLoop);
+      state.activeSamLoopIdx = state.samLoops.length - 1;
+    }
+    const ms = Math.round(performance.now() - t0);
+    applySamLoopsToAnalysis(
+      `SAM Box solved closed-loop membrane #${state.activeSamLoopIdx + 1} in ${ms} ms · Closed ✓ · Cy7 Arc ${formatNum(newLoop.cy7ArcCoveragePct, 0)}%, Conf ${formatNum(newLoop.loopConfidence, 2)}.`
+    );
+  }
+
+  function runSamAutoLoops() {
+    if (!state.width || !state.height || !SamMembrane) {
+      setStatus('Load microscopy images or click Load Demo first.', 'idle');
+      return;
+    }
+    $('segModeSelect').value = 'sam-closed-loop';
+    setStatus('Running SAM Closed-Loop Auto-Segmentation across entire FOV…', 'busy');
+    setTimeout(() => {
+      try {
+        const t0 = performance.now();
+        const segParams = getSegmentationParams();
+        const ctx = ensureSamContext(segParams);
+        state.samLoops = SamMembrane.autoSegmentClosedLoops(ctx, getSamOptions());
+        state.activeSamLoopIdx = state.samLoops.length ? 0 : -1;
+        state.excludedCellIds = new Set();
+        const ms = Math.round(performance.now() - t0);
+        const avgArc = state.samLoops.length
+          ? state.samLoops.reduce((s, l) => s + l.cy7ArcCoveragePct, 0) / state.samLoops.length
+          : 0;
+        applySamLoopsToAnalysis(
+          `SAM Auto recognized ${state.samLoops.length} closed-loop membranes in ${ms} ms · Avg Cy7 Arc ${formatNum(avgArc, 0)}% · Click ◎ Point or ▢ Box to refine/add cells.`
+        );
+      } catch (err) {
+        console.error(err);
+        setStatus(`SAM Auto error: ${err.message}`, 'idle');
+      }
+    }, 16);
+  }
+
+  function deleteSelectedSamLoop() {
+    if (state.activeSamLoopIdx < 0 || state.activeSamLoopIdx >= state.samLoops.length) return;
+    state.samLoops.splice(state.activeSamLoopIdx, 1);
+    state.activeSamLoopIdx = state.samLoops.length ? Math.min(state.activeSamLoopIdx, state.samLoops.length - 1) : -1;
+    applySamLoopsToAnalysis(`Deleted SAM loop (${state.samLoops.length} closed loops remaining).`);
+  }
+
+  function clearAllSamLoops() {
+    if (!state.samLoops.length) return;
+    state.samLoops = [];
+    state.activeSamLoopIdx = -1;
+    applySamLoopsToAnalysis('Cleared all SAM closed loops. Use ◎ Point, ▢ Box, or ✦ Auto Loops to segment membranes.');
+  }
+
+  async function runFullAnalysisSync() {
+    if (!state.width || !state.height) return;
+    const t0 = performance.now();
+    const fullCh = getFullChannelsObj();
+    const segParams = getSegmentationParams();
+
+    let seg;
+    if (segParams.mode === 'sam-closed-loop' && SamMembrane) {
+      const ctx = ensureSamContext(segParams);
+      state.samLoops = SamMembrane.autoSegmentClosedLoops(ctx, getSamOptions());
+      state.activeSamLoopIdx = state.samLoops.length ? 0 : -1;
+      seg = SamMembrane.rasterizeClosedLoopsToSegmentation(ctx, state.samLoops, segParams);
+    } else {
+      state.samLoops = [];
+      state.activeSamLoopIdx = -1;
+      seg = Segmentation.segmentMembranes(fullCh, state.width, state.height, segParams);
+    }
     state.seg = seg;
 
     state.workChannels = {
@@ -643,6 +911,7 @@
     };
 
     runColocalizationOnly();
+    updateSamStatusBadge();
 
     if (!state.lineCoords && seg.cells.length > 0) {
       autoSampleLineProfile(false);
@@ -656,8 +925,9 @@
     const ms = Math.round(performance.now() - t0);
     const ag = seg.cy7Agreement;
     if (!state.batchRunning) {
+      const modeTag = segParams.mode === 'sam-closed-loop' ? 'SAM Closed-Loop: ' : '';
       setStatus(
-        `Analyzed ${seg.cellCount} cells (${seg.nucleiCount} nuclei) in ${ms} ms · Cy7 Membrane Agreement: ${ag.agreementGrade} (${formatNum(ag.cy7EnrichmentRatio, 2)}× enrichment, ${formatNum(ag.cy7RidgeRecallPct, 1)}% ridge recall).`,
+        `${modeTag}Analyzed ${seg.cellCount} cells (${seg.nucleiCount} nuclei) in ${ms} ms · Cy7 Membrane Agreement: ${ag.agreementGrade} (${formatNum(ag.cy7EnrichmentRatio, 2)}× enrichment, ${formatNum(ag.cy7RidgeRecallPct, 1)}% ridge recall).`,
         'ok'
       );
     }
@@ -1020,10 +1290,14 @@
       return;
     }
     box.hidden = false;
-    $('selectedCellTitle').textContent = `Cell #${c.id} · Area ${formatNum(c.areaUm2, 1)} µm² (${c.nucleiCount} ${c.nucleiCount > 1 ? 'nuclei' : 'nucleus'})`;
+    const segCell = state.seg && state.seg.cells ? state.seg.cells.find((sc) => sc.id === c.id) : null;
+    const loopTag = segCell && segCell.closedLoop
+      ? ` · Closed Loop ✓ (Arc ${formatNum(segCell.cy7ArcCoveragePct, 0)}%, Conf ${formatNum(segCell.loopConfidence, 2)}, Circ ${formatNum(segCell.circularity, 2)})`
+      : '';
+    $('selectedCellTitle').textContent = `Cell #${c.id} · Area ${formatNum(c.areaUm2, 1)} µm² (${c.nucleiCount} ${c.nucleiCount > 1 ? 'nuclei' : 'nucleus'})${segCell && segCell.closedLoop ? ' · Closed Loop ✓' : ''}`;
     $('btnToggleSelectedExclude').textContent = c.excluded ? 'Restore Cell' : 'Exclude Cell';
     $('selectedCellDetails').textContent =
-      `Cy7 Enrich: ${formatNum(c.cy7Enrichment, 2)}× (${formatNum(c.cy7SupportPct, 0)}% ridge) | ` +
+      `Cy7 Enrich: ${formatNum(c.cy7Enrichment, 2)}× (${formatNum(c.cy7SupportPct, 0)}% ridge)${loopTag} | ` +
       `r=${formatNum(c.pearsonR, 3)}, Mem r=${formatNum(c.membranePearsonR, 3)}, tM1=${formatNum(c.tM1, 3)}, tM2=${formatNum(c.tM2, 3)} | ` +
       `POI Mem ${formatNum(c.poiMemFracPct, 1)}% / Cyto ${formatNum(c.poiCytoFracPct, 1)}% / Nuc ${formatNum(c.poiNucFracPct, 1)}% (MLI ${formatNum(c.membraneLocalizationIndex, 2)}×)`;
   }
@@ -1483,6 +1757,95 @@
       ctx.drawImage(state.offscreenCanvas, state.panX, state.panY, drawW, drawH);
     }
 
+    // SAM Closed-Loop vector contours & interactive prompt markers
+    if (state.samLoops && state.samLoops.length > 0 && (state.showMaskOverlay || state.viewMode === 'cy7-qc' || state.viewMode === 'swipe')) {
+      ctx.save();
+      if (state.viewMode === 'swipe') {
+        const splitX = Math.round(cw * state.swipeFrac);
+        ctx.beginPath();
+        ctx.rect(splitX, 0, cw - splitX, ch);
+        ctx.clip();
+      }
+      const wf = state.seg ? state.seg.workFactor : 1;
+      for (let idx = 0; idx < state.samLoops.length; idx++) {
+        const loop = state.samLoops[idx];
+        const pts = loop.pointsFull;
+        if (!pts || pts.length < 3) continue;
+        const isActive = idx === state.activeSamLoopIdx || idx + 1 === state.selectedCellId;
+        const isExcl = state.excludedCellIds.has(idx + 1);
+
+        ctx.beginPath();
+        ctx.moveTo(state.panX + pts[0].x * state.zoom, state.panY + pts[0].y * state.zoom);
+        for (let k = 1; k < pts.length; k++) {
+          ctx.lineTo(state.panX + pts[k].x * state.zoom, state.panY + pts[k].y * state.zoom);
+        }
+        ctx.closePath(); // Guaranteed closed loop!
+
+        ctx.strokeStyle = isExcl
+          ? 'rgba(239, 68, 68, 0.92)'
+          : isActive
+          ? '#22d3ee'
+          : 'rgba(56, 189, 248, 0.85)';
+        ctx.lineWidth = isActive ? 2.6 : 1.5;
+        ctx.stroke();
+
+        // Draw active loop's SAM prompt markers (seed, + Include green, - Exclude red)
+        if (isActive && !isExcl) {
+          const sx = state.panX + loop.cxFull * state.zoom;
+          const sy = state.panY + loop.cyFull * state.zoom;
+          ctx.fillStyle = '#22d3ee';
+          ctx.beginPath();
+          ctx.arc(sx, sy, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          if (loop.prompt && loop.prompt.positivePoints) {
+            ctx.fillStyle = '#22c55e';
+            ctx.strokeStyle = '#052e16';
+            ctx.lineWidth = 1.2;
+            for (const p of loop.prompt.positivePoints) {
+              const px = state.panX + p.x * wf * state.zoom;
+              const py = state.panY + p.y * wf * state.zoom;
+              ctx.beginPath();
+              ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+            }
+          }
+          if (loop.prompt && loop.prompt.negativePoints) {
+            ctx.fillStyle = '#ef4444';
+            ctx.strokeStyle = '#450a0a';
+            ctx.lineWidth = 1.2;
+            for (const p of loop.prompt.negativePoints) {
+              const px = state.panX + p.x * wf * state.zoom;
+              const py = state.panY + p.y * wf * state.zoom;
+              ctx.beginPath();
+              ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+            }
+          }
+        }
+      }
+      ctx.restore();
+    }
+
+    // Live SAM Box Prompt drag rectangle preview
+    if (state.isDraggingSamBox && state.samBoxPreview) {
+      const b = state.samBoxPreview;
+      const x0 = state.panX + Math.min(b.x0, b.x1) * state.zoom;
+      const y0 = state.panY + Math.min(b.y0, b.y1) * state.zoom;
+      const bw = Math.abs(b.x1 - b.x0) * state.zoom;
+      const bh = Math.abs(b.y1 - b.y0) * state.zoom;
+      ctx.save();
+      ctx.fillStyle = 'rgba(34, 211, 238, 0.14)';
+      ctx.strokeStyle = '#22d3ee';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 3]);
+      ctx.fillRect(x0, y0, bw, bh);
+      ctx.strokeRect(x0, y0, bw, bh);
+      ctx.restore();
+    }
+
     // Cell ID labels
     if (state.seg && state.showCellIds) {
       ctx.save();
@@ -1854,6 +2217,7 @@
       ['binucRidgeSlider', 'binucRidgeVal', (v) => Number(v).toFixed(3)],
       ['nucThreshSlider', 'nucThreshVal', (v) => Number(v).toFixed(2)],
       ['cmThreshSlider', 'cmThreshVal', (v) => Number(v).toFixed(2)],
+      ['samSmoothSlider', 'samSmoothVal', (v) => Number(v).toFixed(2)],
     ];
     sliderReadouts.forEach(([sid, vid, fmt]) => {
       $(sid).addEventListener('input', (e) => { $(vid).textContent = fmt(e.target.value); });
@@ -1885,19 +2249,35 @@
       });
     });
 
-    // Stage tools
+    // Stage tools (including SAM Point & SAM Box interactive prompts)
     const setTool = (tool) => {
       state.toolMode = tool;
       $('toolPan').classList.toggle('active', tool === 'pan');
       $('toolLine').classList.toggle('active', tool === 'line');
       $('toolExclude').classList.toggle('active', tool === 'exclude');
-      const cv = $('microscopyCanvas');
-      cv.classList.toggle('mode-line', tool === 'line');
-      cv.classList.toggle('mode-exclude', tool === 'exclude');
+      $('toolSamPoint').classList.toggle('active', tool === 'sam-point');
+      $('toolSamBox').classList.toggle('active', tool === 'sam-box');
+      const cvEl = $('microscopyCanvas');
+      cvEl.classList.toggle('mode-line', tool === 'line');
+      cvEl.classList.toggle('mode-exclude', tool === 'exclude');
+      cvEl.classList.toggle('mode-sam-point', tool === 'sam-point');
+      cvEl.classList.toggle('mode-sam-box', tool === 'sam-box');
+      updateSamStatusBadge();
     };
     $('toolPan').addEventListener('click', () => setTool('pan'));
     $('toolLine').addEventListener('click', () => setTool('line'));
     $('toolExclude').addEventListener('click', () => setTool('exclude'));
+    $('toolSamPoint').addEventListener('click', () => {
+      setTool('sam-point');
+      setStatus('SAM Point mode: click inside any cell to snap a closed-loop membrane (Shift+Click = + Include, Right-Click/Alt+Click = − Exclude).', 'ok');
+    });
+    $('toolSamBox').addEventListener('click', () => {
+      setTool('sam-box');
+      setStatus('SAM Box mode: drag a bounding box around any cell to solve a box-constrained closed-loop membrane.', 'ok');
+    });
+    $('btnSamAuto').addEventListener('click', () => runSamAutoLoops());
+    $('btnSamDelete').addEventListener('click', () => deleteSelectedSamLoop());
+    $('btnSamClear').addEventListener('click', () => clearAllSamLoops());
 
     $('showMaskOverlay').addEventListener('change', (e) => {
       state.showMaskOverlay = e.target.checked;
@@ -1931,8 +2311,11 @@
     $('btnZoomOut').addEventListener('click', () => applyZoomAtCenter(1 / 1.3));
     $('btnZoomFit').addEventListener('click', () => { fitImageToStage(); renderStage(); });
 
-    // Canvas mouse interactions (wheel zoom, pan, swipe drag, line profile drag, cell inspect/exclude)
+    // Canvas mouse interactions (wheel zoom, pan, swipe drag, line profile drag, SAM Point/Box, cell inspect/exclude)
     const cv = $('microscopyCanvas');
+    cv.addEventListener('contextmenu', (e) => {
+      if (state.toolMode === 'sam-point') e.preventDefault();
+    });
     cv.addEventListener('wheel', (e) => {
       e.preventDefault();
       const pos = screenToImage(e.clientX, e.clientY);
@@ -1948,6 +2331,17 @@
       const pos = screenToImage(e.clientX, e.clientY);
       if (state.viewMode === 'swipe' && Math.abs(pos.sx - pos.rect.width * state.swipeFrac) < 22) {
         state.isDraggingSwipe = true;
+        return;
+      }
+      if (state.toolMode === 'sam-point') {
+        e.preventDefault();
+        const actionType = e.button === 2 || e.altKey ? 'exclude' : e.shiftKey ? 'include' : 'click';
+        handleSamPointPrompt(pos.ix, pos.iy, actionType);
+        return;
+      }
+      if (state.toolMode === 'sam-box') {
+        state.isDraggingSamBox = true;
+        state.samBoxPreview = { x0: pos.ix, y0: pos.iy, x1: pos.ix, y1: pos.iy };
         return;
       }
       if (state.toolMode === 'line') {
@@ -1976,6 +2370,12 @@
         renderStage();
         return;
       }
+      if (state.isDraggingSamBox && state.samBoxPreview) {
+        state.samBoxPreview.x1 = Math.max(0, Math.min(state.width - 1, pos.ix));
+        state.samBoxPreview.y1 = Math.max(0, Math.min(state.height - 1, pos.iy));
+        renderStage();
+        return;
+      }
       if (state.isDraggingLine && state.lineCoords) {
         state.lineCoords.x1 = Math.max(0, Math.min(state.width - 1, pos.ix));
         state.lineCoords.y1 = Math.max(0, Math.min(state.height - 1, pos.iy));
@@ -1994,11 +2394,26 @@
     });
 
     window.addEventListener('mouseup', (e) => {
+      if (state.isDraggingSamBox && state.samBoxPreview) {
+        const box = { ...state.samBoxPreview };
+        state.isDraggingSamBox = false;
+        state.samBoxPreview = null;
+        if (Math.abs(box.x1 - box.x0) >= 8 && Math.abs(box.y1 - box.y0) >= 8) {
+          handleSamBoxPrompt(box);
+        } else {
+          renderStage();
+        }
+        return;
+      }
       if (state.isDragging && state.dragStart && !state.dragStart.moved) {
         // Click to inspect cell
         const pos = screenToImage(e.clientX, e.clientY);
         const cid = getCellIdAtImageCoords(pos.ix, pos.iy);
         state.selectedCellId = cid > 0 ? cid : null;
+        if (state.samLoops.length > 0) {
+          state.activeSamLoopIdx = cid > 0 && cid <= state.samLoops.length ? cid - 1 : -1;
+          updateSamStatusBadge();
+        }
         renderSingleCellTable();
         renderSelectedCellBox();
         state.offscreenDirty = true;
@@ -2015,6 +2430,10 @@
       const row = e.target.closest('tr[data-cell-id]');
       if (!row) return;
       state.selectedCellId = Number(row.dataset.cellId);
+      if (state.samLoops.length > 0) {
+        state.activeSamLoopIdx = state.selectedCellId >= 1 && state.selectedCellId <= state.samLoops.length ? state.selectedCellId - 1 : -1;
+        updateSamStatusBadge();
+      }
       renderSingleCellTable();
       renderSelectedCellBox();
       state.offscreenDirty = true;

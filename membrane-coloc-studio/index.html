@@ -8,7 +8,7 @@
       name="description"
       content="Zero-install, 100% client-side browser microscopy workstation for Cy7-guided plasma membrane segmentation and multi-channel fluorescence colocalization (Hoechst 33342, POI FITC, CellMask Texas Red, CellBrite Cy7)."
     />
-    <link rel="stylesheet" href="css/styles.css?v=1.5" />
+    <link rel="stylesheet" href="css/styles.css?v=1.6" />
   </head>
   <body>
     <header class="topbar">
@@ -203,6 +203,7 @@
               <label class="field-label" for="segModeSelect">Segmentation Algorithm</label>
               <select id="segModeSelect">
                 <option value="cy7-watershed" selected>Cy7-Guided Watershed + Ridge Fusion (Default)</option>
+                <option value="sam-closed-loop">SAM Closed-Loop Membrane (Auto + Interactive)</option>
                 <option value="cy7-direct">Direct Cy7 Hessian Ridge Mask</option>
                 <option value="cellmask-band">CellMask Perimeter Band (Baseline)</option>
               </select>
@@ -313,6 +314,13 @@
                 <input type="range" id="cmThreshSlider" min="0.15" max="0.90" step="0.02" value="0.36" />
               </div>
               <div class="field">
+                <div class="field-label">
+                  <label for="samSmoothSlider">SAM Closed-Loop Smoothness</label>
+                  <span id="samSmoothVal" class="field-val">0.42</span>
+                </div>
+                <input type="range" id="samSmoothSlider" min="0.15" max="0.90" step="0.03" value="0.42" />
+              </div>
+              <div class="field">
                 <label class="field-label" for="workSizeSelect">Working Segmentation Grid</label>
                 <select id="workSizeSelect">
                   <option value="576" selected>Fast (576 px — ~1.5s on 2304px TIFF)</option>
@@ -409,6 +417,18 @@
               <button type="button" id="btnZoomIn" class="stage-btn" title="Zoom in">+</button>
               <button type="button" id="btnZoomFit" class="stage-btn" title="Fit image to stage">Fit</button>
             </div>
+          </div>
+
+          <div id="samPromptBar" class="sam-prompt-bar" aria-label="Segment Anything Closed-Loop Membrane controls">
+            <div class="tool-pills">
+              <span class="sam-badge" title="Segment Anything for Microscopy — Exact Closed-Loop Membrane Solver">SAM Closed-Loop</span>
+              <button type="button" id="toolSamPoint" class="stage-btn sam-btn" title="Click inside any cell to segment a closed-loop membrane. Shift+Click to expand (+ Include), Right-Click or Alt+Click to trim (− Exclude)">◎ Point</button>
+              <button type="button" id="toolSamBox" class="stage-btn sam-btn" title="Drag a box around any cell to segment a box-constrained closed-loop membrane">▢ Box</button>
+              <button type="button" id="btnSamAuto" class="stage-btn sam-btn-primary" title="Segment Everything: automatically recognize closed-loop membranes across the entire FOV">✦ Auto Loops</button>
+              <button type="button" id="btnSamDelete" class="stage-btn" title="Delete the selected SAM closed loop">Delete</button>
+              <button type="button" id="btnSamClear" class="stage-btn" title="Clear all SAM closed loops">Clear</button>
+            </div>
+            <span id="samStatusBadge" class="sam-status-pill">Ready · Click Point/Box or Auto Loops</span>
           </div>
 
           <div id="canvasWrap" class="canvas-wrap">
@@ -742,12 +762,13 @@
       </aside>
     </main>
 
-    <script defer src="js/tiff-decoder.js?v=1.4"></script>
-    <script defer src="js/segmentation.js?v=1.4"></script>
-    <script defer src="js/colocalization.js?v=1.4"></script>
-    <script defer src="js/demo-data.js?v=1.4"></script>
-    <script defer src="js/plate-batch.js?v=1.4"></script>
-    <script defer src="js/exporters.js?v=1.4"></script>
-    <script defer src="js/app.js?v=1.4"></script>
+    <script defer src="js/tiff-decoder.js?v=1.6"></script>
+    <script defer src="js/segmentation.js?v=1.6"></script>
+    <script defer src="js/sam-membrane.js?v=1.6"></script>
+    <script defer src="js/colocalization.js?v=1.6"></script>
+    <script defer src="js/demo-data.js?v=1.6"></script>
+    <script defer src="js/plate-batch.js?v=1.6"></script>
+    <script defer src="js/exporters.js?v=1.6"></script>
+    <script defer src="js/app.js?v=1.6"></script>
   </body>
 </html>

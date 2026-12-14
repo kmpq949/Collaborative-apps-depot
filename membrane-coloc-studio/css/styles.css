@@ -583,6 +583,57 @@ details.advanced-box summary {
   color: #ffffff;
 }
 
+.sam-prompt-bar {
+  padding: 6px 12px;
+  background: linear-gradient(90deg, #0b1627 0%, #0f1f34 100%);
+  border-bottom: 1px solid #1e3a5f;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: #bae6fd;
+}
+
+.sam-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: rgba(34, 211, 238, 0.16);
+  border: 1px solid rgba(34, 211, 238, 0.42);
+  color: #67e8f9;
+}
+
+.sam-btn.active {
+  background: #0891b2;
+  border-color: #22d3ee;
+  color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.22);
+}
+
+.sam-btn-primary {
+  background: rgba(15, 118, 110, 0.85);
+  border-color: #14b8a6;
+  color: #f0fdfa;
+}
+
+.sam-btn-primary:hover {
+  background: #0f766e;
+  border-color: #2dd4bf;
+}
+
+.sam-status-pill {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: #94a3b8;
+  white-space: nowrap;
+}
+
 .canvas-wrap {
   position: relative;
   width: 100%;
@@ -600,7 +651,9 @@ details.advanced-box summary {
   cursor: grab;
 }
 
-#microscopyCanvas.mode-line {
+#microscopyCanvas.mode-line,
+#microscopyCanvas.mode-sam-point,
+#microscopyCanvas.mode-sam-box {
   cursor: crosshair;
 }
 
