@@ -206,7 +206,7 @@
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   }
   function figures() {
-    const inline = (s) => { const cs = getComputedStyle(document.documentElement); const probe = document.createElement('i'); document.body.appendChild(probe); const out = s.replace(/var\((--[\w]+)\)/g, (m, v) => { probe.style.color = `var(${v})`; return getComputedStyle(probe).color; }); probe.remove(); return out.replace(/class="ax"/g, 'stroke="#e4c9d8"').replace(/<text /g, '<text font-size="12" fill="#9a3370" ').replace(/ data-tip="[^"]*"/g, ''); };
+    const inline = (s) => { const cs = getComputedStyle(document.documentElement); const probe = document.createElement('i'); document.body.appendChild(probe); const out = s.replace(/var\((--[\w]+)\)/g, (m, v) => { probe.style.color = `var(${v})`; return getComputedStyle(probe).color; }); probe.remove(); return out.replace(/class="ax"/g, 'stroke="#e4c9d8"').replace(/<text /g, '<text font-size="12" fill="#000" ').replace(/ data-tip="[^"]*"/g, ''); };
     const F = []; if (view && view.key === st.fields[cur].key) F.push({ title: $('vTitle').textContent, html: `<img alt="Example field with outlines" src="${$('cv').toDataURL('image/jpeg', 0.85)}">` });
     st.summary.fits.slice(0, 24).forEach((f) => F.push({ title: f.compound, html: inline(doseSvg(f, 600)) })); return F;
   }
