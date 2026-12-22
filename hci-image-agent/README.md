@@ -1,0 +1,68 @@
+# HCI Image Agent
+
+Give it the location of a high-content imaging dataset and a question. It finds the images, plans the analysis, segments the cells, checks its own work, and reports an answer with the evidence.
+
+**Live app:** https://kmpq949.github.io/Collaborative-apps-depot/hci-image-agent/
+
+Images are processed in your browser and are not uploaded. Research use only.
+
+## Pointing it at images
+
+| Location | How |
+| --- | --- |
+| Folder on this computer or a mapped network drive | **Choose folder**, or drag it in |
+| Typed path, such as `/data/plate7` or `\\server\share\plate7` | Run the companion (below) |
+| `s3://bucket/folder`, private | Run the companion with your AWS credentials |
+| Public S3 or web folder that allows browser access (CORS) | Paste the address |
+
+TIFF (8/16/32-bit), PNG and JPEG. Recognises file names from Operetta and Opera Phenix (Harmony), ImageXpress, CellInsight, EVOS M7000, CellVoyager and IN Cell, or any name containing a well. Harmony's `Index.xml` supplies channel names and pixel size. A file with `platemap` in its name is loaded automatically.
+
+### Companion
+
+```bash
+python3 bridge.py --root /data/plates            # open the link it prints
+pip install boto3 && python3 bridge.py --s3 my-bucket/plates
+```
+
+Read-only, limited to the folders you list, reachable only from your own computer. Standard Python; `boto3` only for S3. On **Domino**, publish `app.sh` and set `HCI_ROOTS` and `HCI_S3`. Everyone who can open that app can read those folders.
+
+## What the agent does
+
+1. **Find images.** Works out plate, well, field, channel, z and time.
+2. **Look at samples.** Measures signal, noise, saturation and object size in fields across the plate.
+3. **Plan.** Reads your question, identifies the nuclear and cell-body channels, tries 16 or more segmentation settings and keeps the one that scores best.
+4. **Measure.** Runs every field in parallel. Fields that score badly are re-segmented once, and logged.
+5. **Check.** Excludes out-of-focus fields. Flags empty wells, low counts, crowded spots, edge effects and likely toxicity.
+6. **Conclude.** Compares wells with controls, reports Z', fits dose response, and says when the data cannot support an answer.
+
+Every decision is logged with its reason. You can pause before the full run, adjust the segmentation, exclude wells, and save a run file that applies identical settings to the next plate.
+
+### Questions it understands
+
+Cell number, foci and other spots, nuclear translocation, marker intensity, DNA-content cell cycle, colocalization, and overall phenotype. If the question names none of these it measures overall phenotype.
+
+### Is it AI?
+
+By default the planner is a transparent rules engine with a self-scoring search. No model, no network, same answer every time. A language model is optional. It reads the question, chooses the analysis, and explains results. It receives the question, channel names, plate map treatment names and summary numbers, never images or paths. Enable it by setting `ANTHROPIC_API_KEY` before starting the companion (`HCI_MODEL` and `HCI_MODEL_URL` select a model or a company gateway), then ticking the box in settings. Measurements and statistics never come from the language model.
+
+## Methods
+
+- **Segmentation:** tile background, Gaussian smoothing, Otsu, Li, triangle or local-contrast threshold, exact distance transform, seeded watershed. Self-score combines solidity, size consistency, edge alignment, contrast and coverage.
+- **Cells:** watershed outward from nuclei within the body stain, or a ring when there is none.
+- **Spots:** difference of Gaussians with one threshold for the whole plate.
+- **Intensity:** minus one constant offset per channel for the whole plate.
+- **Statistics:** the well is the replicate. Robust z within plate and time point against negative controls, or the plate median when there are fewer than 3 (marked exploratory). Hits are |z| of 3 or more. EC50 needs 5 or more doses, a clear response, and a value inside the tested range; intervals are from a residual bootstrap.
+
+## Limits
+
+- Classical segmentation. See [VALIDATION.md](VALIDATION.md) for accuracy and known failures.
+- Z stacks are analysed as maximum projections, not in 3D.
+- No illumination correction, tracking over time, brightfield-only analysis, OME-Zarr, ND2 or CZI.
+- z scores are not adjusted for testing many wells. Confirm hits on a second plate.
+
+## Development
+
+```bash
+npm test
+python3 -m unittest discover -s tests
+```

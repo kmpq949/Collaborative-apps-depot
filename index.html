@@ -382,6 +382,17 @@
          */
         const APPS = [
           {
+            id: 'hci-image-agent',
+            name: 'HCI Image Agent — Point at a Plate, Ask a Question',
+            category: 'Assay & Microscopy',
+            version: 'v1.0',
+            description:
+              'Give it the location of a high-content imaging dataset and a question. The agent finds the images, plans the analysis, tunes its own segmentation, measures every field, excludes out-of-focus fields, and reports hits, Z′ and dose response with a log of every decision. Reads TIFF, PNG and JPEG from Operetta, Opera Phenix, ImageXpress, CellInsight, EVOS M7000, CellVoyager and IN Cell by folder, web address or S3. Runs in the browser; an optional local companion opens typed network paths and private S3. Validated at F1 0.84 on 50 held-out annotated images.',
+            tags: ['Agentic', 'Operetta · ImageXpress · EVOS', 'Folder · URL · S3', 'Self-Tuning Segmentation', 'Foci · Translocation · Phenotype', 'Z′ & EC50'],
+            launchPath: './hci-image-agent/index.html',
+            docsUrl: 'https://github.com/kmpq949/Collaborative-apps-depot/tree/main/hci-image-agent',
+          },
+          {
             id: 'membrane-coloc-studio',
             name: 'MembraneColoc Studio — Cy7-Guided Membrane Segmentation & Colocalization',
             category: 'Assay & Microscopy',

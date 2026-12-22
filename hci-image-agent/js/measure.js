@@ -1,0 +1,238 @@
+/* Field-level work done inside a worker: load planes, characterise channels, tune, segment, measure. */
+(function (root) {
+  'use strict';
+  const HCI = (root.HCI = root.HCI || {});
+  const V = () => HCI.vision;
+
+  async function bytes(src) {
+    if (src.data) return src.data;
+    if (src.file) return src.file.arrayBuffer();
+    const r = await fetch(src.url);
+    if (!r.ok) throw new Error('HTTP ' + r.status + ' reading ' + src.path);
+    return r.arrayBuffer();
+  }
+  async function decodeRaster(buf) {
+    const bmp = await createImageBitmap(new Blob([buf]));
+    const cv = new OffscreenCanvas(bmp.width, bmp.height), g = cv.getContext('2d', { willReadFrequently: true });
+    g.drawImage(bmp, 0, 0);
+    const d = g.getImageData(0, 0, bmp.width, bmp.height).data, n = bmp.width * bmp.height, bands = [0, 1, 2].map(() => new Float32Array(n));
+    let gray = true;
+    for (let i = 0; i < n; i++) { const a = d[4 * i], b = d[4 * i + 1], c = d[4 * i + 2]; bands[0][i] = a; bands[1][i] = b; bands[2][i] = c; if (a !== b || b !== c) gray = false; }
+    return { width: bmp.width, height: bmp.height, bands: gray ? [bands[0]] : bands, bits: 8, float: false, max: 255 };
+  }
+  async function openImage(src) {
+    const buf = await bytes(src);
+    if (/\.tiff?$/i.test(src.path)) return { tif: HCI.tiff.open(buf) };
+    return { raster: await decodeRaster(buf) };
+  }
+  /** What is inside the first file: pages, bands, and what the pages mean. */
+  async function inspect(src) {
+    const o = await openImage(src);
+    if (o.raster) return { pages: 1, bands: o.raster.bands.length, width: o.raster.width, height: o.raster.height, bits: 8, order: 'C' };
+    const p = await HCI.tiff.readPage(o.tif, 0), d = o.tif.description, n = o.tif.pages.length;
+    const g = (re) => { const m = re.exec(d); return m ? +m[1] : 0; };
+    const ome = /<OME/.test(d);
+    const c = ome ? g(/SizeC="(\d+)"/) : g(/channels=(\d+)/), z = ome ? g(/SizeZ="(\d+)"/) : g(/slices=(\d+)/), t = ome ? g(/SizeT="(\d+)"/) : g(/frames=(\d+)/);
+    const names = ome ? [...d.matchAll(/<Channel[^>]*\sName="([^"]+)"/g)].map((m) => m[1]) : [];
+    const px = ome ? +((/PhysicalSizeX="([\d.eE+-]+)"/.exec(d) || [])[1] || 0) : 0;
+    return { pages: n, bands: p.bands.length, width: p.width, height: p.height, bits: p.bits, float: p.float, sizeC: c, sizeZ: z, sizeT: t,
+      order: ome ? (/DimensionOrder="XY(\w+)"/.exec(d) || [])[1] || 'CZT' : 'CZT', names, pixelSize: px || null };
+  }
+
+  /** Load every channel of a field as a max projection over z. */
+  async function loadField(field, only) {
+    const cache = new Map(), out = { images: {}, w: 0, h: 0, max: null, bits: 0, z: 0 };
+    for (const c of Object.keys(field.channels)) {
+      if (only && !only.includes(c)) continue;
+      let acc = null;
+      for (const pl of field.channels[c]) {
+        const k = pl.src.path;
+        if (!cache.has(k)) cache.set(k, await openImage(pl.src));
+        const o = cache.get(k), im = o.raster || (await HCI.tiff.readPage(o.tif, pl.page || 0)), b = im.bands[pl.band || 0];
+        if (!b) throw new Error('Channel ' + c + ' is missing from ' + k);
+        if (!out.w) { out.w = im.width; out.h = im.height; out.max = im.max; out.bits = im.bits; }
+        if (im.width !== out.w || im.height !== out.h) throw new Error('Channels have different image sizes in ' + field.key);
+        if (!acc) acc = b; else for (let i = 0; i < acc.length; i++) if (b[i] > acc[i]) acc[i] = b[i];
+      }
+      out.z = Math.max(out.z, field.channels[c].length);
+      out.images[c] = acc;
+    }
+    return out;
+  }
+
+  /** Characterise each channel of a sample field. */
+  function describe(F) {
+    const res = {};
+    for (const c in F.images) {
+      const im = F.images[c], [p01, p50, p99, p999] = V().percentiles(im, [0.5, 50, 99, 99.9], 200000);
+      let sat = 0, peak = 0;
+      for (let i = 0; i < im.length; i++) if (im[i] > peak) peak = im[i];
+      const cap = F.max || Infinity;
+      // 12- and 14-bit cameras saturate below the container maximum
+      const caps = [cap, 4095, 16383].filter((v) => v <= cap);
+      const at = caps.find((v) => peak === v);
+      if (at) for (let i = 0; i < im.length; i++) if (im[i] >= at) sat++;
+      const nz = V().noise(im, F.w, F.h), mid = (p50 - p01) / (p999 - p01 || 1);
+      const d = { offset: p01, p50, p99, p999, noise: nz, snr: (p99 - p50) / (nz || 1), saturated: sat / im.length, bright: mid > 0.35 && mid < 0.75 && (p50 - p01) > 8 * nz };
+      d.diams = V().diameterHypotheses(im, F.w, F.h);
+      d.nucLike = 0;
+      if (d.diams.length) {
+        const P = V().prepare(im, F.w, F.h, d.diams[0]), S = V().segmentPrepared(P, { method: 'li', smooth: 1.2, split: 0.85, sens: 1 }), q = V().score(P, S);
+        d.nucLike = q.total * (q.n >= 3 ? 1 : 0.4); d.objects = q.n;
+      }
+      res[c] = d;
+    }
+    return res;
+  }
+
+  function tune(F, channel, diams, cands) {
+    const rows = [];
+    for (const diam of diams) {
+      const P = V().prepare(F.images[channel], F.w, F.h, diam);
+      for (const c of cands) rows.push(Object.assign({ diam }, c, V().score(P, V().segmentPrepared(P, c))));
+    }
+    return rows;
+  }
+
+  /** Spot-enhanced image: difference of Gaussians. */
+  function dog(img, w, h, s) { const a = V().gauss(img, w, h, s), b = V().gauss(img, w, h, s * 2.2); for (let i = 0; i < a.length; i++) a[i] -= b[i]; return a; }
+
+  function segmentField(F, R, override) {
+    const sp = Object.assign({}, R.seg, override || {});
+    const P = V().prepare(F.images[R.segChannel], F.w, F.h, R.diam), S = V().segmentPrepared(P, sp);
+    return { P, S, q: V().score(P, S), sp };
+  }
+
+  /** Cell territory around each nucleus. Returns labels on the binned grid. */
+  function growCells(F, R, P, S) {
+    const w = P.w, h = P.h, n = w * h, fg = new Uint8Array(n);
+    for (let i = 0; i < n; i++) fg[i] = S.lab[i] ? 0 : 1;
+    const dist = V().edt(fg, w, h), reach = R.body.reach * P.d, mask = new Uint8Array(n), m = new Float32Array(n), cell = Int32Array.from(S.lab);
+    let body = null, t = -Infinity;
+    if (R.body.channel && F.images[R.body.channel]) {
+      body = V().gauss(V().bin(F.images[R.body.channel], F.w, F.h, P.b).img, w, h, 1);
+      t = R.body.threshold;
+    }
+    for (let i = 0; i < n; i++) { mask[i] = S.lab[i] || (dist[i] <= reach && (!body || body[i] > t)) ? 1 : 0; m[i] = -dist[i]; }
+    V().watershed(m, mask, w, h, cell);
+    return { cell, dist };
+  }
+
+  function analyse(F, R, override) {
+    const { P, S, q, sp } = segmentField(F, R, override), w = P.w, h = P.h, b = P.b, n = S.n, sh = V().shapes(S.lab, w, h, n);
+    const { cell, dist } = growCells(F, R, P, S), chans = Object.keys(F.images), cols = ['x', 'y', 'nuc_area', 'nuc_solidity', 'nuc_ecc', 'nuc_form', 'cell_area', 'edge'], data = [];
+    const add = (name, arr) => { cols.push(name); data.push(arr); };
+    const A = (f) => { const a = new Float32Array(n); for (let l = 1; l <= n; l++) a[l - 1] = f(l); return a; };
+    const ca = new Float64Array(n + 1);
+    for (let i = 0; i < cell.length; i++) ca[cell[i]]++;
+    data.push(A((l) => (sh.x[l] + 0.5) * b), A((l) => (sh.y[l] + 0.5) * b), A((l) => sh.area[l] * b * b), A((l) => sh.solidity[l]), A((l) => sh.ecc[l]),
+      A((l) => Math.min(1, (4 * Math.PI * sh.area[l]) / (sh.perim[l] ** 2 || 1))), A((l) => ca[l] * b * b), A((l) => sh.edge[l]));
+    const small = {}, sat = {};
+    for (const c of chans) {
+      const off = R.offsets[c] || 0, im = V().bin(F.images[c], F.w, F.h, b).img;
+      for (let i = 0; i < im.length; i++) im[i] -= off;
+      small[c] = im;
+      const ns = new Float64Array(n + 1), n2 = new Float64Array(n + 1), rs = new Float64Array(n + 1), rn = new Float64Array(n + 1), tx = new Float64Array(n + 1), cs = new Float64Array(n + 1);
+      const fine = V().gauss(im, w, h, 0.8), wide = V().gauss(im, w, h, 2.5);
+      for (let i = 0; i < im.length; i++) {
+        const l = cell[i]; if (!l) continue;
+        const v = im[i], dd = fine[i] - wide[i];
+        cs[l] += v; tx[l] += dd * dd;
+        if (S.lab[i]) { ns[l] += v; n2[l] += v * v; }
+        else if (dist[i] > 1.01) { rs[l] += v; rn[l]++; } // leave a one-pixel gap so nuclear signal does not leak into the ring
+      }
+      add(c + '|nuc_mean', A((l) => ns[l] / sh.area[l]));
+      add(c + '|nuc_total', A((l) => (ns[l] * b * b)));
+      add(c + '|nuc_cv', A((l) => { const m = ns[l] / sh.area[l]; return m > 0 ? Math.sqrt(Math.max(0, n2[l] / sh.area[l] - m * m)) / m : NaN; }));
+      add(c + '|cyto_mean', A((l) => (rn[l] > 3 ? rs[l] / rn[l] : NaN)));
+      add(c + '|cell_mean', A((l) => cs[l] / ca[l]));
+      add(c + '|nc_ratio', A((l) => { const r = rn[l] > 3 ? rs[l] / rn[l] : NaN; return r > 2 * (R.noise[c] || 0) / b ? ns[l] / sh.area[l] / r : NaN; }));
+      add(c + '|texture', A((l) => { const m = cs[l] / ca[l]; return m > 0 ? Math.sqrt(tx[l] / ca[l]) / m : NaN; }));
+      const cap = F.max; let k = 0;
+      if (cap) for (let i = 0; i < F.images[c].length; i += 3) { const v = F.images[c][i]; if (v === cap || v === 4095 || v === 16383) k++; }
+      sat[c] = k / Math.ceil(F.images[c].length / 3);
+    }
+    const spots = [];
+    for (const sc of R.spots || []) {
+      if (!F.images[sc.channel]) continue;
+      const g = dog(F.images[sc.channel], F.w, F.h, sc.sigma), full = new Uint8Array(g.length), region = sc.where === 'cell' ? cell : S.lab;
+      const at = (x, y) => region[Math.min(h - 1, (y / b) | 0) * w + Math.min(w - 1, (x / b) | 0)];
+      for (let y = 0; y < F.h; y++) for (let x = 0; x < F.w; x++) full[y * F.w + x] = at(x, y) ? 1 : 0;
+      const pk = V().peaks(g, full, F.w, F.h, Math.max(1.5, 1.5 * sc.sigma), sc.threshold), cnt = new Float64Array(n + 1), sum = new Float64Array(n + 1);
+      for (const p of pk) { const x = p % F.w, y = (p / F.w) | 0, l = at(x, y); cnt[l]++; sum[l] += g[p]; spots.push(x, y); }
+      add(sc.channel + '|spots', A((l) => cnt[l]));
+      add(sc.channel + '|spot_signal', A((l) => (cnt[l] ? sum[l] / cnt[l] : NaN)));
+    }
+    for (let i = 0; i < chans.length; i++) for (let j = i + 1; j < chans.length; j++) {
+      const [p, r] = [chans[i], chans[j]];
+      if (p === R.segChannel || r === R.segChannel || !R.coloc) continue;
+      const X = small[p], Y = small[r], s = [0, 1, 2, 3, 4].map(() => new Float64Array(n + 1));
+      for (let k = 0; k < cell.length; k++) { const l = cell[k]; if (!l) continue; s[0][l] += X[k]; s[1][l] += Y[k]; s[2][l] += X[k] * X[k]; s[3][l] += Y[k] * Y[k]; s[4][l] += X[k] * Y[k]; }
+      add(p + '~' + r + '|pearson', A((l) => { const N = ca[l]; return (N * s[4][l] - s[0][l] * s[1][l]) / Math.sqrt((N * s[2][l] - s[0][l] ** 2) * (N * s[3][l] - s[1][l] ** 2) || NaN); }));
+    }
+    // Focus: how steep nuclear edges are relative to nuclear brightness. Independent of cell number.
+    const g = P.cache.grad; let e = 0, ne = 0, f = 0, nf = 0;
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const p = y * w + x; if (!S.lab[p]) continue; f += P.flat[p]; nf++; if (!S.lab[p - 1] || !S.lab[p + 1] || !S.lab[p - w] || !S.lab[p + w]) { e += g[p]; ne++; } }
+    const sharp = ne && f > 0 ? (e / ne / (f / nf)) * P.d : null;
+    return { cols, data, n, q, sp, sharp, sat, P, S, cell, spots };
+  }
+
+  const strip = (r) => ({ cols: r.cols, data: r.data, n: r.n, q: r.q, sp: r.sp, sharp: r.sharp, sat: r.sat });
+
+  /** Full field job with one self-repair attempt when the result scores badly. */
+  function field(F, R, override) {
+    let r = analyse(F, R, override), repaired = null;
+    if (!override && R.repairBelow && r.q.total < R.repairBelow && r.n) {
+      const P = r.P; let best = null;
+      for (const c of V().candidates(1)) { const q = V().score(P, V().segmentPrepared(P, c)); if (!best || q.total > best.q.total) best = { c, q }; }
+      if (best && best.q.total > r.q.total + 0.1) { repaired = { from: r.q.total, to: best.q.total, seg: best.c }; r = analyse(F, R, best.c); }
+    }
+    return Object.assign(strip(r), { repaired });
+  }
+
+  /** Spot calibration on one sample field: robust spread of the spot-enhanced image inside nuclei. */
+  function spotNoise(F, R, channel, sigma) {
+    const { P, S } = segmentField(F, R), g = dog(F.images[channel], F.w, F.h, sigma), v = [];
+    const st = Math.max(1, Math.floor(g.length / 400000));
+    for (let y = 0; y < F.h; y++) for (let x = 0; x < F.w; x += st) if (S.lab[Math.min(P.h - 1, (y / P.b) | 0) * P.w + Math.min(P.w - 1, (x / P.b) | 0)]) v.push(g[y * F.w + x]);
+    if (v.length < 50) return null;
+    const m = V().median(v);
+    return V().median(v.map((x) => Math.abs(x - m))) * 1.4826;
+  }
+
+  /** Is there usable signal around nuclei in this channel? Also returns an Otsu level for the cell body. */
+  function bodySignal(F, R) {
+    const { P, S } = segmentField(F, R), n = P.w * P.h, fg = new Uint8Array(n), out = {};
+    for (let i = 0; i < n; i++) fg[i] = S.lab[i] ? 0 : 1;
+    const dist = V().edt(fg, P.w, P.h);
+    for (const c in F.images) {
+      const im = V().gauss(V().bin(F.images[c], F.w, F.h, P.b).img, P.w, P.h, 1), ring = [], far = [];
+      for (let i = 0; i < n; i += 2) if (dist[i] > 1 && dist[i] < 0.4 * P.d) ring.push(im[i]); else if (dist[i] > 1.5 * P.d) far.push(im[i]);
+      const lo = V().percentiles(im, [1])[0], base = far.length > 200 ? V().median(far) : lo;
+      out[c] = { contrast: ring.length ? (V().median(ring) - base) / (Math.abs(base - (R.offsets[c] || 0)) * 0.1 + V().noise(im, P.w, P.h) * 2 + 1e-6) : 0, threshold: V().THRESH.li(V().histogram(im, 256)) };
+    }
+    return out;
+  }
+
+  function view(F, R, override, size) {
+    const r = analyse(F, R, override), k = Math.max(1, Math.ceil(Math.max(F.w, F.h) / size)), out = { images: {}, range: {} };
+    for (const c in F.images) { const B = V().bin(F.images[c], F.w, F.h, k); out.images[c] = B.img; out.range[c] = V().percentiles(F.images[c], [20, 99.8]); out.w = B.w; out.h = B.h; }
+    const up = (lab) => { const a = new Int32Array(out.w * out.h); for (let y = 0; y < out.h; y++) for (let x = 0; x < out.w; x++) a[y * out.w + x] = lab[Math.min(r.P.h - 1, ((y * k + k / 2) / r.P.b) | 0) * r.P.w + Math.min(r.P.w - 1, ((x * k + k / 2) / r.P.b) | 0)]; return a; };
+    return Object.assign(out, { k, nuc: up(r.S.lab), cell: up(r.cell), spots: Float32Array.from(r.spots), fullW: F.w, fullH: F.h, result: strip(r) });
+  }
+
+  async function handle(job) {
+    if (job.type === 'inspect') return inspect(job.src);
+    const F = await loadField(job.field, job.only);
+    if (job.type === 'describe') return { stats: describe(F), w: F.w, h: F.h, bits: F.bits, z: F.z };
+    if (job.type === 'tune') return tune(F, job.channel, job.diams, job.candidates);
+    if (job.type === 'body') return bodySignal(F, job.recipe);
+    if (job.type === 'spotNoise') return spotNoise(F, job.recipe, job.channel, job.sigma);
+    if (job.type === 'field') return field(F, job.recipe, job.override);
+    if (job.type === 'view') return view(F, job.recipe, job.override, job.size || 1000);
+    throw new Error('Unknown job ' + job.type);
+  }
+
+  HCI.measure = { handle, inspect, loadField, describe, tune, analyse, field, view, bodySignal, spotNoise };
+  if (typeof module !== 'undefined' && module.exports) module.exports = HCI;
+})(typeof self !== 'undefined' ? self : globalThis);

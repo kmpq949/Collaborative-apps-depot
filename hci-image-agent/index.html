@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>HCI Image Agent</title>
+<meta name="claude:search" content="A tool that analyses high-content microscopy plates. Point it at a folder, web address or S3 location of images, ask a question, and it finds cells, tunes its own segmentation, checks quality, and reports hits, dose response and a plate map. Also called a cell image analysis agent or high-content screening analyser.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Give it the location of a high-content imaging dataset and a question. It plans, segments, checks itself, and reports.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700;800&display=swap">
+<link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+<header class="ask"><div class="wrap">
+  <div class="top"><h1>HCI Image Agent</h1><small id="where">Images stay on this computer</small></div>
+  <form id="ask" autocomplete="off">
+    <div class="asks">
+      <label>Where are the images?<input id="loc" placeholder="Folder path, https:// or s3:// address" spellcheck="false"></label>
+      <label>What do you want to know?<input id="goal" placeholder="Which wells have more γH2AX foci?" maxlength="600"></label>
+      <button class="main" id="go">Analyse</button>
+    </div>
+    <div class="row">
+      <button type="button" id="pickDir">Choose folder</button><button type="button" id="pickFiles">Choose files</button><button type="button" id="demo">Run the demo plate</button>
+      <button type="button" id="stop" hidden>Stop</button>
+      <input type="file" id="dir" webkitdirectory multiple hidden><input type="file" id="files" multiple accept=".tif,.tiff,.png,.jpg,.jpeg,.xml,.csv,.tsv,.txt" hidden>
+    </div>
+    <details id="more"><summary>Controls, plate map and settings</summary>
+      <div class="opts">
+        <label>Negative control wells<input id="neg" placeholder="B02-G02"></label>
+        <label>Positive control wells<input id="pos" placeholder="B11-G11"></label>
+        <label>Channel names<input id="names" placeholder="ch1=Hoechst, ch2=γH2AX"></label>
+        <label>Nucleus or spheroid diameter, px<input id="diam" type="number" min="4" max="2000" placeholder="Found automatically"></label>
+        <label>Plate map CSV (well, compound, concentration, role)<input id="map" type="file" accept=".csv,.tsv,.txt"></label>
+        <label>Reuse a saved run (.json)<input id="recipe" type="file" accept=".json"></label>
+      </div>
+      <label class="tick"><input type="checkbox" id="pause">Show me the plan and wait before measuring the whole plate</label>
+      <label class="tick" id="modelRow" hidden><input type="checkbox" id="useModel"><span>Let <span id="modelName"></span> plan and interpret. It receives your question, channel names, treatment names and summary numbers. Images are never sent.</span></label>
+    </details>
+    <div class="msg" id="msg" role="status" hidden></div>
+  </form>
+</div></header>
+<main class="wrap">
+  <ol class="steps" id="steps"><li>Find images<li>Look at samples<li>Plan<li>Measure<li>Check<li>Conclude</ol>
+  <small id="prog" role="status">Ready</small>
+  <div class="msg" id="gate" hidden><h3>Ready to measure the whole plate</h3><p id="gateText"></p><div class="row" style="margin-top:10px"><button class="main" id="gateYes">Continue</button><button id="gateNo">Stop here</button></div></div>
+  <p class="lead" id="lead" aria-live="polite"></p><p class="soft" id="sub"></p>
+  <div class="grid">
+    <div>
+      <section id="sView" hidden>
+        <div class="row"><h2 id="vTitle">Field</h2><div class="row"><button id="prev" aria-label="Previous field">Previous</button><button id="next" aria-label="Next field">Next</button><button id="zoom">Zoom in</button></div></div>
+        <div class="view" id="view"><canvas id="cv"></canvas></div>
+        <div class="row" style="margin-top:10px"><div class="chs" id="chs"></div></div>
+        <p class="read soft" id="read">Select a cell to see its measurements.</p>
+        <div class="row"><button id="exField">Exclude this field</button><button id="exWell">Exclude this well</button></div>
+        <details id="adj"><summary>Adjust how cells are found</summary>
+          <div class="opts"><label>Diameter, px <span id="oD"></span><input type="range" id="aD" min="5" max="200"></label><label>Threshold <span id="oS"></span><input type="range" id="aS" min="0.3" max="2.5" step="0.05"></label><label>Splitting of touching cells <span id="oP"></span><input type="range" id="aP" min="0.4" max="1.6" step="0.05"></label>
+          <label>Method<select id="aM"><option value="otsu">Otsu</option><option value="li">Li</option><option value="triangle">Triangle</option><option value="local">Local contrast</option></select></label></div>
+          <div class="row"><button id="aTry">Preview here</button><button class="main" id="aAll">Apply to whole plate</button></div></details>
+      </section>
+      <section id="sDose" hidden><div class="row"><h2>Dose response</h2></div><div id="dose"></div></section>
+      <section id="sRank" hidden><div class="row"><h2 id="rankT">Every well, ranked</h2></div><svg class="chart" id="rank" height="260"></svg><div class="key" id="roles"></div></section>
+      <section id="sPca" hidden><div class="row"><h2>Wells that look alike sit together</h2></div><svg class="chart" id="pca" height="300"></svg><small id="pcaNote"></small></section>
+      <section id="sTab" hidden><div class="row"><h2>Well results</h2></div><div class="scroll"><table id="tab"></table></div></section>
+    </div>
+    <div>
+      <section id="sPlate" hidden>
+        <div class="row"><h2>Plate</h2><select id="strat" aria-label="Plate and time point" hidden></select></div>
+        <label>Readout<select id="ro"></select></label>
+        <div id="plate" style="margin-top:12px"></div>
+        <div class="key" id="key"></div>
+      </section>
+      <section id="sFind" hidden><div class="row"><h2>Findings</h2></div><ul class="finds" id="finds"></ul></section>
+      <section id="sTalk" class="talk" hidden><div class="row"><h2 id="talkT">Interpretation</h2></div><p id="narr"></p><form id="talk"><label>Ask about these results<input id="q" maxlength="600" placeholder="Is the top dose just toxic?"></label><div class="row" style="margin-top:8px"><button id="qGo">Ask</button></div></form><div id="answers" aria-live="polite"></div></section>
+      <section id="sOut" hidden><div class="row"><h2>Take it with you</h2></div><div class="row"><button class="main" data-x="report">Report</button><button data-x="wells">Wells CSV</button><button data-x="cells">Cells CSV</button><button data-x="run">Run file</button></div><small>The run file holds every setting. Load it on the next plate to analyse it the same way.</small></section>
+      <section id="sLog"><div class="row"><h2>What the agent did</h2></div><ol class="trace" id="trace"><li>Nothing yet. It logs each decision here with the evidence behind it.</li></ol></section>
+    </div>
+  </div>
+</main>
+<footer><div class="wrap">Research use only. Classical segmentation, benchmarked at F1 0.84 on 50 held-out annotated fluorescence images. Check the outlines on your own cells. <a href="https://github.com/kmpq949/Collaborative-apps-depot/tree/main/hci-image-agent">Source, methods and validation</a></div></footer>
+<div id="tip" hidden></div>
+<script src="js/tiff.js"></script><script src="js/layout.js"></script><script src="js/vision.js"></script><script src="js/measure.js"></script><script src="js/stats.js"></script><script src="js/agent.js"></script><script src="js/demo.js"></script><script src="js/sources.js"></script><script src="js/model.js"></script><script src="js/report.js"></script><script src="js/app.js"></script>
+</body>
+</html>
