@@ -17,7 +17,7 @@
       name,
       async plan(st, goals) {
         const c = st.channels.map((k) => `${k}: name "${st.label(k)}", signal/noise ${st.channelStats[k].snr.toFixed(0)}, nucleus-likeness ${st.channelStats[k].nucLike.toFixed(2)}`).join('\n');
-        return json(await send(`${RULES}\n<data>\nQuestion: ${st.input.goal || '(none)'}\nChannels:\n${c}\nBuilt-in rules read the question as: ${goals.map((g) => g.id).join(', ')}\n</data>\nReply with only JSON: {"analyses": [most important first, chosen from "spots","translocation","cellcycle","coloc","count","size","intensity","phenotype"], "segChannel": channel id holding a nuclear stain, "targetChannel": channel id of the marker the question is about or null, "rationale": "one or two plain sentences"}`));
+        return json(await send(`${RULES}\n<data>\nQuestion: ${st.input.goal || '(none)'}\nChannels:\n${c}\nBuilt-in rules read the question as: ${goals.map((g) => g.id).join(', ')}\n</data>\nReply with only JSON: {"analyses": [most important first, chosen from "membrane","spots","translocation","cellcycle","coloc","count","size","intensity","phenotype"], "segChannel": channel id holding a nuclear stain, "targetChannel": channel id of the marker the question is about or null, "rationale": "one or two plain sentences"}`));
       },
       async interpret(st) { return send(`${RULES}\n<data>\n${digest(st)}\n</data>\nWrite 90 to 130 words for the scientist: the answer to their question first, then how far to trust it, then the single most useful next experiment. Plain sentences, no headings, no markdown.`); },
       async ask(st, q) { return send(`${RULES}\n<data>\n${digest(st, 400)}\n</data>\nThe scientist asks: ${q}\nAnswer in under 120 words, plain text, citing wells and values.`); }

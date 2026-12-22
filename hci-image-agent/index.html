@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Give it the location of a high-content imaging dataset and a question. It plans, segments, checks itself, and reports.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700;800&display=swap">
-<link rel="stylesheet" href="css/styles.css?v=4">
+<link rel="stylesheet" href="css/styles.css?v=5">
 </head>
 <body>
 <header class="ask"><div class="wrap">
@@ -19,7 +19,7 @@
       <button class="main" id="go">Analyse</button>
     </div>
     <div class="row">
-      <button type="button" id="pickDir">Choose folder</button><button type="button" id="pickFiles">Choose files</button><button type="button" id="demo">Run the demo plate</button>
+      <button type="button" id="pickDir">Choose folder</button><button type="button" id="pickFiles">Choose files</button><button type="button" id="demo">Run the demo plate</button><button type="button" id="demo2">Dim membrane demo</button>
       <button type="button" id="stop" hidden>Stop</button>
       <input type="file" id="dir" webkitdirectory multiple hidden><input type="file" id="files" multiple accept=".tif,.tiff,.png,.jpg,.jpeg,.xml,.csv,.tsv,.txt" hidden>
     </div>
@@ -77,6 +77,6 @@
 </main>
 <footer><div class="wrap">Research use only. Classical segmentation, benchmarked at F1 0.84 on 50 held-out annotated fluorescence images. Check the outlines on your own cells. <a href="https://github.com/kmpq949/Collaborative-apps-depot/tree/main/hci-image-agent">Source, methods and validation</a></div></footer>
 <div id="tip" hidden></div>
-<script src="js/tiff.js"></script><script src="js/layout.js"></script><script src="js/vision.js"></script><script src="js/measure.js"></script><script src="js/stats.js"></script><script src="js/agent.js"></script><script src="js/demo.js"></script><script src="js/sources.js"></script><script src="js/model.js"></script><script src="js/report.js?v=3"></script><script src="js/app.js?v=3"></script>
+<script src="js/tiff.js?v=5"></script><script src="js/layout.js?v=5"></script><script src="js/vision.js?v=5"></script><script src="js/membrane.js?v=5"></script><script src="js/measure.js?v=5"></script><script src="js/stats.js?v=5"></script><script src="js/agent.js?v=5"></script><script src="js/demo.js?v=5"></script><script src="js/sources.js?v=5"></script><script src="js/model.js?v=5"></script><script src="js/report.js?v=5"></script><script src="js/app.js?v=5"></script>
 </body>
 </html>

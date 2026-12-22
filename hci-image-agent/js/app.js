@@ -8,7 +8,7 @@
   class Pool {
     constructor() { this.q = []; this.w = []; this.jobs = new Map(); this.n = 0; this.ok = true; const k = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 1)); try { for (let i = 0; i < k; i++) this.add(); } catch (e) { this.ok = false; } }
     add() {
-      const w = new Worker('js/worker.js'); w.job = null;
+      const w = new Worker('js/worker.js?v=5'); w.job = null;
       w.onmessage = (e) => { const j = w.job; w.job = null; w.warm = true; if (e.data.error) j.no(new Error(e.data.error)); else j.ok(e.data.result); this.next(); };
       w.onerror = (e) => { e.preventDefault(); const j = w.job; w.job = null; this.w = this.w.filter((x) => x !== w); w.terminate(); if (j) { if (w.warm) { j.no(new Error('A worker ran out of memory or crashed')); try { this.add(); } catch (x) { /* fewer workers */ } } else this.q.unshift(j); } if (!this.w.length) this.ok = false; this.next(); };
       this.w.push(w);
@@ -26,7 +26,7 @@
   function say(text, err, extra) { const m = $('msg'); m.hidden = !text; m.className = 'msg' + (err ? ' err' : ''); m.textContent = text || ''; if (extra) m.appendChild(extra); }
   const PH = ['survey', 'look', 'plan', 'measure', 'check', 'conclude'];
   function phase(p) { const i = p === 'done' ? 9 : PH.indexOf(p); [...$('steps').children].forEach((li, k) => (li.className = k === i ? 'on' : k < i ? 'did' : '')); if (p === 'done') $('prog').textContent = 'Finished'; else if (i >= 0) $('prog').textContent = ['Reading file names', 'Looking at sample fields', 'Trying ways to find cells', 'Measuring', 'Checking its own work', 'Comparing wells'][i]; }
-  function setBusy(b) { busy = b; $('go').disabled = $('demo').disabled = $('pickDir').disabled = $('pickFiles').disabled = $('aAll').disabled = b; $('stop').hidden = !b; }
+  function setBusy(b) { busy = b; $('go').disabled = $('demo').disabled = $('demo2').disabled = $('pickDir').disabled = $('pickFiles').disabled = $('aAll').disabled = b; $('stop').hidden = !b; }
   function logRow(e) { const li = document.createElement('li'), b = document.createElement('b'); b.textContent = e.text; if (e.tone === 'warn') { const t = document.createElement('span'); t.className = 'tag warn'; t.textContent = 'Check this'; li.appendChild(t); } li.appendChild(b); if (e.evidence) { const s = document.createElement('small'); s.textContent = e.evidence; li.appendChild(s); } $('trace').appendChild(li); }
 
   // ---------------------------------------------------------------- running
@@ -71,13 +71,13 @@
   addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('drop'); if (e.dataTransfer.items.length) { const p = H.sources.fromDrop(e.dataTransfer.items); p.catch(() => {}); begin(() => p, 'dropped files'); } });
   $('stop').onclick = () => { if (agent) { agent.stop(); if (agent.release) agent.release(); } };
   $('recipe').onchange = async (e) => { savedRecipe = null; const f = e.target.files[0]; if (!f) return; try { const j = JSON.parse(await f.text()), r = j.recipe; if (!r || !r.segChannel || !r.seg || !(r.diam > 0) || !Array.isArray(r.spots) || !r.offsets || !r.body) throw 0; savedRecipe = r; say('Saved settings loaded. The next run will use them unchanged.'); } catch (x) { say('That file is not a run file from this tool.', true); e.target.value = ''; } };
-  async function runDemo() {
+  async function runDemo(kind) {
     if (busy) return; setBusy(true); say(''); savedRecipe = null; $('recipe').value = ''; $('trace').textContent = ''; phase('survey');
-    const d = await H.demo.dataset((p) => ($('prog').textContent = `Drawing the synthetic demo plate, ${Math.round(100 * p)}%`));
+    const d = await H.demo[kind === 'membrane' ? 'membraneDataset' : 'dataset']((p) => ($('prog').textContent = `Drawing the synthetic demo plate, ${Math.round(100 * p)}%`));
     demo = d; $('loc').value = ''; $('goal').value = d.goal; setBusy(false);
     await start({ entries: d.entries, goal: d.goal, plateMap: d.plateMap, concUnit: d.concUnit, channelNames: d.channelNames }, 'Synthetic demo plate');
   }
-  $('demo').onclick = runDemo;
+  $('demo').onclick = () => runDemo(); $('demo2').onclick = () => runDemo('membrane');
 
   // ---------------------------------------------------------------- results
   const tipEl = $('tip');
@@ -93,7 +93,7 @@
     const s = st.summary;
     for (const x of ['sPlate', 'sFind', 'sTab', 'sOut', 'sView']) $(x).hidden = false;
     $('lead').textContent = s.findings[0] ? s.findings[0].text : 'Finished';
-    $('sub').textContent = (demo ? `Synthetic demo data. ` : '') + (s.findings[0] && s.findings[0].evidence || '') + (demo ? ` Planted truth: Compound A EC50 ${demo.ec50} µM, Compound B inactive, well F06 blurred on purpose.` : '');
+    $('sub').textContent = (demo ? `Synthetic demo data. ` : '') + (s.findings[0] && s.findings[0].evidence || '') + (demo ? ' ' + demo.note : '');
     const opts = s.readouts.map((d) => `<option value="${esc(d.id)}">${esc(d.label)}</option>`).join(''), keep = shownKeep(s); $('ro').innerHTML = opts; $('ro').value = keep;
     const strata = [...new Set(s.rows.map((g) => g.plate + '|' + g.t))]; if (!strata.includes(stratum)) stratum = strata[0];
     $('strat').hidden = strata.length < 2; $('strat').innerHTML = strata.map((k) => { const i = k.lastIndexOf('|'); return `<option value="${esc(k)}">${esc(k.slice(0, i).split('/').pop())}${st.times.length > 1 ? ', time ' + esc(k.slice(i + 1)) : ''}</option>`; }).join(''); $('strat').value = stratum;
@@ -174,18 +174,19 @@
     if (!st) return; view = null; const f = st.fields[cur], my = ++viewTicket, q = (st.qc || {})[f.key];
     $('vTitle').textContent = `${f.well}, field ${f.field}${st.times.length > 1 ? ', time ' + f.t : ''}`; $('read').textContent = 'Loading this field'; labelEx();
     const r0 = st.results && st.results.get(f.key), ov = preview || (r0 && r0.repaired && r0.repaired.seg) || undefined, R = preview && preview.diam ? Object.assign({}, st.recipe, { diam: preview.diam }) : st.recipe;
-    try { const v = await pool.run({ type: 'view', field: f, recipe: R, override: ov, size: 1100 }, () => my !== viewTicket); if (my !== viewTicket || !v) return; view = v; view.key = f.key; paint(); const g = st.summary && st.summary.rows.find((x) => x.fields.includes(f.key)); $('read').textContent = `${v.result.n} ${st.recipe.object === 'spheroid' ? 'objects' : 'cells'}${preview ? ' in this preview, score ' + Math.round(100 * v.result.q.total) : ''}. ${g && what(g).trim() ? what(g).trim() + '. ' : ''}${q && q.flags.length ? 'Flagged: ' + q.flags.join(', ') + '. ' : ''}Select a cell to see its measurements.`; }
+    try { const v = await pool.run({ type: 'view', field: f, recipe: R, override: ov, size: 1100 }, () => my !== viewTicket); if (my !== viewTicket || !v) return; view = v; view.key = f.key; paint(); const g = st.summary && st.summary.rows.find((x) => x.fields.includes(f.key)); $('read').textContent = `${v.result.n} ${st.recipe.object === 'spheroid' ? 'objects' : 'cells'}${preview ? ' in this preview, score ' + Math.round(100 * v.result.q.total) : ''}. ${g && what(g).trim() ? what(g).trim() + '. ' : ''}${q && q.flags.length ? 'Flagged: ' + q.flags.join(', ') + '. ' : ''}${st.recipe.membrane ? 'Yellow outlines have real membrane signal; red ones do not and are left out. ' : ''}Select a cell to see its measurements.`; }
     catch (e) { if (my === viewTicket) $('read').textContent = 'This field could not be shown: ' + e.message; }
   }
   function paint() {
     if (!view) return; const { w, h } = view, cv = $('cv'); cv.width = w; cv.height = h; const g = cv.getContext('2d'), im = g.createImageData(w, h), d = im.data, L = view.nuc, C = view.cell;
     const act = Object.keys(view.images).filter((c) => on[c]).map((c) => { const [lo, hi] = view.range[c]; return { a: view.images[c], lo, k: 1 / (hi - lo || 1), c: hue(c) }; });
+    const jo = view.result.cols.indexOf('mem_ok'), okc = jo >= 0 ? view.result.data[jo] : null;
     const dim = act.length > 2 ? 0.72 : act.length > 1 ? 0.85 : 1;
-    for (let p = 0; p < w * h; p++) { let r = 0, G = 0, b = 0; for (const s of act) { let v = (s.a[p] - s.lo) * s.k; v = v < 0 ? 0 : v > 1 ? 1 : v; v = Math.pow(v, 0.85) * dim; r += v * s.c[0]; G += v * s.c[1]; b += v * s.c[2]; } if (on.outlines) { const x = p % w, e = (A) => A[p] && ((x < w - 1 && A[p + 1] !== A[p]) || (p + w < w * h && A[p + w] !== A[p]) || (x > 0 && !A[p - 1]) || (p >= w && !A[p - w])); if (e(L)) r = G = b = 255; else if (st.recipe.body.channel && e(C)) { r = r * 0.4 + 110; G = G * 0.4 + 110; b = b * 0.4 + 110; } } d[4 * p] = r; d[4 * p + 1] = G; d[4 * p + 2] = b; d[4 * p + 3] = 255; }
+    for (let p = 0; p < w * h; p++) { let r = 0, G = 0, b = 0; for (const s of act) { let v = (s.a[p] - s.lo) * s.k; v = v < 0 ? 0 : v > 1 ? 1 : v; v = Math.pow(v, 0.85) * dim; r += v * s.c[0]; G += v * s.c[1]; b += v * s.c[2]; } if (on.outlines) { const x = p % w, e = (A) => A[p] && ((x < w - 1 && A[p + 1] !== A[p]) || (p + w < w * h && A[p + w] !== A[p]) || (x > 0 && !A[p - 1]) || (p >= w && !A[p - w])); if (e(L)) r = G = b = 255; else if (st.recipe.membrane && e(C)) { if (okc && !okc[C[p] - 1]) { r = 255; G = 90; b = 60; } else { r = 255; G = 225; b = 90; } } else if (st.recipe.body.channel && e(C)) { r = r * 0.4 + 110; G = G * 0.4 + 110; b = b * 0.4 + 110; } } d[4 * p] = r; d[4 * p + 1] = G; d[4 * p + 2] = b; d[4 * p + 3] = 255; }
     g.putImageData(im, 0, 0);
     if (on.spots && view.spots.length) { g.strokeStyle = '#ffe94a'; g.lineWidth = Math.max(1, w / 900); for (let i = 0; i < view.spots.length; i += 2) { g.beginPath(); g.arc((view.spots[i] + 0.5) / view.k, (view.spots[i + 1] + 0.5) / view.k, Math.max(3, w / 200), 0, 7); g.stroke(); } }
   }
-  $('cv').onclick = (e) => { if (!view) return; const b = $('cv').getBoundingClientRect(), x = Math.floor(((e.clientX - b.left) / b.width) * view.w), y = Math.floor(((e.clientY - b.top) / b.height) * view.h), l = view.cell[y * view.w + x], r = view.result; if (!l) { $('read').textContent = 'No cell there.'; return; } const want = r.cols.map((c, i) => [c, r.data[i][l - 1]]).filter(([c]) => (c !== 'cell_area' || st.recipe.body.channel) && /nuc_area|cell_area|cell_mean|spots$|nc_ratio/.test(c)); $('read').textContent = `Cell ${l}${r.data[r.cols.indexOf('edge')][l - 1] ? ' (touches the border, left out of averages)' : ''}. ` + want.map(([c, v]) => `${H.report.colName(st, c).replace(/_/g, ' ')} ${sig(v)}`).join(', ') + '.'; };
+  $('cv').onclick = (e) => { if (!view) return; const b = $('cv').getBoundingClientRect(), x = Math.floor(((e.clientX - b.left) / b.width) * view.w), y = Math.floor(((e.clientY - b.top) / b.height) * view.h), l = view.cell[y * view.w + x], r = view.result; if (!l) { $('read').textContent = 'No cell there.'; return; } const want = r.cols.map((c, i) => [c, r.data[i][l - 1]]).filter(([c]) => (c !== 'cell_area' || st.recipe.body.channel || st.recipe.membrane) && (st.recipe.membrane ? new RegExp('nuc_area|cell_area|mem_support|spots$|^(?!' + st.recipe.segChannel + '\\|).*mem_(mean|excess)$') : /nuc_area|cell_area|cell_mean|spots$|nc_ratio/).test(c)); $('read').textContent = `Cell ${l}${r.data[r.cols.indexOf('edge')][l - 1] ? ' (touches the border, left out of averages)' : ''}. ` + want.map(([c, v]) => `${H.report.colName(st, c).replace('mem_support', 'share of outline with signal').replace('mem_mean', 'at membrane').replace('mem_excess', 'membrane minus cytoplasm').replace('nuc_', 'nucleus ').replace(/_/g, ' ')} ${sig(v)}`).join(', ') + '.'; };
   const step = (d) => { if (!st) return; cur = (cur + d + st.fields.length) % st.fields.length; preview = null; show(); if (st.summary) drawPlate(); };
   $('prev').onclick = () => step(-1); $('next').onclick = () => step(1);
   $('zoom').onclick = () => { const z = $('cv').style.width === '300%' ? 1 : $('cv').style.width === '200%' ? 3 : 2; $('cv').style.width = z * 100 + '%'; $('view').style.maxHeight = z > 1 ? '640px' : ''; $('zoom').textContent = z === 3 ? 'Zoom out' : 'Zoom in'; };

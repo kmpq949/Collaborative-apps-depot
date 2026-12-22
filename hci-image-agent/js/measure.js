@@ -104,8 +104,14 @@
   }
 
   /** Cell territory around each nucleus. Returns labels on the binned grid. */
-  function growCells(F, R, P, S) {
+  function growCells(F, R, P, S, sh) {
     const w = P.w, h = P.h, n = w * h, fg = new Uint8Array(n);
+    if (R.membrane && F.images[R.membrane.channel]) {
+      const im = V().bin(F.images[R.membrane.channel], F.w, F.h, P.b).img, m = HCI.membrane.segment(im, S, w, h, P.d, V().noise(im, w, h), sh, R.membrane.reach * P.d), c = m.cell, inner = new Uint8Array(n);
+      for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const p = y * w + x; inner[p] = c[p] && c[p - 1] === c[p] && c[p + 1] === c[p] && c[p - w] === c[p] && c[p + w] === c[p] ? 1 : 0; }
+      for (let i = 0; i < n; i++) fg[i] = S.lab[i] ? 0 : 1;
+      return { cell: c, dist: V().edt(fg, w, h), rim: V().edt(inner, w, h), loops: m.loops };
+    }
     for (let i = 0; i < n; i++) fg[i] = S.lab[i] ? 0 : 1;
     const dist = V().edt(fg, w, h), reach = R.body.reach * P.d, mask = new Uint8Array(n), m = new Float32Array(n), cell = Int32Array.from(S.lab);
     let body = null, t = -Infinity;
@@ -120,26 +126,28 @@
 
   function analyse(F, R, override) {
     const { P, S, q, sp } = segmentField(F, R, override), w = P.w, h = P.h, b = P.b, n = S.n, sh = V().shapes(S.lab, w, h, n);
-    const { cell, dist } = growCells(F, R, P, S), chans = Object.keys(F.images), cols = ['x', 'y', 'nuc_area', 'nuc_solidity', 'nuc_ecc', 'nuc_form', 'cell_area', 'edge'], data = [];
+    const { cell, dist, rim, loops } = growCells(F, R, P, S, sh), chans = Object.keys(F.images), cols = ['x', 'y', 'nuc_area', 'nuc_solidity', 'nuc_ecc', 'nuc_form', 'cell_area', 'edge'], data = [];
     const add = (name, arr) => { cols.push(name); data.push(arr); };
     const A = (f) => { const a = new Float32Array(n); for (let l = 1; l <= n; l++) a[l - 1] = f(l); return a; };
     const ca = new Float64Array(n + 1);
     for (let i = 0; i < cell.length; i++) ca[cell[i]]++;
     data.push(A((l) => (sh.x[l] + 0.5) * b), A((l) => (sh.y[l] + 0.5) * b), A((l) => sh.area[l] * b * b), A((l) => sh.solidity[l]), A((l) => sh.ecc[l]),
       A((l) => Math.min(1, (4 * Math.PI * sh.area[l]) / (sh.perim[l] ** 2 || 1))), A((l) => ca[l] * b * b), A((l) => sh.edge[l]));
+    if (loops) { add('mem_ok', A((l) => (loops[l - 1].ok ? 1 : 0))); add('mem_support', A((l) => loops[l - 1].support)); add('mem_snr', A((l) => loops[l - 1].mean)); }
     const small = {}, sat = {};
     for (const c of chans) {
       const off = R.offsets[c] || 0, im = V().bin(F.images[c], F.w, F.h, b).img;
       for (let i = 0; i < im.length; i++) im[i] -= off;
       small[c] = im;
-      const ns = new Float64Array(n + 1), n2 = new Float64Array(n + 1), rs = new Float64Array(n + 1), rn = new Float64Array(n + 1), tx = new Float64Array(n + 1), cs = new Float64Array(n + 1);
+      const ns = new Float64Array(n + 1), n2 = new Float64Array(n + 1), rs = new Float64Array(n + 1), rn = new Float64Array(n + 1), tx = new Float64Array(n + 1), cs = new Float64Array(n + 1), ms = new Float64Array(n + 1), mn = new Float64Array(n + 1);
       const fine = V().gauss(im, w, h, 0.8), wide = V().gauss(im, w, h, 2.5);
       for (let i = 0; i < im.length; i++) {
         const l = cell[i]; if (!l) continue;
         const v = im[i], dd = fine[i] - wide[i];
         cs[l] += v; tx[l] += dd * dd;
         if (S.lab[i]) { ns[l] += v; n2[l] += v * v; }
-        else if (dist[i] > 1.01) { rs[l] += v; rn[l]++; } // leave a one-pixel gap so nuclear signal does not leak into the ring
+        if (rim && rim[i] <= 1.5) { ms[l] += v; mn[l]++; }
+        else if (!S.lab[i] && dist[i] > 1.01 && (!rim || rim[i] > 2.5)) { rs[l] += v; rn[l]++; } // leave a one-pixel gap so nuclear signal does not leak into the ring
       }
       add(c + '|nuc_mean', A((l) => ns[l] / sh.area[l]));
       add(c + '|nuc_total', A((l) => (ns[l] * b * b)));
@@ -147,6 +155,7 @@
       add(c + '|cyto_mean', A((l) => (rn[l] > 3 ? rs[l] / rn[l] : NaN)));
       add(c + '|cell_mean', A((l) => cs[l] / ca[l]));
       add(c + '|nc_ratio', A((l) => { const r = rn[l] > 3 ? rs[l] / rn[l] : NaN; return r > 2 * (R.noise[c] || 0) / b ? ns[l] / sh.area[l] / r : NaN; }));
+      if (rim) { add(c + '|mem_mean', A((l) => (mn[l] ? ms[l] / mn[l] : NaN))); add(c + '|mem_excess', A((l) => (mn[l] && rn[l] > 3 ? ms[l] / mn[l] - rs[l] / rn[l] : NaN))); add(c + '|mem_ratio', A((l) => { const r = rn[l] > 3 ? rs[l] / rn[l] : NaN; return r > 2 * (R.noise[c] || 0) / b ? ms[l] / mn[l] / r : NaN; })); }
       add(c + '|texture', A((l) => { const m = cs[l] / ca[l]; return m > 0 ? Math.sqrt(tx[l] / ca[l]) / m : NaN; }));
       const cap = F.max; let k = 0;
       if (cap) for (let i = 0; i < F.images[c].length; i += 3) { const v = F.images[c][i]; if (v === cap || v === 4095 || v === 16383) k++; }
@@ -214,6 +223,13 @@
     return out;
   }
 
+  /** How well does each channel support closed membrane loops? */
+  function membraneProbe(F, R, channels) {
+    const { P, S } = segmentField(F, R), sh = V().shapes(S.lab, P.w, P.h, S.n), out = {};
+    for (const c of channels) { const im = V().bin(F.images[c], F.w, F.h, P.b).img, m = HCI.membrane.segment(im, S, P.w, P.h, P.d, V().noise(im, P.w, P.h), sh, 3 * P.d); out[c] = { traced: S.n ? m.loops.filter((l) => l.ok).length / S.n : 0, snr: V().median(m.loops.map((l) => l.mean)) }; }
+    return out;
+  }
+
   function view(F, R, override, size) {
     const r = analyse(F, R, override), k = Math.max(1, Math.ceil(Math.max(F.w, F.h) / size)), out = { images: {}, range: {} };
     for (const c in F.images) { const B = V().bin(F.images[c], F.w, F.h, k); out.images[c] = B.img; out.range[c] = V().percentiles(F.images[c], [20, 99.8]); out.w = B.w; out.h = B.h; }
@@ -229,6 +245,7 @@
     if (job.type === 'body') return bodySignal(F, job.recipe);
     if (job.type === 'spotNoise') return spotNoise(F, job.recipe, job.channel, job.sigma);
     if (job.type === 'field') return field(F, job.recipe, job.override);
+    if (job.type === 'membrane') return membraneProbe(F, job.recipe, job.channels);
     if (job.type === 'view') return view(F, job.recipe, job.override, job.size || 1000);
     throw new Error('Unknown job ' + job.type);
   }

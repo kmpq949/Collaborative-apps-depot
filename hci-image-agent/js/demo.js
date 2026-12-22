@@ -72,8 +72,33 @@
       plateMap[o.well] = { role: o.role, compound: o.compound, conc: o.conc };
       if (i % 4 === 3) { if (onProgress) onProgress((i + 1) / D.length); await new Promise((r) => setTimeout(r)); }
     }
-    return { entries, truth, plateMap, concUnit: 'µM', channelNames: { ch1: 'Hoechst', ch2: 'γH2AX', ch3: 'Tubulin' }, goal: 'Which wells show DNA damage (γH2AX foci), and at what dose?', ec50: EC50 };
+    return { entries, truth, plateMap, concUnit: 'µM', channelNames: { ch1: 'Hoechst', ch2: 'γH2AX', ch3: 'Tubulin' }, goal: 'Which wells show DNA damage (γH2AX foci), and at what dose?', ec50: EC50, note: `Planted truth: Compound A EC50 ${EC50} µM, Compound B inactive, well F06 blurred on purpose.` };
   }
-  HCI.demo = { dataset, field, design, encode, rng };
+  /** Dim, broken membrane stain (signal about twice the noise) plus a receptor that leaves the membrane with dose. */
+  function membraneField(o, seed) {
+    const R = rng(seed), n = W * W, cells = [], lab = new Int32Array(n), dna = new Float32Array(n), line = new Float32Array(n), rec = new Float32Array(n), full = new Float32Array(n);
+    if (!NOISE) { const g = rng(99); NOISE = Float32Array.from({ length: 1 << 17 }, () => g.n()); }
+    for (let k = 0; k < 9000 && cells.length < 44; k++) { const x = 30 + R() * (W - 60), y = 30 + R() * (W - 60); if (cells.every((c) => Math.hypot(c.x - x, c.y - y) > 46)) cells.push({ x, y, R: 25 * (1 + 0.1 * R.n()), h: [2, 3, 4].map((m) => [(0.24 / m) * R.n(), R() * 6.28, m]), nx: 3 * R.n(), ny: 3 * R.n(), gap: R() * 6.28 }); }
+    const best = new Float32Array(n).fill(1);
+    cells.forEach((c, i) => { for (let y = Math.max(0, (c.y - 60) | 0); y < Math.min(W, c.y + 60); y++) for (let x = Math.max(0, (c.x - 60) | 0); x < Math.min(W, c.x + 60); x++) { const dx = x - c.x, dy = y - c.y, t = Math.atan2(dy, dx), q = Math.hypot(dx, dy) / (c.R * (1 + c.h.reduce((s, [a, p, m]) => s + a * Math.cos(m * t + p), 0))), p = y * W + x; if (q < best[p]) { best[p] = q; lab[p] = i + 1; } const r = Math.hypot(dx - c.nx, (dy - c.ny) * 1.15); if (r < 20) dna[p] = Math.max(dna[p], 2000 / (1 + Math.exp((r - 11) * 1.6))); } });
+    for (let y = 1; y < W - 1; y++) for (let x = 1; x < W - 1; x++) { const p = y * W + x, l = lab[p]; if (l && (lab[p - 1] !== l || lab[p + 1] !== l || lab[p - W] !== l || lab[p + W] !== l)) { full[p] = 1; const c = cells[l - 1]; if ((Math.atan2(y - c.y, x - c.x) - c.gap + 12.57) % 6.283 > 0.9) line[p] = 1; } }
+    const g = (a, s) => HCI.vision.gauss(a, W, W, s), m = g(line, 1.1), f = g(full, 1.1), hz = g(Float32Array.from(lab, (v) => (v ? 1 : 0)), 4), top = HCI.vision.percentiles(f, [99.5])[0] || 1;
+    let q = (R() * 1e6) | 0; const out = [dna, line, rec];
+    for (let i = 0; i < n; i++) { const e = () => NOISE[(q++ + ((i / W) | 0) * 7919) & 131071]; dna[i] = Math.round(100 + dna[i] + 25 * e()); line[i] = Math.round(120 + (o.stain === false ? 0 : 50 * Math.min(1.2, m[i] / top)) + 14 * hz[i] + 25 * e()); rec[i] = Math.round(120 + 600 * (1 - 0.8 * o.inside) * Math.min(1.2, f[i] / top) + (60 + 260 * o.inside) * hz[i] + 25 * e()); }
+    return { images: out, lab, truth: { cells: cells.length } };
+  }
+  async function membraneDataset(onProgress) {
+    const entries = [], plateMap = {}, truth = {}, ec50 = 0.2, D = [];
+    for (let r = 2; r <= 4; r++) for (let c = 2; c <= 11; c++) { const x = DOSES[c - 3]; D.push({ r, c, role: c === 2 ? 'neg' : c === 11 ? 'pos' : 'sample', compound: c === 2 ? 'DMSO' : c === 11 ? 'Reference antibody' : 'Antibody X', conc: c > 2 && c < 11 ? x : null, inside: c === 2 ? 0 : c === 11 ? 1 : x / (x + ec50) }); }
+    for (const c of [2, 3]) D.push({ r: 6, c, role: 'sample', compound: 'No membrane stain', conc: null, inside: 0, stain: false });
+    for (let i = 0; i < D.length; i++) {
+      const o = D[i], w = HCI.layout.well(o.r, o.c), f = membraneField(o, 5000 + i * 13); truth[w] = f.truth; plateMap[w] = { role: o.role, compound: o.compound, conc: o.conc };
+      f.images.forEach((im, k) => entries.push({ path: `Synthetic membrane plate/Images/r${String(o.r).padStart(2, '0')}c${String(o.c).padStart(2, '0')}f01p01-ch${k + 1}sk1fk1fl1.tiff`, data: encode(im, W, W) }));
+      if (i % 3 === 2) { if (onProgress) onProgress((i + 1) / D.length); await new Promise((r) => setTimeout(r)); }
+    }
+    return { entries, truth, plateMap, concUnit: 'nM', channelNames: { ch1: 'Hoechst', ch2: 'CellBrite', ch3: 'HER2' }, goal: 'Does the antibody move HER2 off the membrane, and at what dose?', ec50, note: `Planted truth: EC50 ${ec50} nM; wells F02 and F03 have no membrane stain, to show that the tool refuses to trust them.` };
+  }
+
+  HCI.demo = { dataset, membraneDataset, membraneField, field, design, encode, rng };
   if (typeof module !== 'undefined' && module.exports) module.exports = HCI;
 })(typeof self !== 'undefined' ? self : globalThis);

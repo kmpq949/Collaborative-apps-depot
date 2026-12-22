@@ -5,8 +5,10 @@
   const VERSION = '1.0.0';
   const NUC = /hoechst|dapi|draq|nuc|h2b|syto|dna\b|to-?pro|\bpi\b/i;
   const BODY = /cell\s?mask|tubulin|actin|phalloidin|wga|membrane|cytoplasm|cytosol|tracker|concanavalin|cona|\ber\b|calnexin|vimentin|keratin|ck\d|gapdh|celltrace|cfse/i;
+  const MEMB = /cell\s?brite|\bwga\b|membrane|mem\s?(glow|brite)|cadherin|atp1a1|na.?k.?atpase/i;
   const GRAY = /bright\s?field|^bf$|phase|dpc|\bdic\b|transmitted/i;
   const GOALS = [
+    ['membrane', /membran|cell ?brite|\bwga\b|cell (outline|border|boundar)|contour|closed.?loop|internali[sz]|surface/i, 'Membrane signal'],
     ['spots', /foci|focus\b|punct|spots?\b|granul|h2ax|53bp1|rad51|lc3|vesic|speckle|droplet|\bpla\b|lysosom|endosom/i, 'Spots per cell'],
     ['translocation', /transloc|nuclear (import|entry|local|accum)|nf-?.?b|foxo|n\/?c ratio|nuc\w* ?(to|\/) ?cyto/i, 'Nuclear to cytoplasmic ratio'],
     ['cellcycle', /cell.?cycle|\bg1\b|\bg2|s.phase|dna content|\bedu\b|mitotic/i, 'DNA-content cell cycle'],
@@ -22,6 +24,8 @@
   function parseGoal(goal) {
     const hits = GOALS.map(([id, re, label]) => { const m = re.exec(goal || ''); return m ? { id, label, at: m.index } : null; }).filter(Boolean).sort((a, b) => a.at - b.at);
     // "How many foci" is a question about foci, not about cells
+    const at = hits.findIndex((h) => h.id === 'membrane');
+    if (at > 0 && /internali[sz]|surface|membran/i.test(goal)) hits.unshift(...hits.splice(at, 1));
     const sp = hits.find((h) => h.id === 'spots');
     if (sp && hits[0].id === 'count') hits.unshift(...hits.splice(hits.indexOf(sp), 1));
     return hits.length ? hits : [{ id: 'phenotype', label: 'Overall phenotype', at: 0 }];
@@ -111,7 +115,7 @@
       let goals = parseGoal(st.input.goal), R;
       if (input.recipe) {
         R = JSON.parse(JSON.stringify(input.recipe));
-        const missing = [R.segChannel, R.body.channel, ...R.spots.map((s) => s.channel)].filter((c) => c && !channels.includes(c));
+        const missing = [R.segChannel, R.body.channel, R.membrane && R.membrane.channel, ...R.spots.map((s) => s.channel)].filter((c) => c && !channels.includes(c));
         if (missing.length) throw new Error('The recipe expects channel ' + missing.join(', ') + ', which this dataset does not have.');
         R.locked = true;
         this.log('plan', 'Using the saved recipe unchanged, so results are comparable with the earlier run.', `Nuclei from ${label(R.segChannel)}, ${f1(R.diam, 0)} px, ${R.seg.method}.`);
@@ -198,7 +202,18 @@
       const R = { version: VERSION, object, segChannel: seg, diam: best.diam, seg: { method: best.method, smooth: best.smooth, split: best.split, sens: best.sens }, score: best.score, repairBelow: Math.max(0.3, best.score - 0.2),
         offsets: Object.fromEntries(C.map((c) => [c, ch[c].offset])), noise: Object.fromEntries(C.map((c) => [c, ch[c].noise])), body: { channel: null, threshold: 0, reach: object === 'spheroid' ? 0.15 : 0.6 }, spots: [], coloc: false, analyses: goals.map((g) => g.id), names: st.names, tried: table.map((r) => ({ diam: r.diam, method: r.method, smooth: r.smooth, split: r.split, sens: r.sens, score: r.score })) };
 
-      const others = usable.filter((c) => c !== seg), goalText = st.input.goal.toLowerCase();
+      let others = usable.filter((c) => c !== seg); const goalText = st.input.goal.toLowerCase();
+      R.membrane = null;
+      const wantMem = R.analyses.includes('membrane'), byDye = others.find((c) => MEMB.test(label(c)));
+      if (object !== 'spheroid' && others.length && (wantMem || byDye)) {
+        const cand = byDye ? [byDye] : others, pr = await Promise.all(sample.map((f) => this.pool.run({ type: 'membrane', field: f, recipe: R, channels: cand })));
+        this.check();
+        const rk = cand.map((c) => ({ c, t: S.median(pr.map((p) => p[c].traced)), q: S.median(pr.map((p) => p[c].snr)) })).sort((a, b) => b.t - a.t || b.q - a.q), top = rk[0];
+        R.membrane = { channel: top.c, reach: 3 };
+        this.log('plan', `Cell outlines are traced as closed loops along ${label(top.c)}, one per nucleus.`, `${byDye ? 'Its name is a membrane stain.' : 'No channel is named as a membrane stain, so I took the one with the clearest outlines. Name it in settings to change this.'} ${f1(100 * top.t, 0)}% of sample cells have real membrane signal under most of their loop, measured against what the tracer finds in pure noise.`);
+        if (top.t < 0.5) this.log('plan', `${label(top.c)} is too dim here to trust most outlines.`, 'Loops without enough signal are drawn but left out of membrane and cell-area results. Longer exposure, 2x2 binning or frame averaging would help most.', 'warn');
+      } else if (wantMem) { this.log('plan', 'A membrane question needs a membrane channel besides the nuclear one.', null, 'warn'); R.analyses = R.analyses.filter((g) => g !== 'membrane'); }
+      if (R.membrane) others = others.filter((c) => c !== R.membrane.channel);
       const norm = (s) => s.toLowerCase().replace(/γ/g, 'g').replace(/[^a-z0-9]/g, '');
       const named = others.filter((c) => { const n = norm(label(c)); return n.length > 2 && norm(goalText).includes(n); });
       if (extra && extra.targetChannel && others.includes(extra.targetChannel)) named.unshift(extra.targetChannel);
@@ -207,8 +222,8 @@
         this.check();
         const con = others.map((c) => ({ c, v: S.median(bs.map((b) => b[c].contrast)), t: S.median(bs.map((b) => b[c].threshold)) })).sort((a, b) => b.v - a.v);
         const byName = con.find((x) => BODY.test(label(x.c)) && x.v > 1), pick = byName || (con[0].v > 3 ? con[0] : null);
-        if (pick && object !== 'spheroid') { R.body.channel = pick.c; R.body.threshold = pick.t; R.body.reach = 1.2; }
-        this.log('plan', R.body.channel ? `Cell outlines come from ${label(R.body.channel)}, spreading out from each nucleus.` : 'No clear cell-body stain, so cytoplasm is a ring around each nucleus.', con.map((x) => `${label(x.c)}: signal around nuclei ${f1(x.v)}`).join('\n') + (R.body.channel ? '' : '\nCell area is not meaningful with a ring.'));
+        if (pick && !R.membrane && object !== 'spheroid') { R.body.channel = pick.c; R.body.threshold = pick.t; R.body.reach = 1.2; }
+        if (!R.membrane) this.log('plan', R.body.channel ? `Cell outlines come from ${label(R.body.channel)}, spreading out from each nucleus.` : 'No clear cell-body stain, so cytoplasm is a ring around each nucleus.', con.map((x) => `${label(x.c)}: signal around nuclei ${f1(x.v)}`).join('\n') + (R.body.channel ? '' : '\nCell area is not meaningful with a ring.'));
         const free = others.filter((c) => c !== R.body.channel), target = named[0] || (free.length ? free.sort((a, b) => ch[b].snr - ch[a].snr)[0] : others[0]);
         R.target = target;
         if (R.analyses.includes('spots')) {
@@ -222,8 +237,9 @@
         R.coloc = R.analyses.includes('coloc') || (R.analyses.includes('phenotype') && others.length > 1 && others.length <= 3);
         if (R.analyses.includes('coloc') && others.length < 2) { this.log('plan', 'Colocalization needs two non-nuclear channels; only one is present.', null, 'warn'); R.analyses = R.analyses.filter((g) => g !== 'coloc'); }
       } else {
+        if (R.membrane) R.target = null;
         const drop = R.analyses.filter((g) => ['spots', 'intensity', 'translocation', 'coloc'].includes(g));
-        if (drop.length) this.log('plan', 'Only a nuclear channel is present, so I can report number, shape and DNA content, not a second marker.', null, 'warn');
+        if (drop.length) this.log('plan', R.membrane ? 'Only nuclear and membrane channels are present, so there is no further marker to measure.' : 'Only a nuclear channel is present, so I can report number, shape and DNA content, not a second marker.', null, 'warn');
         R.analyses = R.analyses.filter((g) => !drop.includes(g));
       }
       if (!R.analyses.length) R.analyses = ['count', 'phenotype'];
@@ -262,7 +278,8 @@
       if (!st.excluded[f.key] && !st.excluded[f.well] && !(st.qc[f.key] || {}).fail) g.used.push(r);
     }
     const rows = [...groups.values()], cols = (rows.find((r) => r.used.length) || { used: [{ cols: [] }] }).used[0].cols, ix = (n) => cols.indexOf(n), iEdge = ix('edge');
-    const pull = (g, name) => { const j = ix(name), out = []; if (j < 0) return out; for (const r of g.used) for (let i = 0; i < r.n; i++) if (!r.data[iEdge][i]) out.push(r.data[j][i]); return out; };
+    const iOk = ix('mem_ok'), needsLoop = (n) => iOk >= 0 && /cell_area|cell_mean|cyto_mean|nc_ratio|mem_mean|mem_excess|mem_ratio|texture|pearson/.test(n); // unsupported outlines never reach the averages
+    const pull = (g, name) => { const j = ix(name), out = []; if (j < 0) return out; const lp = needsLoop(name); for (const r of g.used) for (let i = 0; i < r.n; i++) if (!r.data[iEdge][i] && (!lp || r.data[iOk][i])) out.push(r.data[j][i]); return out; };
     const neg = rows.filter((r) => r.info.role === 'neg' && r.used.length), pos = rows.filter((r) => r.info.role === 'pos' && r.used.length);
     const D = [];
     const def = (id, lab, unit, fn, big) => D.push({ id, label: lab, unit, fn, higher: big });
@@ -271,11 +288,13 @@
     const px = st.pixelSize, area = px ? px * px : 1, au = px ? 'µm²' : 'px';
     def('nuc_area', (R.object === 'spheroid' ? 'Spheroid' : 'Nuclear') + ' area', au, (g) => S.median(pull(g, 'nuc_area')) * area);
     def('nuc_form', 'Roundness', '', (g) => S.median(pull(g, 'nuc_form')));
-    if (R.body.channel) def('cell_area', 'Cell area', au, (g) => S.median(pull(g, 'cell_area')) * area);
+    if (R.body.channel || R.membrane) def('cell_area', 'Cell area', au, (g) => S.median(pull(g, 'cell_area')) * area);
+    if (R.membrane) { const m = R.membrane.channel; def('mem_traced', 'Cells with a supported membrane outline', '%', (g) => { const v = pull(g, 'mem_ok'); return v.length ? 100 * S.mean(v) : NaN; }); def(m + '|mem_mean', label(m) + ' at membrane', '', (g) => S.median(pull(g, m + '|mem_mean'))); def(m + '|mem_excess', label(m) + ' membrane minus cytoplasm', '', (g) => S.median(pull(g, m + '|mem_excess'))); }
     def(seg + '|nuc_total', label(seg) + ' total per nucleus', '', (g) => S.median(pull(g, seg + '|nuc_total')));
     def(seg + '|nuc_cv', label(seg) + ' unevenness', '', (g) => S.median(pull(g, seg + '|nuc_cv')));
     for (const c of st.channels) {
-      if (c === seg || st.channelStats[c].gray) continue;
+      if (c === seg || st.channelStats[c].gray || (R.membrane && c === R.membrane.channel)) continue;
+      if (R.membrane) { def(c + '|mem_mean', label(c) + ' at membrane', '', (g) => S.median(pull(g, c + '|mem_mean'))); def(c + '|mem_excess', label(c) + ' membrane minus cytoplasm', '', (g) => S.median(pull(g, c + '|mem_excess'))); def(c + '|mem_ratio', label(c) + ' membrane/cytoplasm', '', (g) => S.median(pull(g, c + '|mem_ratio'))); }
       def(c + '|nuc_mean', label(c) + ' in nucleus', '', (g) => S.median(pull(g, c + '|nuc_mean')));
       def(c + '|cell_mean', label(c) + ' in cell', '', (g) => S.median(pull(g, c + '|cell_mean')));
       def(c + '|nc_ratio', label(c) + ' nucleus/cytoplasm', '', (g) => S.median(pull(g, c + '|nc_ratio')));
@@ -308,11 +327,11 @@
     }
     for (const d of D) d.zprime = S.zPrime(pos.map((g) => g.v[d.id]), neg.map((g) => g.v[d.id]));
 
-    const T = R.target, byGoal = { spots: T && T + '|spots', translocation: T && T + '|nc_ratio', cellcycle: 'cc_G2M', coloc: (D.find((d) => /pearson$/.test(d.id)) || {}).id, count: 'count', size: 'nuc_area', intensity: T && T + '|cell_mean', phenotype: '_distance' };
+    const T = R.target, byGoal = { membrane: R.membrane && (T || R.membrane.channel) + '|mem_excess', spots: T && T + '|spots', translocation: T && T + '|nc_ratio', cellcycle: 'cc_G2M', coloc: (D.find((d) => /pearson$/.test(d.id)) || {}).id, count: 'count', size: R.membrane && /cell (size|area)/i.test(st.input.goal) ? 'cell_area' : 'nuc_area', intensity: T && T + '|cell_mean', phenotype: '_distance' };
 
     // Phenotypic distance over non-redundant readouts
     const live = rows.filter((g) => g.used.length && g.cells > 0), feats = [];
-    for (const d of D) { if (/positive$|spotpos$/.test(d.id)) continue; const v = live.map((g) => g.z[d.id]); if (v.filter(Number.isFinite).length < 0.7 * v.length || S.sd(v) < 1e-6) continue; if (!feats.some((k) => Math.abs(S.corr(live.map((g) => g.z[k]), v)) > 0.95)) feats.push(d.id); }
+    for (const d of D) { if (/positive$|spotpos$|^mem_traced$/.test(d.id)) continue; const v = live.map((g) => g.z[d.id]); if (v.filter(Number.isFinite).length < 0.7 * v.length || S.sd(v) < 1e-6) continue; if (!feats.some((k) => Math.abs(S.corr(live.map((g) => g.z[k]), v)) > 0.95)) feats.push(d.id); }
     for (const g of rows) { const v = feats.map((k) => g.z[k]).filter(Number.isFinite).map((z) => Math.max(-20, Math.min(20, z))); g.v._distance = v.length && g.cells ? Math.sqrt(v.reduce((s, z) => s + z * z, 0) / v.length) : NaN; }
     for (const gs of strata.values()) { const ng = gs.filter((g) => g.info.role === 'neg' && g.used.length), ref = (ng.length >= 3 ? ng : gs).map((g) => g.v._distance), m = S.median(ref), n = ref.length, s = Math.max(S.mad(ref) || 0, n < 20 ? (S.sd(ref) || 0) * (1 + 1.6 / Math.max(1, n - 1)) : 0, 0.15); gs.forEach((g) => (g.z._distance = gs.length >= 3 ? (g.v._distance - m) / s : NaN)); }
     D.unshift({ id: '_distance', label: 'Overall phenotype shift', unit: '', zprime: S.zPrime(pos.map((g) => g.v._distance), neg.map((g) => g.v._distance)) });
@@ -344,6 +363,11 @@
     for (const sp of R.spots) {
       const id = sp.channel + '|spots', room = (S.median(rows.map((g) => S.median(pull(g, sp.where === 'cell' ? 'cell_area' : 'nuc_area')))) || 0) / (Math.PI * (2.5 * sp.sigma) ** 2), full = rows.filter((g) => g.v[id] > 0.35 * room);
       if (full.length) F(`Spots are crowded in ${plural(full.length, 'well')}, so counts there are probably too low.`, `More than ${f1(0.35 * room, 0)} spots per ${sp.where} starts to merge at this resolution. That can also pull an EC50 to a lower dose. A higher-magnification image would resolve them.`, 'warn');
+    }
+    if (R.membrane) {
+      const v = rows.filter((g) => g.used.length && g.cells), all = S.median(v.map((g) => g.v.mem_traced)), poor = v.filter((g) => g.v.mem_traced < 50);
+      F(`${f1(all, 0)}% of cells in a typical well have a supported ${label(R.membrane.channel)} outline.`, 'Only these cells count toward membrane, cytoplasm and cell-area results. Support is judged against loops traced in pure noise.', all < 50 ? 'warn' : 'info');
+      if (poor.length) F(`Membrane signal is too weak in ${plural(poor.length, 'well')}: fewer than half the cells could be outlined.`, poor.slice(0, 8).map((g) => `${nm(g)} (${f1(g.v.mem_traced, 0)}%)`).join(', ') + '. Treat their membrane values with caution.', 'warn');
     }
     const few = rows.filter((g) => g.used.length && g.cells < 30 && R.object !== 'spheroid');
     if (few.length) F(`${plural(few.length, 'well')} with fewer than 30 cells; averages there are noisy.`, few.slice(0, 8).map((g) => `${nm(g)} (${g.cells})`).join(', '), 'warn');

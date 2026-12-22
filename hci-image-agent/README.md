@@ -39,7 +39,7 @@ Every decision is logged with its reason. You can pause before the full run, adj
 
 ### Questions it understands
 
-Cell number, nucleus or spheroid size, foci and other spots, nuclear translocation, marker intensity, DNA-content cell cycle, colocalization, and overall phenotype. If the question names none of these it measures overall phenotype.
+Cell number, membrane signal and internalization, nucleus or spheroid size, foci and other spots, nuclear translocation, marker intensity, DNA-content cell cycle, colocalization, and overall phenotype. If the question names none of these it measures overall phenotype.
 
 ### Is it AI?
 
@@ -49,6 +49,7 @@ By default the planner is a transparent rules engine with a self-scoring search.
 
 - **Segmentation:** tile background, Gaussian smoothing, Otsu, Li, triangle or local-contrast threshold, exact distance transform, seeded watershed. Self-score combines solidity, size consistency, edge alignment, contrast and coverage.
 - **Cells:** watershed outward from nuclei within the body stain, or a ring when there is none.
+- **Membranes:** when a membrane stain is present (CellBrite, WGA, cadherin and similar, by channel name) or the question is about membranes, each nucleus is given one closed loop. The image is unwrapped around the nucleus, averaged along the membrane direction, and the best closed path is found by dynamic programming. The same tracer is run on pure noise in every field; a loop counts only if it is stronger than nearly all noise loops and at least half its length is supported. Yellow outlines pass. Red ones do not, and are left out of membrane, cytoplasm and cell-area results. The headline readout is membrane minus adjacent cytoplasm. The method follows the closed-loop solver in MembraneColoc Studio, which remains the place for point-and-click correction of single images.
 - **Spots:** difference of Gaussians with one threshold for the whole plate.
 - **Intensity:** minus one constant offset per channel for the whole plate.
 - **Statistics:** the well is the replicate. Robust z within plate and time point against negative controls, or the plate median when there are fewer than 3 (marked exploratory). Hits are |z| of 3 or more. EC50 needs 5 or more doses, a clear response, and a 95% interval that lies inside the tested range and spans less than 10-fold; intervals are from a residual bootstrap.
@@ -56,6 +57,7 @@ By default the planner is a transparent rules engine with a self-scoring search.
 ## Limits
 
 - Classical segmentation. See [VALIDATION.md](VALIDATION.md) for accuracy and known failures.
+- Membrane loops need a nucleus to start from and are drawn outward from it, so long, branched or strongly curved cells will be wrong. Support is judged against camera-like noise, not against autofluorescence or debris: always include an unstained control well.
 - Z stacks are analysed as maximum projections, not in 3D.
 - No illumination correction, tracking over time, brightfield-only analysis, OME-Zarr, ND2 or CZI.
 - z scores are not adjusted for testing many wells. Confirm hits on a second plate.

@@ -1,5 +1,5 @@
 /* eslint-env worker */
-importScripts('tiff.js', 'vision.js', 'measure.js');
+importScripts('tiff.js?v=5', 'vision.js?v=5', 'membrane.js?v=5', 'measure.js?v=5'); // the number keeps browsers from mixing old and new files
 self.onmessage = async (e) => {
   const { id, job } = e.data;
   try {

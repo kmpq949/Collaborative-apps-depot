@@ -32,6 +32,25 @@ Reproduce with `tests/benchmark.mjs`.
 
 Synthetic cells are cleaner than real ones. This shows that the arithmetic is right, not that a real assay will perform like this.
 
+## Dim membranes (synthetic)
+
+Irregular touching cells with 20% of each outline missing, across 6 images not used for tuning (about 250 cells per row). Signal/noise is membrane peak height over pixel noise. Overlap is the median IoU with the true cell.
+
+| Signal/noise | This tool | MembraneColoc Studio solver | Fixed ring around nucleus | Loops accepted |
+| --- | --- | --- | --- | --- |
+| 12 (no gaps) | 0.95 | 0.91 | 0.73 | 100% |
+| 4 | 0.91 | 0.86 | 0.73 | 100% |
+| 2 | 0.91 | 0.85 | 0.73 | 98% |
+| 1.3 | 0.89 | 0.84 | 0.73 | 83% |
+| 1 | 0.87 | 0.79 | 0.73 | 36% |
+| 0.6 | 0.75 | 0.67 | 0.73 | 1% |
+| No membrane at all | 0.45 | 0.52 | 0.73 | 0% |
+
+- Both solvers were given the same nuclei. The Studio solver used its default settings and no CellMask channel, which it would normally benefit from.
+- In the last row the Studio solver still reports about 68% membrane coverage, because it scales each image to its own brightest lines. This tool accepts none.
+- The synthetic cells suit the method: each can be drawn as one loop around its nucleus. Real cells will score lower.
+- Demo plate: planted EC50 0.2 nM, recovered 0.21 (95% interval 0.19 to 0.23); both unstained wells refused.
+
 ## File reading
 
 16 TIFF variants (8/16/32-bit, signed, float, big-endian, BigTIFF, tiled, striped, LZW, Deflate, PackBits, with and without predictors, RGB, inverted) agree with `tifffile`.
@@ -39,6 +58,7 @@ Synthetic cells are cleaner than real ones. This shows that the arithmetic is ri
 ## Not validated
 
 - Real multi-channel plates from any instrument. File-name patterns follow each vendor's convention but were tested on constructed names.
+- Membrane tracing on real CellBrite images.
 - Spheroids and organoids, translocation, cell-body outlines, colocalization and cell-cycle phases on real annotated data.
 - Private S3 through the companion (needs AWS credentials).
 

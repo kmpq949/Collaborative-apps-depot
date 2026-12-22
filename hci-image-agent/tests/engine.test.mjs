@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-for (const f of ['tiff', 'layout', 'vision', 'measure', 'stats', 'agent', 'demo', 'model', 'report']) require(`../js/${f}.js`);
+for (const f of ['tiff', 'layout', 'vision', 'membrane', 'measure', 'stats', 'agent', 'demo', 'model', 'report']) require(`../js/${f}.js`);
 const H = globalThis.HCI, L = H.layout, S = H.stats;
 const one = (path) => { const p = L.parse([{ path }]); const { well, field, channel, z, t } = p.planes[0]; return [p.rule, well, field, channel, z, t]; };
 
@@ -36,7 +36,7 @@ test('goal reading', () => {
   assert.equal(H.agent.parseGoal('NF-kB translocation')[0].id, 'translocation');
   assert.equal(H.agent.parseGoal('')[0].id, 'phenotype');
   for (const [q, id] of [['Which compounds reduce cell number, and what is the EC50?', 'count'], ['How many LC3 puncta per cell?', 'spots'], ['Which doses cause G2/M arrest in the cell cycle?', 'cellcycle'],
-    ['Which wells lose HER2 intensity?', 'intensity'], ['Do LAMP1 and HER2 colocalize?', 'coloc'], ['Which wells have an unusual phenotype compared with DMSO?', 'phenotype'], ['Do treated spheroids change in size?', 'size']])
+    ['Which wells lose HER2 intensity?', 'intensity'], ['Trace closed-loop membranes from dim CellBrite', 'membrane'], ['Does the antibody cause HER2 internalization?', 'membrane'], ['Do LAMP1 and HER2 colocalize?', 'coloc'], ['Which wells have an unusual phenotype compared with DMSO?', 'phenotype'], ['Do treated spheroids change in size?', 'size']])
     assert.equal(H.agent.parseGoal(q)[0].id, id, q);
 });
 test('distance transform is exact', () => {
@@ -79,4 +79,23 @@ test('whole agent on a synthetic plate with known truth', { timeout: 300000 }, a
   const rec = JSON.parse(H.report.record(st)), again = await new H.agent.Agent({ pool: { run: (j) => H.measure.handle(j) } }).run({ entries: d.entries, goal: d.goal, plateMap: d.plateMap, recipe: rec.recipe });
   assert.deepEqual(again.summary.rows.map((r) => r.v.count), s.rows.map((r) => r.v.count), 'saved run reproduces');
   assert.ok(!H.model.digest(st).includes('Synthetic demo plate'), 'model digest has no paths');
+});
+
+test('closed-loop membranes: dim outlines are recovered and pure noise is refused', () => {
+  const V = H.vision, W = 480, run = (o, seed) => {
+    const f = H.demo.membraneField(o, seed), P = V.prepare(f.images[0], W, W, 22), s = V.segmentPrepared(P, { method: 'otsu', smooth: 1.2, split: 1, sens: 1 }), sh = V.shapes(s.lab, W, W, s.n);
+    const m = H.membrane.segment(f.images[1], s, W, W, 22, V.noise(f.images[1], W, W), sh), I = new Map(), A = new Map(), B = new Map(), inc = (M, k) => M.set(k, (M.get(k) || 0) + 1);
+    for (let i = 0; i < W * W; i++) { if (m.cell[i]) inc(A, m.cell[i]); if (f.lab[i]) inc(B, f.lab[i]); if (m.cell[i] && f.lab[i]) inc(I, m.cell[i] * 1000 + f.lab[i]); }
+    const iou = new Map(); for (const [k, v] of I) { const g = k % 1000, p = (k - g) / 1000, j = v / (A.get(p) + B.get(g) - v); if (j > (iou.get(g) || 0)) iou.set(g, j); }
+    return { iou: V.median([...iou.values()]), ok: m.loops.filter((l) => l.ok).length / m.loops.length };
+  };
+  const dim = run({ inside: 0 }, 77), none = run({ inside: 0, stain: false }, 78);
+  assert.ok(dim.iou > 0.85 && dim.ok > 0.85, JSON.stringify(dim)); assert.ok(none.ok < 0.05, JSON.stringify(none));
+});
+test('membrane plate: planted EC50 recovered, unstained wells give no membrane value', { timeout: 300000 }, async () => {
+  const d = await H.demo.membraneDataset(), st = await new H.agent.Agent({ pool: { run: (j) => H.measure.handle(j) } }).run({ ...d }), s = st.summary, fit = s.fits.find((f) => f.compound === 'Antibody X');
+  assert.equal(st.recipe.membrane.channel, 'ch2'); assert.equal(s.primary, 'ch3|mem_excess');
+  assert.ok(fit.ok && Math.abs(Math.log(fit.ec50 / d.ec50)) < Math.log(1.3), 'EC50 ' + fit.ec50);
+  assert.ok(s.hits.length >= 10, 'hits ' + s.hits.length);
+  for (const w of ['F02', 'F03']) assert.ok(!(s.rows.find((r) => r.well === w).v.mem_traced > 5));
 });
