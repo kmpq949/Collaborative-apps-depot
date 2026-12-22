@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PhenoPilot HCI — Autonomous Agentic High-Content Image Analysis</title>
+  <meta name="description" content="Point PhenoPilot HCI at any high-content microscopy dataset location (folder, URL, or S3) and ask a scientific question. Six auditable agents plan, self-tune segmentation, detect confounders, fit 4PL EC50 curves, and cluster phenotypes 100% locally in your browser.">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28' fill='none' stroke='%230f766e' stroke-width='2.2'%3E%3Crect x='3' y='3' width='22' height='22' rx='6'/%3E%3Ccircle cx='14' cy='14' r='5'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-in">
+      <div class="brand">
+        <svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <rect x="3" y="3" width="22" height="22" rx="6"/>
+          <circle cx="14" cy="14" r="5"/>
+          <line x1="14" y1="6" x2="14" y2="9"/>
+          <line x1="14" y1="19" x2="14" y2="22"/>
+          <line x1="6" y1="14" x2="9" y2="14"/>
+          <line x1="19" y1="14" x2="22" y2="14"/>
+        </svg>
+        <div>
+          <h1>PhenoPilot HCI</h1>
+          <span>Autonomous Agentic High-Content Imaging Workbench</span>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span class="privacy-note" id="whereBadge"><i class="privacy-dot"></i><span id="whereText">100% Local Browser Processing</span></span>
+        <button type="button" class="ghost sm" id="btnTheme" aria-label="Toggle dark microscopy room theme">Dark Mode</button>
+      </div>
+    </div>
+  </header>
+
+  <section class="dock" aria-label="Dataset location and scientific question">
+    <div class="wrap">
+      <form id="askForm" autocomplete="off">
+        <div class="dock-grid">
+          <label>Dataset Location (folder, URL, or S3)
+            <input id="locInput" type="text" placeholder="/data/plate07, https://..., or s3://bucket/prefix" spellcheck="false">
+          </label>
+          <label>Scientific Question
+            <input id="goalInput" type="text" maxlength="600" placeholder="Which compounds induce γH2AX foci without cytotoxicity, and what is the EC50?">
+          </label>
+          <button type="submit" class="primary" id="btnGo">Analyze Plate</button>
+        </div>
+
+        <div class="dock-row">
+          <button type="button" id="btnPickDir">Choose Folder</button>
+          <button type="button" id="btnPickFiles">Choose Files</button>
+          <span class="divider-v" aria-hidden="true"></span>
+          <div class="demo-group">
+            <span class="chip-label">Instant Demo:</span>
+            <button type="button" class="sm" id="btnDemoDDR">γH2AX DNA Damage (60w)</button>
+            <button type="button" class="sm" id="btnDemoNFkB">NF-κB Translocation (24w)</button>
+            <button type="button" class="sm" id="btnDemoADC">ADC Trafficking (16w)</button>
+          </div>
+          <button type="button" class="danger sm" id="btnStop" hidden>Stop</button>
+          <input id="inputDir" type="file" webkitdirectory multiple hidden>
+          <input id="inputFiles" type="file" multiple accept=".tif,.tiff,.png,.jpg,.jpeg,.xml,.csv,.tsv,.txt" hidden>
+        </div>
+
+        <div class="chip-row">
+          <span class="chip-label">Example Goals:</span>
+          <button type="button" class="chip" data-goal="Which compounds induce γH2AX foci without cytotoxicity, and what is the EC50?">Foci + EC50 + Toxicity Check</button>
+          <button type="button" class="chip" data-goal="Measure NF-κB p65 nuclear translocation ratio across doses.">Nuclear Translocation</button>
+          <button type="button" class="chip" data-goal="Quantify puncta internalization and cross-channel colocalization.">Colocalization &amp; Trafficking</button>
+          <button type="button" class="chip" data-goal="Profile overall cell cycle, viability, and phenotypic clusters.">Full Phenotypic Profile</button>
+        </div>
+
+        <details class="settings" id="settingsDrawer">
+          <summary>Assay Controls, Plate Map, Flat-Field &amp; Recipe Settings</summary>
+          <div class="opts-grid">
+            <label>Negative control wells
+              <input id="optNeg" type="text" placeholder="e.g., B02-G02">
+            </label>
+            <label>Positive control wells
+              <input id="optPos" type="text" placeholder="e.g., B11-G11">
+            </label>
+            <label>Channel names override
+              <input id="optNames" type="text" placeholder="ch1=Hoechst, ch2=γH2AX, ch3=Tubulin">
+            </label>
+            <label>Nucleus diameter override (px)
+              <input id="optDiam" type="number" min="6" max="250" placeholder="Auto-detected">
+            </label>
+            <label>Plate map CSV / TSV
+              <input id="optMap" type="file" accept=".csv,.tsv,.txt">
+            </label>
+            <label>Reuse locked recipe (.json)
+              <input id="optRecipe" type="file" accept=".json">
+            </label>
+          </div>
+          <div class="ticks-row">
+            <label class="tick"><input id="optFlatField" type="checkbox">Apply retrospective flat-field illumination correction</label>
+            <label class="tick"><input id="optPause" type="checkbox">Pause after planning so I can approve the recipe before full plate run</label>
+            <label class="tick" id="llmRow" hidden><input id="optLLM" type="checkbox"><span>Use <strong id="llmName">LLM</strong> for planning &amp; narrative (summary metadata only; never images)</span></label>
+          </div>
+        </details>
+
+        <div class="banner err" id="errBanner" role="status" hidden></div>
+        <div class="banner gate" id="gateBanner" hidden>
+          <strong>Human-in-the-Loop Checkpoint — Review Assay Blueprint</strong>
+          <p id="gateText" style="margin:6px 0 10px"></p>
+          <div class="inline-controls">
+            <button type="button" class="primary sm" id="btnGateApprove">Approve &amp; Run Full Plate</button>
+            <button type="button" class="sm" id="btnGateCancel">Cancel</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <main class="wrap">
+    <ol class="pipeline" id="pipeline" aria-label="Agent pipeline progress">
+      <li data-phase="scout"><strong>1. Scout</strong><small>Ingest &amp; layout</small></li>
+      <li data-phase="optics"><strong>2. Optics</strong><small>SNR &amp; illumination</small></li>
+      <li data-phase="plan"><strong>3. Planner</strong><small>Tournament &amp; recipe</small></li>
+      <li data-phase="measure"><strong>4. Vision</strong><small>Segment &amp; rescue</small></li>
+      <li data-phase="critic"><strong>5. Critic</strong><small>QC &amp; confounders</small></li>
+      <li data-phase="analyst"><strong>6. Analyst</strong><small>Hits, 4PL &amp; PCA</small></li>
+    </ol>
+    <div class="progress-row">
+      <div class="progress-track"><div class="progress-fill" id="progFill"></div></div>
+      <span class="progress-text" id="progText" role="status">Ready — point at a dataset or launch an instant demo plate.</span>
+    </div>
+
+    <section class="welcome" id="welcomePanel">
+      <div>
+        <h2>Autonomous, auditable image analysis for high-content screening.</h2>
+        <p>Drop a plate folder, paste a web or S3 location, and state your scientific question. Six transparent agents automatically parse your instrument format, tune segmentation via a 12-config morphological tournament, rescue failed fields, flag cytotoxic confounders and edge effects, fit bootstrapped 4PL EC50 curves, and cluster phenotypic mechanisms — completely inside your browser.</p>
+        <div class="welcome-actions">
+          <button type="button" class="primary" id="btnWelcomeDemo">Run γH2AX Demo Screen (60 wells)</button>
+          <button type="button" id="btnWelcomeDir">Open Local Plate Folder</button>
+        </div>
+      </div>
+      <div class="cap-list">
+        <div class="cap-item">
+          <strong>Multi-Instrument Native TIFF / OME-TIFF</strong>
+          <span>Operetta &amp; Opera Phenix (Harmony + Index.xml), ImageXpress, CellInsight, Yokogawa, EVOS M7000, IN Cell — 8/16/32-bit LZW/Deflate/PackBits preserved raw.</span>
+        </div>
+        <div class="cap-item">
+          <strong>Self-Tuning &amp; Self-Healing Vision</strong>
+          <span>Benchmarks 12 segmentation configs using a 6-component morphological self-score and automatically rescues difficult fields during plate processing.</span>
+        </div>
+        <div class="cap-item">
+          <strong>Drug-Discovery Confounder Guardrails</strong>
+          <span>Separates selective active hits from acute cytotoxicity artifacts, checks Z&prime;, SSMD, BH-FDR q-values, focus drift, vignetting, and positional edge effects.</span>
+        </div>
+        <div class="cap-item">
+          <strong>Reproducible &amp; Leadership-Ready Exports</strong>
+          <span>One-click 6-sheet Excel (.xlsx), single-cell &amp; well CSVs, locked Recipe JSON for cross-plate reuse, and printable executive HTML reports.</span>
+        </div>
+      </div>
+    </section>
+
+    <div id="resultsShell" hidden>
+      <section class="exec-head" aria-label="Executive Summary">
+        <div class="exec-top">
+          <div>
+            <h2 class="exec-headline" id="execHeadline">—</h2>
+            <div class="exec-meta" id="execMeta">—</div>
+          </div>
+          <div class="export-bar">
+            <button type="button" class="primary sm" data-export="report">Executive Report (HTML/PDF)</button>
+            <button type="button" class="sm" data-export="xlsx">Excel (.xlsx)</button>
+            <button type="button" class="sm" data-export="wells">Wells CSV</button>
+            <button type="button" class="sm" data-export="cells">Cells CSV</button>
+            <button type="button" class="sm" data-export="recipe">Recipe JSON</button>
+          </div>
+        </div>
+        <div class="kpi-strip" id="kpiStrip"></div>
+      </section>
+
+      <nav class="tabs" role="tablist" aria-label="Analysis views">
+        <button type="button" class="tab active" role="tab" data-tab="overview">Overview &amp; Plate</button>
+        <button type="button" class="tab" role="tab" data-tab="viewer">Microscopy Viewer</button>
+        <button type="button" class="tab" role="tab" data-tab="dose">Dose-Response &amp; Hits</button>
+        <button type="button" class="tab" role="tab" data-tab="pca">Phenotypic Map (PCA)</button>
+        <button type="button" class="tab" role="tab" data-tab="agents">Agent Reasoning &amp; QC</button>
+      </nav>
+
+      <!-- TAB 1: OVERVIEW -->
+      <div class="panel" id="tab-overview">
+        <div class="grid-2">
+          <div>
+            <div class="card">
+              <div class="card-head">
+                <h2>Interactive Plate Heatmap</h2>
+                <div class="inline-controls">
+                  <label style="display:inline-flex;align-items:center;gap:6px;font-weight:500">Readout:
+                    <select id="plateReadout" aria-label="Plate heatmap readout"></select>
+                  </label>
+                </div>
+              </div>
+              <div class="plate-wrap" id="plateGrid"></div>
+              <div class="legend-bar">
+                <span>Low (−z)</span><i class="grad-key"></i><span>High (+z)</span>
+                <span>&middot; Hollow dot: Neg ctrl &middot; Solid dot: Pos ctrl &middot; !: Cytotoxic</span>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-head">
+                <h2>Efficacy vs. Viability Quadrant</h2>
+                <small>Click any well to inspect its image &amp; single cells</small>
+              </div>
+              <div id="quadChart"></div>
+            </div>
+          </div>
+          <div>
+            <div class="card">
+              <div class="card-head">
+                <h2>Critic &amp; Analyst Findings</h2>
+              </div>
+              <ul class="findings-list" id="findingsList"></ul>
+            </div>
+            <div class="card">
+              <div class="card-head">
+                <h2>Ask the Analyst</h2>
+                <small id="qaMode">Deterministic grounded Q&amp;A</small>
+              </div>
+              <div class="chip-row" style="margin:0 0 10px">
+                <button type="button" class="chip" data-ask="Which hits are cytotoxic confounders?">Toxic confounders?</button>
+                <button type="button" class="chip" data-ask="Summarize the EC50 dose-response curves.">EC50 summary</button>
+                <button type="button" class="chip" data-ask="Give me an executive summary for leadership.">Leadership brief</button>
+                <button type="button" class="chip" data-ask="What drives PC1 and phenotypic clusters?">PCA drivers</button>
+              </div>
+              <div class="qa-log" id="qaLog" aria-live="polite"></div>
+              <form class="qa-form" id="qaForm">
+                <input id="qaInput" type="text" maxlength="500" placeholder="Ask about hits, toxicity, QC, EC50, or clusters…">
+                <button type="submit" class="sm">Ask</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: MICROSCOPY VIEWER -->
+      <div class="panel" id="tab-viewer" hidden>
+        <div class="grid-viewer">
+          <div class="card stage-card">
+            <div class="card-head">
+              <h2 id="viewerTitle">Field View</h2>
+              <div class="inline-controls stage-controls">
+                <button type="button" class="sm" id="btnPrevField">Prev</button>
+                <button type="button" class="sm" id="btnNextField">Next</button>
+                <button type="button" class="sm" id="btnZoom">Zoom 2×</button>
+                <button type="button" class="sm" id="btnSplit">Compare Raw</button>
+              </div>
+            </div>
+            <div class="stage" id="viewerStage">
+              <canvas id="viewerCanvas"></canvas>
+            </div>
+            <div class="ch-strip" id="channelStrip"></div>
+            <div class="ch-strip" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border)">
+              <label class="tick"><input type="checkbox" id="ovNuclei" checked>Nuclei outlines</label>
+              <label class="tick"><input type="checkbox" id="ovBodies">Cell rings/bodies</label>
+              <label class="tick"><input type="checkbox" id="ovSpots" checked>Foci markers</label>
+              <label class="tick"><input type="checkbox" id="ovHeat">Color cells by primary readout</label>
+              <span style="flex:1"></span>
+              <button type="button" class="sm danger" id="btnExField">Exclude Field</button>
+              <button type="button" class="sm danger" id="btnExWell">Exclude Well</button>
+            </div>
+          </div>
+
+          <div>
+            <div class="card">
+              <div class="card-head">
+                <h3>Single-Cell Inspector</h3>
+                <small id="cellPickLabel">Click any cell on the image</small>
+              </div>
+              <div class="cell-crop-row">
+                <canvas id="cellCrop" width="84" height="84"></canvas>
+                <div class="kv-grid" id="cellMetrics"><div><span>Status</span><strong>Select a cell</strong></div></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h3>Well vs. Negative Control</h3>
+                <small id="histSubtitle">Single-cell heterogeneity</small>
+              </div>
+              <div id="histChart"></div>
+            </div>
+
+            <div class="card">
+              <details>
+                <summary style="cursor:pointer;font-weight:700;font-size:13px">Manual Segmentation Tuning</summary>
+                <div class="opts-grid" style="grid-template-columns:1fr;margin-top:10px">
+                  <label>Method
+                    <select id="tuneMethod">
+                      <option value="otsu">Otsu</option>
+                      <option value="li">Li (entropy)</option>
+                      <option value="triangle">Triangle</option>
+                      <option value="local">Local Adaptive (Sauvola)</option>
+                    </select>
+                  </label>
+                  <label>Nucleus diameter: <span id="tuneDiamVal">18</span> px
+                    <input id="tuneDiam" type="range" min="6" max="80" step="1" value="18">
+                  </label>
+                  <label>Threshold scale: <span id="tuneScaleVal">1.00</span>
+                    <input id="tuneScale" type="range" min="0.4" max="2.2" step="0.05" value="1.0">
+                  </label>
+                  <label>Watershed split: <span id="tuneSplitVal">1.00</span>
+                    <input id="tuneSplit" type="range" min="0.4" max="1.6" step="0.05" value="1.0">
+                  </label>
+                </div>
+                <div class="inline-controls" style="margin-top:10px">
+                  <button type="button" class="sm" id="btnTunePreview">Preview Here</button>
+                  <button type="button" class="primary sm" id="btnTuneApply">Apply to Whole Plate</button>
+                </div>
+                <small id="tuneScoreMsg" style="display:block;margin-top:6px;color:var(--muted)"></small>
+              </details>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: DOSE-RESPONSE & HITS -->
+      <div class="panel" id="tab-dose" hidden>
+        <div class="card">
+          <div class="card-head">
+            <h2>4PL Dose-Response Pharmacology</h2>
+            <small>Residual bootstrap 95% CI &middot; honest refusal on flat/extrapolated curves</small>
+          </div>
+          <div class="dose-grid" id="doseGrid"></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2>Ranked Well Results</h2>
+            <div class="inline-controls">
+              <input id="wellFilter" type="text" placeholder="Filter well, compound, class…" style="width:220px;min-height:32px">
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table id="wellsTable"></table>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 4: PCA -->
+      <div class="panel" id="tab-pca" hidden>
+        <div class="grid-eq">
+          <div class="card">
+            <div class="card-head">
+              <h2>Phenotypic Space (PCA + K-Means MoA Clusters)</h2>
+              <small>Click any well dot to open its microscopy field</small>
+            </div>
+            <div id="pcaChart"></div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <h2>PC1 Biological Feature Loadings</h2>
+              <small>Features separating phenotypic states</small>
+            </div>
+            <div id="loadingsChart"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 5: AGENT REASONING & QC -->
+      <div class="panel" id="tab-agents" hidden>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <h2>Self-Tuning Segmentation Tournament</h2>
+              <small>12 configs scored on solidity, consistency, edge alignment, contrast &amp; plausibility</small>
+            </div>
+            <div id="tourChart"></div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <h2>Field QC &amp; Adaptive Rescue Summary</h2>
+            </div>
+            <div id="qcSummaryBox" style="font-size:13px"></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2>Full 6-Agent Provenance Trace</h2>
+            <small>Every autonomous decision with supporting quantitative evidence</small>
+          </div>
+          <ol class="trace-list" id="traceList"></ol>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="wrap">
+    <span>PhenoPilot HCI v2.0 &middot; Research Use Only &middot; Zero-install browser tool (offline <code>file://</code>, GitHub Pages, Domino Data Lab).</span>
+    <span><a href="https://github.com/kmpq949/Collaborative-apps-depot/tree/main/phenopilot-hci" target="_blank" rel="noopener">Source, Methods &amp; Validation</a> &middot; <a href="../index.html">Lab Apps Hub</a></span>
+  </footer>
+
+  <div id="tip" hidden></div>
+
+  <script defer src="js/tiff.js"></script>
+  <script defer src="js/layout.js"></script>
+  <script defer src="js/vision.js"></script>
+  <script defer src="js/measure.js"></script>
+  <script defer src="js/stats.js"></script>
+  <script defer src="js/agents.js"></script>
+  <script defer src="js/demo.js"></script>
+  <script defer src="js/sources.js"></script>
+  <script defer src="js/model.js"></script>
+  <script defer src="js/report.js"></script>
+  <script defer src="js/charts.js"></script>
+  <script defer src="js/app.js"></script>
+</body>
+</html>

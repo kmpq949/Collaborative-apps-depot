@@ -1,0 +1,9 @@
+{
+  "name": "phenopilot-hci",
+  "version": "2.0.0",
+  "description": "PhenoPilot HCI — Autonomous 6-agent high-content imaging analysis workbench (zero-install browser app)",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}
