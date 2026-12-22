@@ -11,9 +11,10 @@
     ['translocation', /transloc|nuclear (import|entry|local|accum)|nf-?.?b|foxo|n\/?c ratio|nuc\w* ?(to|\/) ?cyto/i, 'Nuclear to cytoplasmic ratio'],
     ['cellcycle', /cell.?cycle|\bg1\b|\bg2|s.phase|dna content|\bedu\b|mitotic/i, 'DNA-content cell cycle'],
     ['coloc', /co-?.?locali|overlap|correlat/i, 'Channel colocalization'],
-    ['count', /count|how many|viab|prolif|cytotox|surviv|death|kill|growth|number of/i, 'Cell number'],
+    ['count', /count|how many|cell (number|loss)|(fewer|lose|losing|more) cells|viab|prolif|cytotox|surviv|death|kill|growth|number of/i, 'Cell number'],
     ['intensity', /intens|express|level|marker|bright|positiv|induc|knock|degrad/i, 'Marker intensity'],
-    ['phenotype', /pheno|paint|morpho|profil|differ|unusual|outlier|hit|explor|screen|shape|size/i, 'Overall phenotype']
+    ['size', /\bsize|diameter|how (large|big)|\barea\b|\bvolume\b|swell|shrink/i, 'Object size'],
+    ['phenotype', /pheno|paint|morpho|profil|differ|unusual|outlier|hit|explor|screen|shape/i, 'Overall phenotype']
   ];
   const f1 = (x, d) => (Number.isFinite(x) ? x.toFixed(d === undefined ? 1 : d) : 'n/a');
   const plural = (n, s) => n.toLocaleString('en-US') + ' ' + s + (n === 1 ? '' : 's');
@@ -307,7 +308,7 @@
     }
     for (const d of D) d.zprime = S.zPrime(pos.map((g) => g.v[d.id]), neg.map((g) => g.v[d.id]));
 
-    const T = R.target, byGoal = { spots: T && T + '|spots', translocation: T && T + '|nc_ratio', cellcycle: 'cc_G2M', coloc: (D.find((d) => /pearson$/.test(d.id)) || {}).id, count: 'count', intensity: T && T + '|cell_mean', phenotype: '_distance' };
+    const T = R.target, byGoal = { spots: T && T + '|spots', translocation: T && T + '|nc_ratio', cellcycle: 'cc_G2M', coloc: (D.find((d) => /pearson$/.test(d.id)) || {}).id, count: 'count', size: 'nuc_area', intensity: T && T + '|cell_mean', phenotype: '_distance' };
 
     // Phenotypic distance over non-redundant readouts
     const live = rows.filter((g) => g.used.length && g.cells > 0), feats = [];

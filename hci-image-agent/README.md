@@ -39,7 +39,7 @@ Every decision is logged with its reason. You can pause before the full run, adj
 
 ### Questions it understands
 
-Cell number, foci and other spots, nuclear translocation, marker intensity, DNA-content cell cycle, colocalization, and overall phenotype. If the question names none of these it measures overall phenotype.
+Cell number, nucleus or spheroid size, foci and other spots, nuclear translocation, marker intensity, DNA-content cell cycle, colocalization, and overall phenotype. If the question names none of these it measures overall phenotype.
 
 ### Is it AI?
 
@@ -51,7 +51,7 @@ By default the planner is a transparent rules engine with a self-scoring search.
 - **Cells:** watershed outward from nuclei within the body stain, or a ring when there is none.
 - **Spots:** difference of Gaussians with one threshold for the whole plate.
 - **Intensity:** minus one constant offset per channel for the whole plate.
-- **Statistics:** the well is the replicate. Robust z within plate and time point against negative controls, or the plate median when there are fewer than 3 (marked exploratory). Hits are |z| of 3 or more. EC50 needs 5 or more doses, a clear response, and a value inside the tested range; intervals are from a residual bootstrap.
+- **Statistics:** the well is the replicate. Robust z within plate and time point against negative controls, or the plate median when there are fewer than 3 (marked exploratory). Hits are |z| of 3 or more. EC50 needs 5 or more doses, a clear response, and a 95% interval that lies inside the tested range and spans less than 10-fold; intervals are from a residual bootstrap.
 
 ## Limits
 

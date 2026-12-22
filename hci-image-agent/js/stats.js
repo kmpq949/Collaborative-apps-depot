@@ -80,6 +80,7 @@
     let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647), k = [], res = d.map(([x, v]) => v - curve(p, x));
     for (let i = 0; i < (boots === undefined ? 100 : boots); i++) k.push(solve(d.map(([x]) => [x, curve(p, x) + res[Math.floor(rnd() * n)] * Math.sqrt(n / Math.max(1, n - 4))])).x[2]);
     if (k.length) out.ci = [Math.pow(10, quantile(k, 0.025)), Math.pow(10, quantile(k, 0.975))];
+    if (out.ci && (out.ci[1] / out.ci[0] > 10 || out.ci[0] < out.lo || out.ci[1] > out.hi)) return Object.assign(out, { ok: false, reason: 'the wells are too variable to place it' });
     return out;
   }
 

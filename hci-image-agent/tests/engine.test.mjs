@@ -35,6 +35,9 @@ test('goal reading', () => {
   assert.equal(H.agent.parseGoal('How many nuclei per well?')[0].id, 'count');
   assert.equal(H.agent.parseGoal('NF-kB translocation')[0].id, 'translocation');
   assert.equal(H.agent.parseGoal('')[0].id, 'phenotype');
+  for (const [q, id] of [['Which compounds reduce cell number, and what is the EC50?', 'count'], ['How many LC3 puncta per cell?', 'spots'], ['Which doses cause G2/M arrest in the cell cycle?', 'cellcycle'],
+    ['Which wells lose HER2 intensity?', 'intensity'], ['Do LAMP1 and HER2 colocalize?', 'coloc'], ['Which wells have an unusual phenotype compared with DMSO?', 'phenotype'], ['Do treated spheroids change in size?', 'size']])
+    assert.equal(H.agent.parseGoal(q)[0].id, id, q);
 });
 test('distance transform is exact', () => {
   const w = 31, h = 23, m = new Uint8Array(w * h).fill(1); m[5 * w + 7] = 0; m[20 * w + 25] = 0;
@@ -51,6 +54,8 @@ test('4PL recovers a known EC50 and refuses to guess', () => {
   assert.equal(S.fit4PL(c, c.map((_, i) => 10 + (i % 2)), 0).ok, false);
   assert.equal(S.fit4PL(c, c.map((x) => 100 / (1 + 500 / x)), 0).ok, false);
   assert.equal(S.fit4PL([1, 2, 3], [1, 2, 3], 0).ok, false);
+  const noisy = S.fit4PL([...c, ...c], [...c, ...c].map((x, i) => 60 - 40 / (1 + 6 / x) + (i % 3 - 1) * 9), 100);
+  assert.ok(!noisy.ok || noisy.ci[1] / noisy.ci[0] <= 10, 'never reports a very wide interval');
 });
 test("Z' and robust z", () => {
   assert.ok(Math.abs(S.zPrime([99, 100, 101], [-1, 0, 1]) - 0.94) < 1e-9); assert.ok(Number.isNaN(S.zPrime([1, 2], [1, 2, 3])));
