@@ -109,7 +109,7 @@
   function drawPlate() {
     const id = shown(), gs = st.summary.rows.filter(inStratum), f = st.format, el = $('plate'), hasZ = gs.some((g) => Number.isFinite(g.z[id])), by = new Map(gs.map((g) => [g.well, g]));
     const sel = st.fields[cur] && st.fields[cur].well;
-    const btn = (g) => { const z = g.z[id], ok = g.used.length, vals = gs.map((x) => x.v[id]).filter(Number.isFinite), lo = Math.min(...vals), hi = Math.max(...vals), t = hasZ ? z : (12 * (g.v[id] - lo)) / (hi - lo || 1) - 6; return `<button data-w="${esc(g.well)}" class="${g.info.role} ${ok ? '' : 'off'} ${g.well === sel ? 'sel' : ''}" style="${ok && Number.isFinite(t) ? `background:${mix(t)};color:${Math.abs(t) > 3.5 ? 'var(--bg)' : 'var(--ink)'}` : ''}" aria-label="${esc(tipFor(g, id))}" data-tip="${esc(tipFor(g, id))}"></button>`; };
+    const btn = (g) => { const z = g.z[id], ok = g.used.length, vals = gs.map((x) => x.v[id]).filter(Number.isFinite), lo = Math.min(...vals), hi = Math.max(...vals), t = hasZ ? z : (12 * (g.v[id] - lo)) / (hi - lo || 1) - 6; return `<button data-w="${esc(g.well)}" class="${g.info.role} ${ok ? '' : 'off'} ${g.well === sel ? 'sel' : ''}" style="${ok && Number.isFinite(t) ? `background:${mix(t)};color:${t > 2.5 ? '#fff' : 'var(--ink)'}` : ''}" aria-label="${esc(tipFor(g, id))}" data-tip="${esc(tipFor(g, id))}"></button>`; };
     if (f) {
       let h = `<div class="plate" style="grid-template-columns:${f.cols > 12 ? 18 : 22}px repeat(${f.cols},minmax(0,1fr))"><span></span>`;
       for (let c = 1; c <= f.cols; c++) h += `<span>${f.cols > 12 && c % 2 === 0 ? '' : c}</span>`;
@@ -126,7 +126,7 @@
     const m = { l: 52, r: 12, t: 12, b: 40 }, X = (v) => m.l + ((v - x0) / (x1 - x0 || 1)) * (W - m.l - m.r), Y = (v) => Ht - m.b - ((v - y0) / (y1 - y0 || 1)) * (Ht - m.t - m.b);
     return { X, Y, base: yt.map((v) => `<line class="ax" x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${m.l - 6}" y="${Y(v) + 4}" text-anchor="end">${sig(v)}</text>`).join('') + xt.map((v) => `<text x="${X(v)}" y="${Ht - m.b + 17}" text-anchor="middle">${fx ? fx(v) : sig(v)}</text>`).join('') + `<text x="${(W + m.l) / 2}" y="${Ht - 4}" text-anchor="middle">${esc(xl)}</text>` };
   }
-  const mark = (x, y, role, t, w) => { const a = `data-tip="${esc(t)}" ${w ? `data-w="${esc(w)}"` : ''} style="cursor:pointer"`; return `<g ${a}><circle cx="${x}" cy="${y}" r="12" fill="transparent"/>` + (role === 'pos' ? `<rect x="${x - 4.5}" y="${y - 4.5}" width="9" height="9" transform="rotate(45 ${x} ${y})" fill="var(--pos)" stroke="var(--bg)" stroke-width="1.5"/>` : role === 'neg' ? `<circle cx="${x}" cy="${y}" r="4.5" fill="var(--bg)" stroke="var(--neg)" stroke-width="2"/>` : `<circle cx="${x}" cy="${y}" r="5" fill="var(--sample)" stroke="var(--bg)" stroke-width="1.5"/>`) + '</g>'; };
+  const mark = (x, y, role, t, w) => { const a = `data-tip="${esc(t)}" ${w ? `data-w="${esc(w)}"` : ''} style="cursor:pointer"`; return `<g ${a}><circle cx="${x}" cy="${y}" r="12" fill="transparent"/>` + (role === 'pos' ? `<rect x="${x - 4.5}" y="${y - 4.5}" width="9" height="9" transform="rotate(45 ${x} ${y})" fill="var(--pos)" stroke="var(--mul)" stroke-width="1.5"/>` : role === 'neg' ? `<circle cx="${x}" cy="${y}" r="4.5" fill="var(--bg)" stroke="var(--neg)" stroke-width="2"/>` : `<circle cx="${x}" cy="${y}" r="5" fill="var(--sample)" stroke="var(--bg)" stroke-width="1.5"/>`) + '</g>'; };
   const roleKey = (rs) => rs.map((r) => `<svg width="14" height="14" aria-hidden="true">${mark(7, 7, r, '')}</svg>${{ sample: 'test', neg: 'negative control', pos: 'positive control' }[r]}`).join(' ');
 
   function doseSvg(f, W) {
@@ -206,7 +206,7 @@
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   }
   function figures() {
-    const inline = (s) => { const cs = getComputedStyle(document.documentElement); const probe = document.createElement('i'); document.body.appendChild(probe); const out = s.replace(/var\((--[\w]+)\)/g, (m, v) => { probe.style.color = `var(${v})`; return getComputedStyle(probe).color; }); probe.remove(); return out.replace(/class="ax"/g, 'stroke="#ddd6e0"').replace(/<text /g, '<text font-size="12" fill="#655b6b" ').replace(/ data-tip="[^"]*"/g, ''); };
+    const inline = (s) => { const cs = getComputedStyle(document.documentElement); const probe = document.createElement('i'); document.body.appendChild(probe); const out = s.replace(/var\((--[\w]+)\)/g, (m, v) => { probe.style.color = `var(${v})`; return getComputedStyle(probe).color; }); probe.remove(); return out.replace(/class="ax"/g, 'stroke="#e4c9d8"').replace(/<text /g, '<text font-size="12" fill="#9a3370" ').replace(/ data-tip="[^"]*"/g, ''); };
     const F = []; if (view && view.key === st.fields[cur].key) F.push({ title: $('vTitle').textContent, html: `<img alt="Example field with outlines" src="${$('cv').toDataURL('image/jpeg', 0.85)}">` });
     st.summary.fits.slice(0, 24).forEach((f) => F.push({ title: f.compound, html: inline(doseSvg(f, 600)) })); return F;
   }
