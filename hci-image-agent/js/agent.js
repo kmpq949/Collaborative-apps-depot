@@ -9,7 +9,9 @@
   const MEMB = /cell\s?brite|\bwga\b|membrane|mem\s?(glow|brite)|cadherin|atp1a1|na.?k.?atpase/i;
   const GRAY = /bright\s?field|^bf$|phase|dpc|\bdic\b|transmitted/i;
   const GOALS = [
-    ['membrane', /membran|cell ?brite|\bwga\b|cell (outline|border|boundar)|contour|closed.?loop|internali[sz]|surface/i, 'Membrane signal'],
+    ['traffic', /\badc\b|antibody.?drug|traffick|internali[sz]|endocyto|uptake|recycl|payload|conjugate|t-?dxd|trastuzumab|deruxtecan|surface to|cargo/i, 'Surface to internal trafficking'],
+    ['tracking', /\btrack|divid|division|mitos[ei]s|cell fate|live.?cell|\bmovie\b|time.?to.?death|when do they/i, 'Single-cell fate'],
+    ['membrane', /membran|cell ?brite|\bwga\b|cell (outline|border|boundar)|contour|closed.?loop|surface/i, 'Membrane signal'],
     ['spots', /foci|focus\b|punct|spots?\b|granul|h2ax|53bp1|rad51|lc3|vesic|speckle|droplet|\bpla\b|lysosom|endosom/i, 'Spots per cell'],
     ['translocation', /transloc|nuclear (import|entry|local|accum)|nf-?.?b|foxo|n\/?c ratio|nuc\w* ?(to|\/) ?cyto/i, 'Nuclear to cytoplasmic ratio'],
     ['cellcycle', /cell.?cycle|\bg1\b|\bg2|s.phase|dna content|\bedu\b|mitotic/i, 'DNA-content cell cycle'],
@@ -160,6 +162,7 @@
       if (fails.length) this.log('measure', `${plural(fails.length, 'field')} could not be read.`, fails.slice(0, 3).map((f) => f.join(': ')).join('\n'), 'warn');
       st.failed = fails;
       if (R.mode === 'bf' && times.length > 1) this.track();
+      if (R.mode !== '3d' && R.mode !== 'bf' && times.length > 1 && R.analyses.includes('tracking')) this.followCells();
 
       // ---------- CHECK
       this.emit('phase', 'check');
@@ -210,6 +213,25 @@
       this.log('plan', `Finding organoids or colonies in ${label(seg)} by their dark rim, without staining.`, `Each is traced as its own closed outline, so overlapping ones stay separate. Anything out of focus, or without a crisp rim for three quarters of the way round, is ignored. Smallest counted: ${f1(minD, 0)} px${px ? ` (${f1(minD * px, 0)} µm)` : ''}. Enter a typical diameter in settings to change this.`);
       const fl = st.channels.filter((c) => !gray[c]); if (fl.length) this.log('plan', `Fluorescence (${fl.map(label).join(', ')}) will be measured inside each outline.`);
       return { version: VERSION, mode: 'bf', object: 'organoid', segChannel: seg, target: fl[0] || null, diam: minD, bf: { minD, sens: 1 }, seg: { method: 'otsu', smooth: 1, split: 1, sens: 1 }, score: 1, repairBelow: 0, body: { channel: null }, membrane: null, spots: [], offsets: Object.fromEntries(st.channels.map((c) => [c, ch[c].offset])), noise: {}, gray, names: st.names, analyses: an };
+    }
+    /** Follow single cells from frame to frame, and note who divided and who died. */
+    followCells() {
+      const st = this.state, R = st.recipe, by = new Map(), byWell = new Map(); let start = 0, div = 0, dead = 0, lost = 0, kept = 0;
+      const seg = R.segChannel + '|nuc_mean';
+      for (const f of st.fields) { const k = [f.plate, f.well, f.field].join('|'); if (!by.has(k)) by.set(k, []); by.get(k).push(f); }
+      for (const fs of by.values()) {
+        const rs = fs.sort((a, b) => a.t - b.t).map((f) => st.results.get(f.key));
+        if (!rs.every(Boolean) || rs.length < 2) continue;
+        const has = rs[0].cols.includes(seg), at = (r, c) => { const j = r.cols.indexOf(c); return j < 0 ? null : r.data[j]; };
+        const T = HCI.track.follow(rs, { reach: 1.6, segCol: has ? seg : '', edge: (r, i) => { const e = at(r, 'edge'); return e ? e[i] > 0.15 : false; } });
+        rs.forEach((fr, i) => { const r = rs[i]; r.cols.push('track', 'lineage'); r.data.push(Float32Array.from(T.frames[i].id, (v) => v + 1), Float32Array.from(T.frames[i].root, (v) => v + 1)); });
+        const w = fs[0].well, acc = byWell.get(w) || { start: 0, div: 0, dead: 0 };
+        acc.start += T.start; acc.div += T.events.divisions.length; acc.dead += T.events.deaths.length; byWell.set(w, acc);
+        start += T.start; div += T.events.divisions.length; dead += T.events.deaths.length; lost += T.events.lost.length; kept += T.kept;
+      }
+      const span = Math.max(...st.times) - Math.min(...st.times);
+      st.fate = { start, div, dead, span, byWell };
+      this.log('check', `Followed ${plural(start, 'cell')} through ${plural(st.times.length, 'frame')}: ${plural(div, 'division')} and ${plural(dead, 'likely death')}.`, `A division is one nucleus becoming two of about half the size beside it; a death is a track that ends after its nucleus has shrunk or condensed. ${plural(lost, 'track')} ended with neither sign, most often a cell that left the field${lost > div + dead ? ', so these rates are a floor rather than a count' : ''}. ${f1(100 * (start ? kept / start : 0), 0)}% of the starting cells, or their daughters, were still followed at the last frame. Frames are ${f1(span / Math.max(1, st.times.length - 1))} ${st.timeUnit || 'frame'} apart; closer frames track better.`, lost > div + dead ? 'warn' : 'info');
     }
     track() {
       const st = this.state, by = new Map(); let start = 0, kept = 0;
@@ -300,6 +322,13 @@
         R.organelle = { channel: mitoC, partner: lysoC || null, scale: st.pixelSize ? Math.max(0.9, 0.7 / st.pixelSize) : 1.2, k: 3 };
         if (R.organelle.partner) R.analyses = R.analyses.filter((g) => g !== 'spots');
         this.log('plan', `Tracing the ${label(mitoC)} network inside each cell: how much, how many pieces, and how branched.`, `Thin structures are found against their own surroundings and thinned to a skeleton, so branch points and branch length can be counted. ${lysoC ? `Overlap with ${label(lysoC)} is reported as well, which is the mitophagy readout.` : 'No lysosome channel, so engulfment is not measured.'} ${st.pixelSize ? `Structures about ${f1(0.8)} µm wide.` : 'Pixel size unknown, so the width is a guess; enter it in settings.'}`);
+      }
+      R.traffic = null;
+      if (R.analyses.includes('traffic') && target) {
+        const lyso2 = others.find((c) => LYSO.test(label(c)) && c !== target);
+        R.traffic = { channel: target, partner: lyso2 || null, scale: st.pixelSize ? Math.max(0.9, 0.5 / st.pixelSize) : 1.1, k: 3 };
+        R.analyses = R.analyses.filter((g) => g !== 'spots');
+        this.log('plan', `Splitting ${label(target)} into signal at the cell surface and signal inside the cell, and counting the vesicles inside.`, `Surface is a band at the traced cell edge; internal is everything else outside the nucleus. ${lyso2 ? `Vesicles that sit on ${label(lyso2)} are counted separately, which is the delivery readout.` : 'No lysosome channel, so delivery to the lysosome is not measured.'}${R.membrane ? '' : ' No membrane stain, so the surface band is taken from the cell boundary itself and will be less exact.'}`, R.membrane ? 'info' : 'warn');
       }
       R.coloc = R.analyses.includes('coloc') || (R.analyses.includes('phenotype') && others.length > 1 && others.length <= 3);
         if (R.analyses.includes('coloc') && others.length < 2) { this.log('plan', 'Colocalization needs two non-nuclear channels; only one is present.', null, 'warn'); R.analyses = R.analyses.filter((g) => g !== 'coloc'); }
@@ -410,6 +439,23 @@
         // Above chance: a lysosome dropped at random would land on the network as often as the network covers the cell
         def('net_enrich', q + ' on the ' + o + ', above chance', 'x', (g) => (tot(g, 'net_ppx_in') / (tot(g, 'net_ppx') || NaN)) / (tot(g, 'net_px') / (tot(g, 'cell_px') || NaN))); }
     }
+    if (R.traffic) {
+      const c = R.traffic.channel, o = label(c), p = (n) => (g) => S.median(pull(g, n));
+      def(c + '|taken_in', o + ' inside the cell, of all of it', '%', p(c + '|taken_in'));
+      def(c + '|in_out', o + ' inside against at the surface', 'x', p(c + '|in_out'));
+      def(c + '|at_surface', o + ' at the cell surface', '', p(c + '|at_surface'));
+      def(c + '|internal', o + ' inside the cell', '', p(c + '|internal'));
+      def(c + '|vesicles', o + ' vesicles per cell', '', p(c + '|vesicles'));
+      if (R.traffic.partner) def(c + '|ves_delivered', o + ' vesicles reaching ' + label(R.traffic.partner), '%', (g) => (100 * tot(g, 'ves_in')) / (tot(g, 'ves_n') || NaN));
+    }
+    if (st.fate) {
+      const span = Math.max(1e-6, Math.max(...st.times) - Math.min(...st.times)), u = st.timeUnit || 'h';
+      const fate = (k) => (g) => { const f = st.fate.byWell.get(g.well); return f && f.start ? (100 * f[k]) / f.start / span : NaN; };
+      def('divrate', 'Divisions per 100 cells per ' + u, '', fate('div'));
+      def('deathrate', 'Deaths per 100 cells per ' + u, '', fate('dead'));
+      def('fate_divided', 'Cells that divided at least once', '%', (g) => { const f = st.fate.byWell.get(g.well); return f && f.start ? (100 * f.div) / f.start : NaN; });
+      def('fate_died', 'Cells that died', '%', (g) => { const f = st.fate.byWell.get(g.well); return f && f.start ? (100 * f.dead) / f.start : NaN; });
+    }
     for (const c of cols) if (/~.*\|pearson$/.test(c)) { const [a, b] = c.split('|')[0].split('~'); def(c, `${label(a)} / ${label(b)} correlation`, 'r', (g) => S.median(pull(g, c))); }
     }
     let cyc = null, cycMark = null;
@@ -441,7 +487,7 @@
     }
     for (const d of D) d.zprime = S.zPrime(pos.map((g) => g.v[d.id]), neg.map((g) => g.v[d.id]));
 
-    const T = R.target, byGoal = M3 ? { penetration: T && T + '|core_rim', size: 'volume', count: 'nuclei', intensity: T && T + '|cell_mean', phenotype: '_distance' } : BF ? { growth: st.times.length > 1 && 'growth', size: 'nuc_area', count: 'count', intensity: T && T + '|cell_mean', phenotype: '_distance' } : { membrane: R.membrane && (T || R.membrane.channel) + '|mem_excess', spots: T && T + '|spots', translocation: T && T + '|nc_ratio', cellcycle: ['cc_G2M', 'cc_G2', 'cc_S', 'cc_M'].find((k) => D.some((d) => d.id === k)), coloc: (D.find((d) => /pearson$/.test(d.id)) || {}).id, combination: 'count', organelle: R.organelle && (R.organelle.partner && /mitophag|engulf|autophag|lysosom/i.test(st.input.goal) ? 'net_enrich' : 'net_objlen'), count: 'count', size: R.membrane && /cell (size|area)/i.test(st.input.goal) ? 'cell_area' : 'nuc_area', intensity: T && T + ((st.channelStats[T] || {}).nucLike > 0.6 ? '|nuc_mean' : '|cell_mean'), phenotype: '_distance' };
+    const T = R.target, byGoal = M3 ? { penetration: T && T + '|core_rim', size: 'volume', count: 'nuclei', intensity: T && T + '|cell_mean', phenotype: '_distance' } : BF ? { growth: st.times.length > 1 && 'growth', size: 'nuc_area', count: 'count', intensity: T && T + '|cell_mean', phenotype: '_distance' } : { membrane: R.membrane && (T || R.membrane.channel) + '|mem_excess', spots: T && T + '|spots', translocation: T && T + '|nc_ratio', cellcycle: ['cc_G2M', 'cc_G2', 'cc_S', 'cc_M'].find((k) => D.some((d) => d.id === k)), coloc: (D.find((d) => /pearson$/.test(d.id)) || {}).id, combination: 'count', traffic: R.traffic && R.traffic.channel + (R.traffic.partner && /deliver|degrad|payload|release|reach(es|ing)? the (lysosom|endosom)/i.test(st.input.goal) && !/internali[sz]|uptake|taken? in|how much/i.test(st.input.goal) ? '|ves_delivered' : '|taken_in'), tracking: st.fate && (/death|die|dying|apopto|kill|surviv/i.test(st.input.goal) ? 'fate_died' : 'fate_divided'), organelle: R.organelle && (R.organelle.partner && /mitophag|engulf|autophag|lysosom/i.test(st.input.goal) ? 'net_enrich' : 'net_objlen'), count: 'count', size: R.membrane && /cell (size|area)/i.test(st.input.goal) ? 'cell_area' : 'nuc_area', intensity: T && T + ((st.channelStats[T] || {}).nucLike > 0.6 ? '|nuc_mean' : '|cell_mean'), phenotype: '_distance' };
 
     // Phenotypic distance over non-redundant readouts
     const live = rows.filter((g) => g.used.length && g.cells > 0), feats = [];
@@ -547,7 +593,21 @@
       if (e.length >= 12 && i.length >= 12) { const d = S.median(e.map((g) => g.v.count)) / S.median(i.map((g) => g.v.count)) - 1; if (Math.abs(d) > 0.2) F(`Outer wells have ${f1(100 * Math.abs(d), 0)}% ${d < 0 ? 'fewer' : 'more'} cells than inner wells.`, 'This can be an edge effect, or simply where treatments were placed.', 'warn'); }
     }
     if (primary.startsWith('cc_')) F('Cell-cycle phases are estimated from DNA content alone.', 'S phase overlaps G1 and G2/M without EdU or a similar marker, and G2 cannot be told from mitosis.', 'warn');
-    st.summary = { rows, readouts: D, primary, combo, mech, pull, gateFor, pool, cycleMarkers: cycMark && Object.fromEntries(Object.entries(cycMark).map(([k, v]) => [k, v.channel])), refKind, time: tLast, neg: neg.length, pos: pos.length, hits: hits.map((g) => g.key), fits, pca: pcaOut, findings, feats, cellCycle: cyc && { g1: cyc.g1 }, cols };
+    // Trafficking kinetics: how fast each arm takes the cargo in, from the time course itself
+    let kinetics = null;
+    if (R.traffic && st.times.length >= 4) try {
+      const cn = R.traffic.channel + '|taken_in', unit = st.timeUnit || 'frames', out = [];
+      const wells = new Map(); for (const g of rows) { const k = g.info.compound ? g.info.compound + (g.info.conc != null ? ' ' + g.info.conc + (st.concUnit ? ' ' + st.concUnit : '') : '') : g.key; if (!wells.has(k)) wells.set(k, new Set()); wells.get(k).add(g.key.split('|').slice(0, 2).join('|')); }
+      for (const [name, keys] of wells) {
+        const pts = st.times.map((t) => { const v = []; for (const f of st.fields) { if (f.t !== t || !keys.has([f.plate, f.well].join('|'))) continue; const r = st.results.get(f.key); if (!r) continue; const j = r.cols.indexOf(cn); if (j >= 0) for (let i = 0; i < r.n; i++) if (Number.isFinite(r.data[j][i])) v.push(r.data[j][i]); } return [t, v.length > 20 ? S.median(v) : NaN]; });
+        const k = HCI.traffic.kinetics(pts);
+        out.push({ name, points: pts, ...k });
+        if (k.ok && k.plateau - k.base > 5) F(`${name}: half of the cargo that ever goes in is inside by ${f1(k.halfTime)} ${unit}, levelling off near ${f1(k.plateau, 0)}% inside.`, `Fitted as a rise to a plateau over ${plural(pts.filter((p) => Number.isFinite(p[1])).length, 'time point')}, r² ${f1(k.r2, 2)}. ${f1(k.base, 0)}% was already inside at the first time point.`);
+        else if (!k.ok && pts.filter((p) => Number.isFinite(p[1])).length >= 4) F(`${name}: no clear rise in internal cargo over the time course (${k.reason}).`, 'Either the cargo does not go in, or the time points do not cover the rise.', 'warn');
+      }
+      kinetics = out;
+    } catch (e) { kinetics = null; }
+    st.summary = { rows, readouts: D, primary, combo, mech, kinetics, pull, gateFor, pool, cycleMarkers: cycMark && Object.fromEntries(Object.entries(cycMark).map(([k, v]) => [k, v.channel])), refKind, time: tLast, neg: neg.length, pos: pos.length, hits: hits.map((g) => g.key), fits, pca: pcaOut, findings, feats, cellCycle: cyc && { g1: cyc.g1 }, cols };
     return st.summary;
   }
   const lower = (s) => (/^[A-Z][a-z]/.test(s) && !/^(Hoechst|Draq|Alexa)/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);

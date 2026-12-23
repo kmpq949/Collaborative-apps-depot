@@ -95,3 +95,31 @@ Planted 14% fall-off on the synthetic plate; estimated at 8 to 18% depending on 
 - Private S3 through the companion (needs AWS credentials).
 
 Before using it for decisions, run it beside your current Harmony, MetaXpress or IN Carta analysis on a plate you know.
+
+## Single cells, organelles, trafficking and fate
+
+Measured against planted truth on synthetic plates, each built from a separate seed per well. Run them yourself: the demo menu in the browser tool, or `npm test`.
+
+| What | Measured | Planted |
+|---|---|---|
+| Responders, uniform shift | 92% of cells moved | 100% |
+| Responders, resistant subset | 71% of cells moved | 65% |
+| Cell cycle from EdU and pH3 | S 43%, M 2.2%, subG1 9%, G2 22%, over-4N 7% | 41 / 2.2 / 9 / 22 / 7 |
+| Bliss excess over a dose grid | 0.087 ± 0.035 | 0.082 |
+| Mitochondrial piece length, four arms | 21 / 4 / 5 / 13 px | filaments drawn at 40 / 10 / 12 / 80 steps |
+| Membrane potential inside the network | 1.00 / 0.35 / 0.57 / 1.11 relative | 1 / 0.33 / 0.6 / 1.1 |
+| Mitophagy, lysosomes on mitochondria above chance | 11.5-14.1x for the inducer, 0-3.5x for the rest | two thirds of lysosomes on mitochondria vs almost none |
+| Cell Painting mechanism matching | 9 of 10 blinded compounds matched to the right reference | 5 mechanisms, 2 unknowns each |
+| ADC internalization, final share inside | 44% and 65% | 40% and 72% |
+| ADC uptake half-time | 2.3 and 1.3 frames | 2.1 and 1.1 |
+| ADC vesicles reaching the lysosome | 40% and 55% | 50% and 62% |
+| Cells that divided, three arms | 45% / 32% / 4% | 55% / 36% / 4.5% |
+| Cells that died, three arms | 4% / 18% / 59% | 4.5% / 18% / 59% |
+
+Divisions are undercounted by about a fifth: a nucleus that divides while crossing another, or between two frames that are far apart, is read as one cell that moved. Deaths match on these plates, but only because few cells leave the field; where many do, the rate is a floor and the tool says so. The one Cell Painting miss put a proteasome inhibitor with the DNA-damage reference at r = 0.84, which is the kind of error profile matching makes when two mechanisms share a morphology.
+
+The planted and measured internalization shares are not the same quantity: the plate plants a fraction of cargo molecules, the tool measures a fraction of signal, and a ring of stain never empties completely. The half-time is the number to compare, and it is within 20%.
+
+## Workstation version
+
+The command-line version runs the same engine over the same dim-membrane plate and returns the same EC50 to three figures, the same Z', the same excluded fields. It is tested that way on every commit, so the two cannot drift apart.

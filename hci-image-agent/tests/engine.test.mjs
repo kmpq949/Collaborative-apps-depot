@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-for (const f of ['tiff', 'layout', 'vision', 'track', 'single', 'organelle', 'membrane', 'stats', 'illum', 'brightfield', 'volume', 'measure', 'agent', 'demo', 'model', 'report']) require(`../js/${f}.js`);
+for (const f of ['tiff', 'layout', 'vision', 'track', 'traffic', 'single', 'organelle', 'membrane', 'stats', 'illum', 'brightfield', 'volume', 'measure', 'agent', 'demo', 'model', 'report']) require(`../js/${f}.js`);
 const H = globalThis.HCI, L = H.layout, S = H.stats;
 const one = (path) => { const p = L.parse([{ path }]); const { well, field, channel, z, t } = p.planes[0]; return [p.rule, well, field, channel, z, t]; };
 
@@ -38,7 +38,7 @@ test('goal reading', () => {
   assert.equal(H.agent.parseGoal('NF-kB translocation')[0].id, 'translocation');
   assert.equal(H.agent.parseGoal('')[0].id, 'phenotype');
   for (const [q, id] of [['Which compounds reduce cell number, and what is the EC50?', 'count'], ['How many LC3 puncta per cell?', 'spots'], ['Which doses cause G2/M arrest in the cell cycle?', 'cellcycle'],
-    ['Which wells lose HER2 intensity?', 'intensity'], ['Trace closed-loop membranes from dim CellBrite', 'membrane'], ['Does the antibody cause HER2 internalization?', 'membrane'], ['Do LAMP1 and HER2 colocalize?', 'coloc'], ['Which wells have an unusual phenotype compared with DMSO?', 'phenotype'], ['Do treated spheroids change in size?', 'size']])
+    ['Which wells lose HER2 intensity?', 'intensity'], ['Trace closed-loop membranes from dim CellBrite', 'membrane'], ['Does the antibody cause HER2 internalization?', 'traffic'], ['Do LAMP1 and HER2 colocalize?', 'coloc'], ['Which wells have an unusual phenotype compared with DMSO?', 'phenotype'], ['Do treated spheroids change in size?', 'size']])
     assert.equal(H.agent.parseGoal(q)[0].id, id, q);
 });
 test('distance transform is exact', () => {
@@ -191,4 +191,47 @@ test('Cell Painting plate: unknown compounds are matched to the right reference'
   assert.ok(s.mech && s.mech.length >= 10, 'no profile matching');
   const where = (nm) => s.rows.find((r) => r.info.compound === nm.trim()), right = s.mech.filter((m) => m.best.moa === (d.truth[(where(m.name) || {}).well] || {}).moa).length;
   assert.ok(right >= 8, `${right} of ${s.mech.length} matched`);
+});
+
+test('ADC plate: surface to internal over time, and delivery to the lysosome', { timeout: 600000 }, async () => {
+  const d = await H.demo.adcDataset(), st = await new H.agent.Agent({ pool }).run({ ...d }), s = st.summary;
+  assert.equal(st.recipe.traffic.channel, 'ch3'); assert.equal(st.recipe.traffic.partner, 'ch4');
+  const at = (nm, t, k) => S.median(s.rows.filter((r) => r.info.compound + ' ' + r.info.conc === nm && r.t === t).map((r) => r.v[k]));
+  const first = Math.min(...st.times), last = Math.max(...st.times);
+  assert.ok(at('ADC 100', last, 'ch3|taken_in') - at('ADC 100', first, 'ch3|taken_in') > 25, 'no internalization');
+  assert.ok(Math.abs(at('Control IgG null', last, 'ch3|taken_in') - at('Control IgG null', first, 'ch3|taken_in')) < 6, 'control moved');
+  assert.ok(at('ADC 100', last, 'ch3|ves_delivered') > 25, 'nothing delivered to lysosomes');
+  const k = Object.fromEntries((s.kinetics || []).map((q) => [q.name, q]));
+  assert.ok(k['ADC 100 nM'].ok && k['ADC 10 nM'].ok && !k['Control IgG'].ok, 'kinetics fitted wrongly');
+  assert.ok(k['ADC 100 nM'].halfTime < k['ADC 10 nM'].halfTime, 'dose does not speed uptake');
+  assert.ok(Math.abs(k['ADC 100 nM'].halfTime - 1.12) < 0.6, `half-time ${k['ADC 100 nM'].halfTime}`);
+});
+test('live-cell plate: divisions and deaths per well', { timeout: 600000 }, async () => {
+  const d = await H.demo.liveDataset(), st = await new H.agent.Agent({ pool }).run({ ...d }), s = st.summary;
+  assert.ok(st.fate && st.fate.start > 100, 'no cells followed');
+  const by = (nm, k) => S.median(s.rows.filter((r) => r.info.compound + ' ' + r.info.conc === nm).map((r) => r.v[k]));
+  const truth = (nm, k) => S.median(s.rows.filter((r) => r.info.compound + ' ' + r.info.conc === nm).map((r) => (100 * d.truth[r.well][k]) / d.truth[r.well].cells));
+  for (const nm of ['DMSO null', 'Cytotoxic 1', 'Cytotoxic 10']) {
+    assert.ok(Math.abs(by(nm, 'fate_divided') - truth(nm, 'divisions')) < 10, `${nm} divisions ${by(nm, 'fate_divided')} vs ${truth(nm, 'divisions')}`);
+    assert.ok(by(nm, 'fate_died') < truth(nm, 'deaths') + 10 && by(nm, 'fate_died') > 0.5 * truth(nm, 'deaths') - 5, `${nm} deaths ${by(nm, 'fate_died')} vs ${truth(nm, 'deaths')}`);
+  }
+  assert.ok(by('DMSO null', 'fate_divided') > 2 * by('Cytotoxic 10', 'fate_divided'), 'dose does not stop division');
+});
+
+test('workstation version: same answer from the command line', { timeout: 900000 }, async () => {
+  const { execFile } = await import('node:child_process'), { promisify } = await import('node:util'), fs = await import('node:fs/promises'), os = await import('node:os'), path = await import('node:path');
+  const run = promisify(execFile), dir = await fs.mkdtemp(path.join(os.tmpdir(), 'hci-cli-')), plate = path.join(dir, 'plate'), out = path.join(dir, 'out');
+  const d = await H.demo.membraneDataset();
+  for (const e of d.entries) { const p = path.join(plate, e.path); await fs.mkdir(path.dirname(p), { recursive: true }); await fs.writeFile(p, Buffer.from(e.data)); }
+  const rows = ['well,role,compound,conc']; for (const [w, m] of Object.entries(d.plateMap)) rows.push([w, m.role, m.compound ?? '', m.conc ?? ''].join(','));
+  await fs.writeFile(path.join(plate, 'platemap.csv'), rows.join('\n'));
+  const names = Object.entries(d.channelNames).map(([k, v]) => `${k}=${v}`).join(',');
+  const cli = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'bin', 'hci.mjs');
+  const { stdout } = await run(process.execPath, [cli, plate, '-q', d.goal, '--map', path.join(plate, 'platemap.csv'), '--channels', names, '-o', out, '--json', '--quiet', '-j', '2'], { maxBuffer: 1 << 24 });
+  const got = JSON.parse(stdout);
+  assert.ok(got.answer.length, 'no answer'); assert.equal(got.wells, Object.keys(d.plateMap).length);
+  const ec = got.answer.map((a) => /EC50 ([\d.]+)/.exec(a)).find(Boolean);
+  assert.ok(ec && Math.abs(+ec[1] - d.ec50) / d.ec50 < 0.5, `EC50 ${ec && ec[1]} vs planted ${d.ec50}`);
+  for (const f of ['report.html', 'wells.csv', 'run.json']) assert.ok((await fs.stat(path.join(out, f))).size > 500, `${f} missing or tiny`);
+  await fs.rm(dir, { recursive: true, force: true });
 });

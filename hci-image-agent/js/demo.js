@@ -264,6 +264,84 @@
       note: 'Planted truth: the two compounds are more than additive, adding 0.55 x (effect of D) x (effect of E) above the Bliss expectation.' };
   }
 
-  HCI.demo = { markerField, mitoField, mitoDataset, paintDataset, resistantDataset, comboDataset, organoidSeries, organoidDataset, spheroidStack, spheroidDataset, dataset, membraneDataset, membraneField, field, design, encode, rng };
+  /** A labelled antibody that starts on the cell surface and is taken inside over time, some of it reaching lysosomes. */
+  function adcSeries(o, seed) {
+    const R = rng(seed), W = 460, n = W * W, cells = [], out = [];
+    if (!NOISE) { const g = rng(99); NOISE = Float32Array.from({ length: 1 << 17 }, () => g.n()); }
+    for (let k = 0; k < 6000 && cells.length < 32; k++) { const x = 40 + R() * (W - 80), y = 40 + R() * (W - 80); if (cells.every((c) => Math.hypot(c.x - x, c.y - y) > 70)) cells.push({ x, y, r: 24 + 3 * R.n() }); }
+    const dot = (a, x, y, amp, sp) => { for (let j = Math.max(0, (y - 3 * sp) | 0); j <= Math.min(W - 1, y + 3 * sp); j++) for (let i = Math.max(0, (x - 3 * sp) | 0); i <= Math.min(W - 1, x + 3 * sp); i++) a[j * W + i] += amp * Math.exp(-((i - x) ** 2 + (j - y) ** 2) / (2 * sp * sp)); };
+    const ring = (a, c, amp) => { for (let j = Math.max(0, (c.y - c.r - 5) | 0); j <= Math.min(W - 1, c.y + c.r + 5); j++) for (let i = Math.max(0, (c.x - c.r - 5) | 0); i <= Math.min(W - 1, c.x + c.r + 5); i++) { const q = Math.hypot(i - c.x, j - c.y) - c.r; a[j * W + i] += amp * Math.exp(-(q * q) / 3.2); } };
+    const truth = [];
+    for (let t = 0; t < o.times; t++) {
+      const ch = [0, 1, 2, 3].map(() => new Float32Array(n)), inside = o.plateau * (1 - Math.exp(-o.k * t)), deliver = o.deliver * (1 - Math.exp(-o.k * t * 0.6));
+      for (const c of cells) {
+        for (let j = Math.max(0, c.y - 13) | 0; j <= Math.min(W - 1, c.y + 13); j++) for (let i = Math.max(0, c.x - 13) | 0; i <= Math.min(W - 1, c.x + 13); i++) ch[0][j * W + i] = Math.max(ch[0][j * W + i], 2400 / (1 + Math.exp((Math.hypot(i - c.x, j - c.y) - 9) * 1.7)));
+        ring(ch[1], c, 900); ring(ch[2], c, 1500 * (1 - inside));
+        const lyso = [];
+        for (let k = 0; k < 9; k++) { const a = R() * 6.283, rr = 12 + (c.r - 14) * Math.sqrt(R()), x = c.x + rr * Math.cos(a), y = c.y + rr * Math.sin(a); lyso.push([x, y]); dot(ch[3], x, y, 1700, 1.3); }
+        const nv = Math.round(14 * inside);
+        for (let k = 0; k < nv; k++) { let x, y; if (R() < deliver) { const q = lyso[(R() * lyso.length) | 0]; x = q[0]; y = q[1]; } else { const a = R() * 6.283, rr = 12 + (c.r - 14) * Math.sqrt(R()); x = c.x + rr * Math.cos(a); y = c.y + rr * Math.sin(a); } dot(ch[2], x, y, 3400, 1.25); }
+      }
+      let q = (R() * 1e6) | 0;
+      out.push(ch.map((a) => { const g = HCI.vision.gauss(a, W, W, 0.85); return Float32Array.from(g, (v, i) => Math.round(100 + v + 17 * NOISE[(q++ + ((i / W) | 0) * 7919) & 131071])); }));
+      truth.push(+(100 * inside).toFixed(1));
+    }
+    return { frames: out, w: W, truth: { cells: cells.length, inside: truth, halfTime: o.k > 0 ? +(Math.LN2 / o.k).toFixed(2) : null, delivered: +(100 * o.deliver).toFixed(0) } };
+  }
+  async function adcDataset(onProgress) {
+    const entries = [], plateMap = {}, truth = {}, arms = [
+      ['neg', 'Control IgG', null, { k: 0, plateau: 0.04, deliver: 0 }],
+      ['sample', 'ADC', 10, { k: 0.33, plateau: 0.55, deliver: 0.5 }],
+      ['pos', 'ADC', 100, { k: 0.62, plateau: 0.78, deliver: 0.62 }]], D = [];
+    for (let r = 2; r <= 4; r++) arms.forEach(([role, compound, conc, o], i) => D.push({ r, c: 2 + i, role, compound, conc, o }));
+    for (let i = 0; i < D.length; i++) {
+      const d = D[i], s = adcSeries({ ...d.o, times: 5 }, 2100 + i * 13), w = HCI.layout.well(d.r, d.c);
+      truth[w] = s.truth; plateMap[w] = { role: d.role, compound: d.compound, conc: d.conc };
+      s.frames.forEach((fr, t) => fr.forEach((im, k) => entries.push({ path: `Synthetic ADC plate/Images/r${String(d.r).padStart(2, '0')}c${String(d.c).padStart(2, '0')}f01p01-ch${k + 1}sk${t + 1}fk1fl1.tiff`, data: encode(im, s.w, s.w) })));
+      if (onProgress) onProgress((i + 1) / D.length); await new Promise((r) => setTimeout(r));
+    }
+    return { entries, truth, plateMap, concUnit: 'nM', channelNames: { ch1: 'Hoechst', ch2: 'CellBrite', ch3: 'ADC-AF647', ch4: 'LysoTracker' }, goal: 'How much of the ADC is internalized over time, and does it reach the lysosome?',
+      note: 'Planted truth: the control antibody stays on the surface; 10 nM ADC levels off at 55% inside with a half-time of 2.1 frames; 100 nM at 78% inside, half-time 1.1 frames. Frames are 2 h apart. Of the internal vesicles, about half reach a lysosome.' };
+  }
+  /** A time-lapse of nuclei that move, divide and die. */
+  function liveSeries(o, seed) {
+    const R = rng(seed), W = 420, n = W * W, out = [];
+    if (!NOISE) { const g = rng(99); NOISE = Float32Array.from({ length: 1 << 17 }, () => g.n()); }
+    const cells = [];
+    for (let k = 0; k < 4000 && cells.length < 22; k++) { const x = 30 + R() * (W - 60), y = 30 + R() * (W - 60); if (cells.every((c) => Math.hypot(c.x - x, c.y - y) > 62)) cells.push({ x, y, r: 10 + 1.6 * R.n(), div: R() < o.pDiv ? 1 + Math.floor(R() * (o.times - 2)) : -1, die: R() < o.pDie ? 1 + Math.floor(R() * (o.times - 2)) : -1, a: R() * 6.283 }); }
+    for (const c of cells) if (c.div > 0 && c.die > 0) { if (R() < 0.5) c.div = -1; else c.die = -1; }
+    let divs = 0, dies = 0;
+    for (const c of cells) { if (c.div > 0) divs++; if (c.die > 0) dies++; }
+    const disc = (a, x, y, r, amp) => { for (let j = Math.max(0, (y - r - 4) | 0); j <= Math.min(W - 1, y + r + 4); j++) for (let i = Math.max(0, (x - r - 4) | 0); i <= Math.min(W - 1, x + r + 4); i++) { const v = amp / (1 + Math.exp((Math.hypot(i - x, j - y) - r) * 1.8)); if (v > a[j * W + i]) a[j * W + i] = v; } };
+    for (let t = 0; t < o.times; t++) {
+      const im = new Float32Array(n);
+      for (const c of cells) {
+        c.x += 2.2 * R.n(); c.y += 2.2 * R.n();
+        if (c.die > 0 && t >= c.die + 2) continue;
+        if (c.die > 0 && t >= c.die) { disc(im, c.x, c.y, c.r * 0.55, 4600); continue; }
+        if (c.div > 0 && t >= c.div) { const d = c.r * 1.05; disc(im, c.x + d * Math.cos(c.a), c.y + d * Math.sin(c.a), c.r / Math.SQRT2, 2600); disc(im, c.x - d * Math.cos(c.a), c.y - d * Math.sin(c.a), c.r / Math.SQRT2, 2600); continue; }
+        disc(im, c.x, c.y, c.r, 2600);
+      }
+      let q = (R() * 1e6) | 0; const g = HCI.vision.gauss(im, W, W, 1);
+      out.push(Float32Array.from(g, (v, i) => Math.round(100 + v + 20 * NOISE[(q++ + ((i / W) | 0) * 7919) & 131071])));
+    }
+    return { images: out, w: W, truth: { cells: cells.length, divisions: divs, deaths: dies } };
+  }
+  async function liveDataset(onProgress) {
+    const entries = [], plateMap = {}, truth = {}, arms = [
+      ['neg', 'DMSO', null, { pDiv: 0.55, pDie: 0.05 }],
+      ['sample', 'Cytotoxic', 1, { pDiv: 0.2, pDie: 0.5 }],
+      ['pos', 'Cytotoxic', 10, { pDiv: 0.05, pDie: 0.75 }]], D = [];
+    for (let r = 2; r <= 4; r++) arms.forEach(([role, compound, conc, o], i) => D.push({ r, c: 2 + i, role, compound, conc, o }));
+    for (let i = 0; i < D.length; i++) {
+      const d = D[i], s = liveSeries({ ...d.o, times: 8 }, 3300 + i * 17), w = HCI.layout.well(d.r, d.c);
+      truth[w] = s.truth; plateMap[w] = { role: d.role, compound: d.compound, conc: d.conc };
+      s.images.forEach((im, t) => entries.push({ path: `Synthetic live plate/Images/r${String(d.r).padStart(2, '0')}c${String(d.c).padStart(2, '0')}f01p01-ch1sk${t + 1}fk1fl1.tiff`, data: encode(im, s.w, s.w) }));
+      if (onProgress) onProgress((i + 1) / D.length); await new Promise((r) => setTimeout(r));
+    }
+    return { entries, truth, plateMap, concUnit: 'µM', channelNames: { ch1: 'Hoechst' }, goal: 'Track single cells: how often do they divide, and how often do they die?',
+      note: 'Planted truth: 55% of DMSO cells divide once over 8 frames and 5% die; at 10 µM, 75% die and almost none divide. Frames are 1 h apart.' };
+  }
+  HCI.demo = { adcSeries, adcDataset, liveSeries, liveDataset, markerField, mitoField, mitoDataset, paintDataset, resistantDataset, comboDataset, organoidSeries, organoidDataset, spheroidStack, spheroidDataset, dataset, membraneDataset, membraneField, field, design, encode, rng };
   if (typeof module !== 'undefined' && module.exports) module.exports = HCI;
 })(typeof self !== 'undefined' ? self : globalThis);

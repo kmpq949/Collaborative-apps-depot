@@ -39,7 +39,17 @@ Every decision is logged with its reason. You can pause before the full run, adj
 
 ### Questions it understands
 
-How deep a drug penetrates a spheroid, organoid growth over time, cell number, membrane signal and internalization, nucleus or spheroid size, foci and other spots, nuclear translocation, marker intensity, DNA-content cell cycle, colocalization, and overall phenotype. If the question names none of these it measures overall phenotype.
+How deep a drug penetrates a spheroid, organoid growth over time, cell number, membrane signal, nucleus or spheroid size, foci and other spots, nuclear translocation, marker intensity, cell cycle, colocalization, mitochondrial networks and mitophagy, antibody or cargo trafficking from surface to lysosome, single-cell fate in a time-lapse, drug combinations, and overall phenotype. If the question names none of these it measures overall phenotype.
+
+Some of these are worth spelling out:
+
+- **Single-cell responders.** Whether a shift is the whole population moving or a subset moving a long way, gated against your own controls on a log scale, with the share of cells that moved and the share spared.
+- **Cell cycle from markers.** EdU and phospho-H3 when they are on the plate, so S and M are called from the markers and not from DNA content alone; subG1 and over-4N are reported separately.
+- **Drug combinations.** Bliss, highest single agent and a Loewe combination index over a dose grid, with the verdict held back unless the mean excess is more than twice its own standard error.
+- **Mitochondria.** The network is skeletonised: pieces per cell, mean piece length, branch points and branch length, plus membrane potential inside the network only. With a lysosome channel it reports mitophagy as overlap above chance, which is what a lysosome dropped at random would give.
+- **Trafficking.** Cargo is split into a band at the cell surface and everything inside, vesicles inside are counted, and the share of them sitting on a lysosome is reported. Over a time course it fits the rise to a plateau and gives a half-time.
+- **Single-cell fate.** Cells are followed frame to frame, bridging up to two missed frames. A division is one nucleus becoming two of about half the size beside it; a death is a track that ends after the nucleus has shrunk or condensed. Cells that leave the field are counted as lost, not dead, so the rates are a floor.
+- **Cell Painting.** Radial and granularity features per channel, and unknown compounds matched to labelled reference compounds by the correlation of their whole z-profile.
 
 ### Is it AI?
 
@@ -54,6 +64,18 @@ It reports volume, nuclei detected, core-to-rim ratio, and the depth at which a 
 **Brightfield** runs when the images are transmitted light. Organoids are found by their dark rim, each traced as its own closed outline, and followed over time. Incucyte file names give real hours. Fluorescence in the same field is measured inside each outline.
 
 **Uneven illumination** is learned from the brightness of nuclei against their position over many fields. It is corrected only when two halves of the plate agree, and can be switched off.
+
+## Workstation version
+
+The same engine, run from the command line instead of a browser, for whole plates on a lab workstation or a shared server. It is the same JavaScript, so the numbers cannot drift between the two.
+
+```bash
+npm install -g .    # or run it in place with: node bin/hci.mjs
+hci ./Plate1/Images -q "Does the compound raise gH2AX foci per nucleus, and at what dose?" \
+    --channels ch1=Hoechst,ch2=gH2AX,ch3=Tubulin --map platemap.csv -o ./report
+```
+
+It writes `report.html`, `wells.csv`, `run.json` and, with `--cells`, one row per cell. `--jobs` sets how many fields are measured at once (one worker thread each, default: cores minus one). `--json` prints the findings as JSON for a pipeline. Nothing leaves the machine. `hci --help` lists the options.
 
 ## Methods
 

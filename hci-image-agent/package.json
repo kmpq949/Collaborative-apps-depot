@@ -5,5 +5,16 @@
   "private": true,
   "scripts": {
     "test": "node --test tests/*.test.mjs"
-  }
+  },
+  "bin": {
+    "hci": "bin/hci.mjs"
+  },
+  "files": [
+    "app.sh",
+    "bin",
+    "bridge.py",
+    "css",
+    "index.html",
+    "js"
+  ]
 }

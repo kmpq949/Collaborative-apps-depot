@@ -205,30 +205,19 @@
       if (cap) for (let i = 0; i < F.images[c].length; i += 3) { const v = F.images[c][i]; if (v === cap || v === 4095 || v === 16383) k++; }
       sat[c] = k / Math.ceil(F.images[c].length / 3);
     }
-    // Organelles: networks, overlap between compartments, and where a marker sits in the cell
-    const org = {};
-    for (const o of R.organelles || []) {
-      if (!F.images[o.channel]) continue;
-      const m = HCI.organelle.mask(small[o.channel], w, h, cell, Math.max(0.8, o.sigma / b), o.cut, (R.noise[o.channel] || 1) / b);
-      org[o.channel] = m;
-      const net = HCI.organelle.network(m, cell, w, h, n), px2 = b * b;
-      add(o.channel + '|org_count', A((l) => net.count[l]));
-      add(o.channel + '|org_area', A((l) => net.area[l] * px2));
-      add(o.channel + '|org_fraction', A((l) => net.area[l] / ca[l]));
-      add(o.channel + '|org_thinness', A((l) => net.thin[l]));
-      add(o.channel + '|org_piece', A((l) => (net.count[l] ? (net.area[l] * px2) / net.count[l] : NaN))); add(o.channel + '|org_largest', A((l) => (net.area[l] > 0 ? (100 * net.largest[l]) / net.area[l] : NaN)));
-      const os = new Float64Array(n + 1), im0 = small[o.channel]; for (let i = 0; i < m.length; i++) if (m[i]) os[cell[i]] += im0[i];
-      add(o.channel + '|org_mean', A((l) => (net.area[l] > 0 ? os[l] / net.area[l] : NaN)));
-    }
-    for (const [x, y] of R.overlaps || []) {
-      if (!org[x] || !org[y]) continue;
-      const o1 = HCI.organelle.overlap(org[x], org[y], small[x], cell, n), o2 = HCI.organelle.overlap(org[y], org[x], small[y], cell, n);
-      add(x + '>' + y + '|overlap', A((l) => o1.signal[l])); add(y + '>' + x + '|overlap', A((l) => o2.signal[l]));
-    }
-    if (R.traffic && F.images[R.traffic.channel]) {
-      const t = HCI.organelle.compartments(small[R.traffic.channel], cell, rim, org[R.traffic.compartment] || null, n, 0);
-      add(R.traffic.channel + '|at_surface', A((l) => 100 * t.membrane[l])); add(R.traffic.channel + '|internal', A((l) => 100 * t.internal[l]));
-      if (org[R.traffic.compartment]) add(R.traffic.channel + '|in_' + R.traffic.compartment, A((l) => 100 * t.compartment[l]));
+    // Trafficking: where a labelled molecule sits — on the surface, in vesicles inside, or already in a second compartment
+    if (R.traffic && small[R.traffic.channel]) {
+      const tc = R.traffic.channel, px = R.traffic.scale / b, nz = Math.max(1e-6, (R.noise[tc] || 1) / b);
+      let partner = null;
+      if (R.traffic.partner && small[R.traffic.partner]) partner = HCI.organelle.mask(small[R.traffic.partner], w, h, Math.max(0.8, px), R.traffic.k || 3, Math.max(1e-6, (R.noise[R.traffic.partner] || 1) / b));
+      const t = HCI.traffic.compartments(small[tc], cell, S.lab, rim || dist, w, h, n, Math.max(0.9, px), 3 * nz, partner, Math.max(1.5, 2.5 / b));
+      add(tc + '|at_surface', A((l) => (t.sn[l] > 3 ? t.surf[l] / t.sn[l] : NaN)));
+      add(tc + '|internal', A((l) => (t.inn[l] > 10 ? t.inner[l] / t.inn[l] : NaN)));
+      add(tc + '|in_out', A((l) => (t.sn[l] > 3 && t.inn[l] > 10 && t.surf[l] > 0 ? t.inner[l] / t.inn[l] / (t.surf[l] / t.sn[l]) : NaN)));
+      add(tc + '|taken_in', A((l) => (t.sn[l] > 3 && t.inn[l] > 10 ? (100 * t.inner[l]) / (t.inner[l] + t.surf[l] || NaN) : NaN)));
+      add(tc + '|vesicles', A((l) => t.ves[l]));
+      add(tc + '|ves_bright', A((l) => (t.ves[l] ? t.amp[l] / t.ves[l] : NaN)));
+      if (partner) { add(tc + '|ves_delivered', A((l) => (t.ves[l] >= 2 ? (100 * t.vesIn[l]) / t.ves[l] : NaN))); add('ves_n', A((l) => t.ves[l])); add('ves_in', A((l) => t.vesIn[l])); }
     }
     if (R.organelle && small[R.organelle.channel]) {
       const O = HCI.organelle, oc = R.organelle.channel, px = R.organelle.scale / b, mk = O.mask(small[oc], w, h, Math.max(0.8, px), R.organelle.k || 3, Math.max(1e-6, (R.noise[oc] || 1) / b));

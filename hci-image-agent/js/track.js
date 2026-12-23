@@ -21,12 +21,15 @@
 
   /**
    * Follow objects across frames, bridging up to `gap` missed frames.
-   * A division is one object becoming two nearby, each about half the size. A disappearance is a track that ends early.
+   * A division is one object becoming two nearby, each about half the size. A disappearance is a track that ends early:
+   * with `shrink`/`bright` set, one whose nucleus had shrunk or condensed by then is called a death rather than a cell
+   * that simply left the field.
    */
   function follow(res, opts) {
-    const o = Object.assign({ gap: 2, divide: true }, opts), a0 = col(res[0], 'nuc_area');
-    const live = Array.from({ length: res[0].n }, (_, i) => ({ id: i, seen: 0, x: col(res[0], 'x')[i], y: col(res[0], 'y')[i], a: a0[i], born: 0, root: i }));
-    let next = res[0].n; const frames = [], events = { divisions: [], lost: [] }, start = res[0].n;
+    const o = Object.assign({ gap: 2, divide: true, shrink: 0.62, bright: 1.3, segCol: '', edge: null }, opts), a0 = col(res[0], 'nuc_area');
+    const bright = (r, i) => { const j = r.cols.indexOf(o.segCol); return j < 0 ? NaN : r.data[j][i]; };
+    const live = Array.from({ length: res[0].n }, (_, i) => ({ id: i, seen: 0, x: col(res[0], 'x')[i], y: col(res[0], 'y')[i], a: a0[i], a0: a0[i], i0: bright(res[0], i), b: bright(res[0], i), out: o.edge ? o.edge(res[0], i) : false, born: 0, root: i }));
+    let next = res[0].n; const frames = [], events = { divisions: [], lost: [], deaths: [] }, start = res[0].n;
     for (let t = 0; t < res.length; t++) {
       const r = res[t], id = new Int32Array(r.n).fill(-1), root = new Int32Array(r.n).fill(-1), x = col(r, 'x'), y = col(r, 'y'), a = col(r, 'nuc_area');
       if (!t) { for (let i = 0; i < r.n; i++) { id[i] = i; root[i] = i; } }
@@ -39,17 +42,22 @@
           const j2 = m.second(k, taken); if (j2 < 0) continue;
           const sum = a[first] + a[j2], ok = Math.abs(Math.log(sum / L[k].a)) < 0.5 && a[first] > 0.3 * sum && a[j2] > 0.3 * sum && Math.hypot(x[first] - x[j2], y[first] - y[j2]) < 3.2 * Math.sqrt(sum / Math.PI);
           if (!ok) continue;
-          taken[j2] = 1; id[j2] = next; root[j2] = L[k].root; live.push({ id: next++, seen: t, x: x[j2], y: y[j2], a: a[j2], born: t, root: L[k].root });
+          taken[j2] = 1; id[j2] = next; root[j2] = L[k].root; live.push({ id: next++, seen: t, x: x[j2], y: y[j2], a: a[j2], a0: a[j2], i0: bright(r, j2), b: bright(r, j2), out: o.edge ? o.edge(r, j2) : false, born: t, root: L[k].root });
           events.divisions.push({ t, parent: L[k].id });
         }
-        for (let j = 0; j < r.n; j++) { if (id[j] >= 0) { const v = live.find((q) => q.id === id[j]); Object.assign(v, { seen: t, x: x[j], y: y[j], a: a[j] }); } else { id[j] = next; root[j] = next; live.push({ id: next++, seen: t, x: x[j], y: y[j], a: a[j], born: t, root: next - 1 }); } }
+        for (let j = 0; j < r.n; j++) { if (id[j] >= 0) { const v = live.find((q) => q.id === id[j]); Object.assign(v, { seen: t, x: x[j], y: y[j], a: a[j], b: bright(r, j), out: o.edge ? o.edge(r, j) : false }); } else { id[j] = next; root[j] = next; live.push({ id: next++, seen: t, x: x[j], y: y[j], a: a[j], a0: a[j], i0: bright(r, j), b: bright(r, j), out: o.edge ? o.edge(r, j) : false, born: t, root: next - 1 }); } }
       }
       frames.push({ id, root });
     }
     const last = res.length - 1;
-    for (const v of live) if (v.seen < last && v.born === 0) events.lost.push({ id: v.id, at: v.seen });
+    for (const v of live) {
+      if (v.seen >= last) continue;
+      const shrunk = v.a0 > 0 && v.a < o.shrink * v.a0, hot = Number.isFinite(v.i0) && v.i0 > 0 && v.b > o.bright * v.i0;
+      if (!v.out && (shrunk || hot)) events.deaths.push({ id: v.id, at: v.seen, why: shrunk ? 'shrank' : 'condensed' });
+      else if (v.born === 0) events.lost.push({ id: v.id, at: v.seen });
+    }
     const kept = new Set(Array.from(frames[last].root).filter((r) => r < start)).size;
-    return { frames, events, start, kept, survival: start ? kept / start : NaN, divisionRate: start ? events.divisions.length / start : NaN };
+    return { frames, events, start, kept, tracks: next, survival: start ? kept / start : NaN, divisionRate: start ? events.divisions.length / start : NaN, deathRate: start ? events.deaths.length / start : NaN };
   }
   HCI.track = { link, follow, col };
   if (typeof module !== 'undefined' && module.exports) module.exports = HCI;
