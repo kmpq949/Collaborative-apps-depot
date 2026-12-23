@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Give it the location of a high-content imaging dataset and a question. It plans, segments, checks itself, and reports.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700;800&display=swap">
-<link rel="stylesheet" href="css/styles.css?v=9">
+<link rel="stylesheet" href="css/styles.css?v=11">
 </head>
 <body>
 <header class="ask"><div class="wrap">
@@ -32,10 +32,15 @@
         <label>Z-stacks<select id="depth"><option value="auto">Automatic: 3D if you ask about depth, spheroids or organoids</option><option value="3d">True 3D</option><option value="2d">Flatten to 2D</option></select></label>
         <label>Z step, µm<input id="zstep" type="number" min="0.05" max="200" step="any" placeholder="Read from the files"></label>
         <label>Pixel size, µm<input id="px" type="number" min="0.02" max="50" step="any" placeholder="Read from the files"></label>
+        <label>Deconvolution<select id="dcOn"><option value="">Off</option><option value="auto">On, usual strength</option><option value="light">On, light (8 rounds)</option><option value="standard">On, standard (15 rounds)</option><option value="strong">On, strong (30 rounds)</option></select></label>
+        <label>Objective NA<input id="dcNa" type="number" min="0.1" max="1.49" step="any" placeholder="Read from the files"></label>
+        <label>Microscope type<select id="dcType"><option value="">Read from the files</option><option value="confocal">Confocal or spinning disk</option><option value="widefield">Widefield</option></select></label>
+        <label>Immersion<select id="dcMed"><option value="">Air below NA 1, otherwise water</option><option value="air">Air</option><option value="water">Water</option><option value="silicone">Silicone</option><option value="oil">Oil</option></select></label>
         <label>Plate map CSV (well, compound, concentration, role)<input id="map" type="file" accept=".csv,.tsv,.txt"></label>
         <label>Reuse a saved run (.json)<input id="recipe" type="file" accept=".json"></label>
       </div>
       <label class="tick"><input type="checkbox" id="pause">Show me the plan and wait before measuring the whole plate</label>
+      <label class="tick"><input type="checkbox" id="dcSpots">When deconvolving, also use the sharpened image to count spots and vesicles (usually not better)</label>
       <label class="tick"><input type="checkbox" id="even" checked>Correct uneven illumination when the plate shows it clearly</label>
       <label class="tick" id="modelRow" hidden><input type="checkbox" id="useModel"><span>Let <span id="modelName"></span> plan and interpret. It receives your question, channel names, treatment names and summary numbers. Images are never sent.</span></label>
     </details>
@@ -86,6 +91,6 @@
 </main>
 <footer><div class="wrap">Research use only. Classical segmentation. 2D nuclei benchmarked at F1 0.84 on 50 held-out annotated images; 3D, membrane and brightfield modes tested mainly on synthetic data. Check the outlines on your own cells. <a href="https://github.com/kmpq949/Collaborative-apps-depot/tree/main/hci-image-agent">Source, methods and validation</a></div></footer>
 <div id="tip" hidden></div>
-<script src="js/tiff.js?v=9"></script><script src="js/layout.js?v=9"></script><script src="js/vision.js?v=9"></script><script src="js/membrane.js?v=9"></script><script src="js/stats.js?v=9"></script><script src="js/single.js?v=9"></script><script src="js/organelle.js?v=9"></script><script src="js/traffic.js?v=9"></script><script src="js/track.js?v=9"></script><script src="js/illum.js?v=9"></script><script src="js/brightfield.js?v=9"></script><script src="js/volume.js?v=9"></script><script src="js/measure.js?v=9"></script><script src="js/agent.js?v=9"></script><script src="js/demo.js?v=9"></script><script src="js/sources.js?v=9"></script><script src="js/model.js?v=9"></script><script src="js/report.js?v=9"></script><script src="js/app.js?v=9"></script>
+<script src="js/tiff.js?v=11"></script><script src="js/layout.js?v=11"></script><script src="js/vision.js?v=11"></script><script src="js/membrane.js?v=11"></script><script src="js/stats.js?v=11"></script><script src="js/single.js?v=11"></script><script src="js/organelle.js?v=11"></script><script src="js/traffic.js?v=11"></script><script src="js/track.js?v=11"></script><script src="js/illum.js?v=11"></script><script src="js/brightfield.js?v=11"></script><script src="js/volume.js?v=11"></script><script src="js/rl-wasm.js?v=11"></script><script src="js/deconv.js?v=11"></script><script src="js/measure.js?v=11"></script><script src="js/agent.js?v=11"></script><script src="js/demo.js?v=11"></script><script src="js/sources.js?v=11"></script><script src="js/model.js?v=11"></script><script src="js/report.js?v=11"></script><script src="js/app.js?v=11"></script>
 </body>
 </html>

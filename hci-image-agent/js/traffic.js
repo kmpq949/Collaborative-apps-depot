@@ -9,7 +9,7 @@
    * Split a cargo channel into surface and internal signal, using the membrane loop when there is one
    * and a thin band at the cell edge when there is not. Vesicles are the bright spots inside.
    */
-  function compartments(cargo, cell, nuc, rim, w, h, n, sigma, spotT, partner, band) {
+  function compartments(cargo, cell, nuc, rim, w, h, n, sigma, spotT, partner, band, crisp) {
     const surf = new Float64Array(n + 1), sn = new Float64Array(n + 1), inner = new Float64Array(n + 1), inn = new Float64Array(n + 1);
     const edge = rim || null, bw = band || 1.5;
     for (let i = 0; i < cargo.length; i++) {
@@ -17,7 +17,7 @@
       const atEdge = edge ? edge[i] <= bw : false;
       if (atEdge) { surf[l] += cargo[i]; sn[l]++; } else if (!nuc[i]) { inner[l] += cargo[i]; inn[l]++; }
     }
-    const dog = V().gauss(cargo, w, h, sigma), wide = V().gauss(cargo, w, h, sigma * 2.2);
+    const src = crisp || cargo, dog = V().gauss(src, w, h, sigma), wide = V().gauss(src, w, h, sigma * 2.2); // vesicles from the deconvolved image when there is one, brightness always from the original
     for (let i = 0; i < dog.length; i++) dog[i] -= wide[i];
     const mask = new Uint8Array(cargo.length);
     for (let i = 0; i < mask.length; i++) mask[i] = cell[i] && !(edge && edge[i] <= bw) ? 1 : 0;

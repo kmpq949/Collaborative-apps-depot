@@ -125,6 +125,33 @@ The one Cell Painting miss put a proteasome inhibitor with the DNA-damage refere
 
 The planted and measured internalization shares are not the same quantity: the plate plants a fraction of cargo molecules, the tool measures a fraction of signal, and a ring of stain never empties completely. The same compression makes the fitted plateau too low, which in turn makes the half-time read about a third short on this plate: 1.4 and 0.8 frames against 2.1 and 1.1 planted. It ranks doses correctly and the fits are tight (r² 0.99 and 1.00), so treat it as a relative rate for comparing arms on one plate, not as an absolute rate constant.
 
+## Deconvolution and spot size
+
+Synthetic stacks blurred with an independent vectorial microscope model (`psfmodels`), then given photon and camera noise. Not yet tried on real images.
+
+| Task | Original | Deconvolved |
+|---|---|---|
+| Network found, widefield 20x/0.75, dim | 70% | 95% |
+| Network found, widefield 40x/0.95, dim | 75% | 87% |
+| Network found, widefield 20x and 40x, bright | 96% and 85% | 97% and 88% |
+| Network found, confocal 63x/1.15 | 81-82% | 86-87% |
+| Network found, confocal 40x/1.1 | 91% | 91% |
+| Whole tool, dim widefield mitochondria plate, network length | 52-65% of drawn | 56-67% of drawn |
+| Foci per nucleus, widefield 40x (20 planted) | 19.7-19.9 | 19.9 |
+| Foci per nucleus, confocal 40x (20 planted) | 19.6 | 18.1-18.4 |
+| Foci per nucleus, very dim confocal 40x (20 planted) | 4.3-5.1 | 1.5-2.5 |
+| Nuclei in a spheroid, widefield 20x | 97% | 94-95% |
+| Nuclei in a spheroid, widefield 10x | 78% | 56-59% |
+| Nuclei in a spheroid, confocal 10x and 20x | 100% | 100% |
+
+So it helps networks in hazy or finely sampled images, and does not help counting. In the full tool the gain on networks was small. In very dim confocal images it makes counting worse.
+
+**Spot size.** The same plates showed that the spot counter was tuned to the wrong size when nuclei are large in pixels (40x and above): it found 4 of 20 foci on a confocal plate. It now tries several sizes on the sample fields and finds 19.6 of 20. Very dim foci are still badly undercounted. Images with nuclei under about 32 px across are analysed exactly as before.
+
+## A fault fixed on 23 December 2026
+
+When a folder was chosen in the browser, files could arrive in a different order for each well, and some values were then read from the wrong channel. Any readout tied to a channel could be affected, in the plate view, the report and both CSV files. Counts and nuclear shape were not. Demos and the command line were not affected, because they list files in order. A test now shuffles the files and checks every value. Results made from a chosen or dropped folder before this date should be run again.
+
 ## Workstation version
 
 Two checks, and what each one covers:

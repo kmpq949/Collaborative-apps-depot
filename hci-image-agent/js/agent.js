@@ -95,9 +95,12 @@
       const partial = fields.length - full.length;
       if (!full.length) throw new Error('No field has all channels (' + channels.join(', ') + '). The file names may mix several datasets.');
       fields = full;
+      // Browsers list files in no particular order. Every field must hold its channels in the same order, or columns would be mixed up between wells.
+      for (const f of fields) f.channels = Object.fromEntries(channels.map((c) => [c, f.channels[c]]));
       const wells = [...new Set(fields.map((f) => f.well))], plates = [...new Set(fields.map((f) => f.plate))], times = [...new Set(fields.map((f) => f.t))].sort((a, b) => a - b);
       const zN = Math.max(...fields.slice(0, 50).map((f) => f.channels[channels[0]].length));
       const label = (c) => names[c] || c;
+      st.optics = meta.optics || { waves: {} };
       Object.assign(st, { instrument: L.instrument, rule: L.rule, channels, names, label, fields, wells, plates, times, pixelSize: input.pixelSize || meta.pixelSize || info.pixelSize || null, zStep: input.zStep || meta.zStep || info.zStep || null, zN, timeUnit: L.timeUnit || '', format: HCI.layout.plateFormat(wells), info });
       this.log('survey', `Found ${plural(planes.length, 'image plane')}: ${plural(plates.length, 'plate')}, ${plural(wells.length, 'well')}, ${plural(fields.length, 'field')}, ${plural(channels.length, 'channel')}${zN > 1 ? ', ' + zN + ' z planes' : ''}${times.length > 1 ? ', ' + times.length + ' time points' : ''}.`,
         `Naming: ${L.instrument}. Images are ${info.width} x ${info.height}, ${info.bits}-bit.${ex.note ? ' ' + ex.note + '.' : ''}`);
@@ -136,14 +139,15 @@
       } else if (use3d) R = await this.plan3d(goals, sample, input);
       else if (this.isBrightfield(goals)) R = this.planBF(goals, input);
       else R = await this.plan(goals, sample, input);
-      this.pool.limit = R.mode === '3d' ? 3 : 0;
+      this.pool.limit = R.deconv ? 2 : R.mode === '3d' ? 3 : 0; // deconvolution holds whole stacks in memory
       this.check();
       st.recipe = R;
+      if (R.deconv && !HCI.deconv.uses(R).length) this.log('plan', 'Deconvolution changes the picture here, not the numbers.', 'Only organelle networks are measured on the sharpened image by default. You can also turn it on for spots and vesicles, though tests found no gain there.', 'warn');
+      this.emit('plan', R); // show a sample field first, so there is something to approve
       if (this.approve) { const ok = await this.approve(R); if (ok === false) this.stop(); this.check(); }
 
       // ---------- ACT
       this.emit('phase', 'measure');
-      this.emit('plan', R);
       let done = 0;
       st.results = new Map();
       const fails = [], t0 = Date.now();
@@ -205,7 +209,31 @@
       if (target) this.log('plan', `Depth profile: ${label(target)} by distance from the surface.`, `${named ? 'Named in your question.' : 'Your question named no channel, so I took the strongest.'} Light lost on the way through tissue is estimated from ${label(seg)} and corrected. This assumes ${label(seg)} itself stains evenly; if the stain does not reach the core, core signal will be overestimated.`, named ? 'info' : 'warn');
       if (st.zStep > 0.5 * nuc) this.log('plan', `The z step (${sig(st.zStep)} µm) is coarse for nuclei of ${f1(nuc)} µm, so nuclei will be undercounted.`, 'Volume and depth profiles are much less affected. A step of half a nucleus or less is better for counting.', 'warn');
       const an = goals.map((g) => g.id).filter((g) => ['penetration', 'size', 'count', 'intensity', 'phenotype'].includes(g));
-      return { version: VERSION, mode: '3d', object: 'spheroid', segChannel: seg, channels: use, target, diam: nuc / st.pixelSize, seg: { method: 'otsu', smooth: 1, split: 1, sens: 1 }, score: 1, repairBelow: 0, body: { channel: null }, membrane: null, spots: [], offsets: {}, noise: {}, gray: {}, names: st.names, analyses: an.length ? an : ['size'], vol: { px: st.pixelSize, dz: st.zStep, nuc, minUm: Math.max(30, 3 * nuc) } };
+      const R = { version: VERSION, mode: '3d', object: 'spheroid', segChannel: seg, channels: use, target, diam: nuc / st.pixelSize, seg: { method: 'otsu', smooth: 1, split: 1, sens: 1 }, score: 1, repairBelow: 0, body: { channel: null }, membrane: null, spots: [], offsets: {}, noise: {}, gray: {}, names: st.names, analyses: an.length ? an : ['size'], vol: { px: st.pixelSize, dz: st.zStep, nuc, minUm: Math.max(30, 3 * nuc) } };
+      if (input.deconv) this.log('plan', 'Deconvolution is not used in true 3D.', 'In tests on simulated spheroids it found no more nuclei than the original stack, and sometimes fewer. Volume and depth profiles need original brightness.', 'warn');
+      return R;
+    }
+    /**
+     * Deconvolution, only when asked for. It needs the real optics, so it stops and asks rather than guess the ones that matter.
+     * The sharpened image traces networks; brightness, nuclear outlines and membrane tracing stay on the original.
+     */
+    sharpen(R, input) {
+      const o = input.deconv, st = this.state, X = HCI.deconv; if (!o) return;
+      const label = st.label, na = o.na || st.optics.na, confocal = o.confocal !== undefined && o.confocal !== null ? o.confocal : st.optics.confocal, threeD = st.zN >= 3;
+      const miss = [!st.pixelSize && 'pixel size', !na && 'objective NA', confocal === null || confocal === undefined ? 'microscope type (confocal or widefield)' : null, threeD && !st.zStep && 'z step'].filter(Boolean);
+      if (miss.length) throw new Error(`Deconvolution needs the ${miss.join(', the ')}, and these files do not say. Enter ${miss.length > 1 ? 'them' : 'it'} in settings, or turn deconvolution off.`);
+      const medium = o.medium && X.INDEX[o.medium] ? o.medium : na >= 1 ? 'water' : 'air', ni = X.INDEX[medium];
+      if (na >= ni) throw new Error(`An NA of ${na} is not possible with ${medium} immersion. Check the objective in settings.`);
+      const waves = {}, guess = []; for (const c of st.channels) { if (R.gray && R.gray[c]) continue; const w = st.optics.waves[c] || X.dye(label(c)); waves[c] = w || { ex: 500, em: 530 }; if (!st.optics.waves[c]) guess.push(`${label(c)} ${waves[c].em} nm${w ? '' : ' (unknown dye, middle of the range)'}`); }
+      const strength = X.STRENGTH[o.strength] ? o.strength : confocal ? 'light' : 'standard', base = Object.fromEntries(st.channels.map((c) => [c, st.channelStats[c].offset]));
+      const D = { na, ni, medium, confocal, strength, iters: X.STRENGTH[strength], px: st.pixelSize, dz: st.zStep || null, waves, base, spots: !!o.spots };
+      const c0 = R.segChannel, px = st.pixelSize, b = X.blur({ na, ni, em: waves[c0].em / 1000, ex: waves[c0].ex / 1000, px, dz: D.dz, confocal, planes: threeD ? st.zN : 1 }), g = X.worth(b);
+      const facts = `Blur from this objective: ${b.fwhm.toFixed(2)} µm across${threeD ? `, ${b.fwhmZ.toFixed(1)} µm in depth` : ''}. Pixels ${sig(px)} µm${threeD ? `, planes ${sig(D.dz)} µm apart` : ''}.`;
+      if (!g.across && !g.depth) { this.log('plan', 'Deconvolution skipped: the pixels are too coarse for it to add anything.', `${facts} Detail finer than a pixel was never recorded, so there is nothing to put back. Acquire without binning, or with closer planes.`, 'warn'); return; }
+      R.deconv = D; this.pool.limit = 2;
+      this.log('plan', `Deconvolution on: ${confocal ? 'confocal' : 'widefield'}, NA ${na}, ${medium}, ${D.iters} rounds (${strength}).`, `${facts} ${o.spots ? 'Used to trace organelle networks and, because you asked, to find spots and vesicles.' : 'Used to trace organelle networks. Spots are still counted on the original, where tests found them at least as well.'} Brightness, outlines and membrane tracing stay on the original image, because deconvolution moves light around.${guess.length ? `\nWavelengths taken from channel names: ${guess.join(', ')}.` : ''}${o.medium ? '' : `\nImmersion assumed from the NA: ${medium}.`}`);
+      const dim = st.channels.filter((c) => waves[c] && st.channelStats[c].snr < 5); if (confocal && dim.length) this.log('plan', `${dim.map(label).join(' and ')} may be too dim for deconvolution.`, 'In tests on very dim confocal images it made spot finding worse, because noise is sharpened too. Compare with it off before relying on it.', 'warn');
+      if (!confocal && !threeD) this.log('plan', 'A single widefield plane can be sharpened a little, but its haze cannot be removed.', 'That needs a z stack: the information about which light came from other depths is not in one plane.', 'warn');
     }
     planBF(goals, input) {
       const st = this.state, ch = st.channelStats, label = st.label, seg = st.channels.find((c) => ch[c].gray), gray = Object.fromEntries(st.channels.map((c) => [c, ch[c].gray])), px = st.pixelSize, typ = input.diameter, minD = typ ? typ * 0.4 : px ? 30 / px : st.info.width / 48;
@@ -284,6 +312,7 @@
         offsets: Object.fromEntries(C.map((c) => [c, ch[c].offset])), noise: Object.fromEntries(C.map((c) => [c, ch[c].noise])), flat: null, body: { channel: null, threshold: 0, reach: object === 'spheroid' ? 0.15 : 0.6 }, spots: [], coloc: false, analyses: goals.map((g) => g.id), names: st.names, tried: table.map((r) => ({ diam: r.diam, method: r.method, smooth: r.smooth, split: r.split, sens: r.sens, score: r.score })) };
 
       await this.evenLight(R, input);
+      this.sharpen(R, input);
       let others = usable.filter((c) => c !== seg); const goalText = st.input.goal.toLowerCase();
       R.membrane = null;
       const wantMem = R.analyses.includes('membrane'), byDye = others.find((c) => MEMB.test(label(c)));
@@ -309,11 +338,15 @@
         const free = others.filter((c) => c !== R.body.channel), target = named[0] || (free.length ? free.sort((a, b) => ch[b].snr - ch[a].snr)[0] : others[0]);
         R.target = target;
         if (R.analyses.includes('spots')) {
-          const sigma = Math.max(0.8, Math.min(2.2, R.diam / 28)), nz = (await Promise.all(sample.map((f) => this.pool.run({ type: 'spotNoise', field: f, recipe: R, channel: target, sigma })))).filter(Number.isFinite);
-          if (nz.length) {
-            const s = S.quantile(nz, 0.25), thr = Math.max(5 * s, 3 * ch[target].noise * 0.35), where = /cytoplas|lc3|vesic|granul|lysos|endos|droplet|cell/i.test(st.input.goal) && !/h2ax|53bp1|rad51|nuclear/i.test(st.input.goal) ? 'cell' : 'nucleus';
+          const usual = Math.max(0.8, Math.min(2.2, R.diam / 28)), sizes = usual > 1.15 ? [0.8, 1.1, 1.5, 2.1].filter((x) => x < usual * 0.95).concat(usual) : [usual];
+          const cal = (await Promise.all(sample.map((f) => this.pool.run({ type: 'spotNoise', field: f, recipe: R, channel: target, sigmas: sizes })))).filter((c) => c.every(Boolean));
+          if (cal.length) {
+            // Large nuclei say nothing about spot size, so try several: each is held to 5x its own background, and the largest that still finds nearly all of them wins.
+            const thrs = sizes.map((_, i) => Math.max(5 * S.quantile(cal.map((c) => c[i].mad), 0.25), 3 * ch[target].noise * 0.35)), found = sizes.map((_, i) => (sizes.length > 1 ? cal.reduce((n, c) => n + c[i].tops.filter((v) => v > thrs[i]).length, 0) : 0)), most = Math.max(...found);
+            let pick = sizes.length - 1; while (pick > 0 && found[pick] < 0.95 * most) pick--;
+            const sigma = sizes[pick], thr = thrs[pick], where = /cytoplas|lc3|vesic|granul|lysos|endos|droplet|cell/i.test(st.input.goal) && !/h2ax|53bp1|rad51|nuclear/i.test(st.input.goal) ? 'cell' : 'nucleus';
             R.spots.push({ channel: target, sigma, threshold: thr, where });
-            this.log('plan', `Counting spots in ${label(target)} inside each ${where}, with one threshold for the whole plate.`, `Threshold ${f1(thr)} grey levels = 5x the quietest sample fields' background variation. A fixed threshold keeps wells comparable.` + (named.length ? '' : ' Channel chosen by me because your question did not name one.'));
+            this.log('plan', `Counting spots in ${label(target)} inside each ${where}, with one threshold for the whole plate.`, `Threshold ${f1(thr)} grey levels = 5x the quietest sample fields' background variation. A fixed threshold keeps wells comparable.${sizes.length > 1 ? ` Spot width ${f1(2.355 * sigma)} px, chosen from ${sizes.length} sizes tried on the sample fields.` : ''}` + (named.length ? '' : ' Channel chosen by me because your question did not name one.'));
           }
         } else if (['intensity', 'translocation'].some((g) => R.analyses.includes(g))) this.log('plan', `The marker of interest is taken to be ${label(target)}.`, named.length ? 'Named in your question.' : 'Your question did not name a channel, so I chose the strongest free one. Name it to change this.', named.length ? 'info' : 'warn');
         R.organelle = null;

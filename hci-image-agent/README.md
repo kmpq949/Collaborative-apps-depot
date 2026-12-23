@@ -65,6 +65,19 @@ It reports volume, nuclei detected, core-to-rim ratio, and the depth at which a 
 
 **Uneven illumination** is learned from the brightness of nuclei against their position over many fields. It is corrected only when two halves of the plate agree, and can be switched off.
 
+## Deconvolution
+
+Off unless you turn it on in settings, or with `--deconv` on the command line. It is Richardson-Lucy, with a blur computed from the objective NA, immersion, wavelength and voxel size. NA, microscope type and wavelengths are read from Harmony `Index.xml` when present. If something that matters is missing it stops and asks; it skips itself when the pixels are too coarse to have recorded any detail.
+
+- **Used for** tracing mitochondria and other networks. Brightness, nuclear outlines and membrane tracing always stay on the original image.
+- **Not used for** spots and vesicles unless you ask (`--deconv-spots`), or for 3D nuclei, because tests found no gain. See [VALIDATION.md](VALIDATION.md).
+- **You decide.** In the browser it shows a sample field and waits. Untick *Deconvolved* to compare with the original, and stop if you see speckle or rings.
+- **Time.** On one core, about a minute per channel for a 1080 px widefield field with 16 planes. Confocal is faster. For whole plates use the workstation version.
+
+```bash
+hci ./Plate1/Images -q "Is the mitochondrial network fragmented?" --deconv --na 0.75 --scope widefield
+```
+
 ## Reviewing what it did
 
 The agent ranks the fields where its own measurement is least certain -- out of focus, a segmentation score well below the rest of the plate, far too few or too many cells, saturated pixels, membrane loops without support -- and lists them under the image, worst first. Clicking one opens it. **Outlines look right** records your judgement; **Exclude this field** also changes the numbers. Both are written into the run file, so the next person can see what was looked at and what was not. On a clean plate nothing trips a threshold, so it offers the five weakest fields as a spot check.
@@ -98,7 +111,7 @@ It writes `report.html`, `wells.csv`, `run.json` and, with `--cells`, one row pe
 - Membrane loops need a nucleus to start from and are drawn outward from it, so long, branched or strongly curved cells will be wrong. Support is judged against camera-like noise, not against autofluorescence or debris: always include an unstained control well.
 - 3D nuclei are counted as centres, not outlined, and are undercounted when the z step is more than half a nucleus. Large stacks are reduced to about 540 px across.
 - Other modes flatten z stacks. Only organoids in brightfield, and nuclei when you ask about division, death or tracking, are followed over time.
-- No deconvolution and no image enhancement. Blurred light in widefield or thick samples stays in the measurements.
+- Without deconvolution, blurred light in widefield or thick samples stays in the measurements. Deconvolution assumes one blur for the whole field: it does not model the extra blur an air or oil objective picks up deep inside tissue, and it takes no measured bead stacks.
 - Brightfield needs organoids with a rim darker than the gel. Flat cell layers and phase-contrast single cells are not supported. There is no automatic focus check in 3D or brightfield.
 - A multi-page TIFF with no metadata and more than 5 pages is read as a z stack, even if it is a time series.
 - No OME-Zarr, ND2 or CZI.

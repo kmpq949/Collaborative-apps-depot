@@ -80,11 +80,11 @@
 
   /** Transmitted light through a stack: keep the sharpest plane, a projection would smear it. */
   const crisp = (im, w, h) => { let s = 0, m = 0, n = 0; for (let y = 2; y < h - 2; y += 3) for (let x = 2; x < w - 2; x += 3) { const p = y * w + x; s += (im[p + 1] - im[p - 1]) ** 2 + (im[p + w] - im[p - w]) ** 2; m += im[p]; n++; } return s / n / ((m / n) ** 2 || 1); };
-  async function loadField(field, only, gray) {
+  async function loadField(field, only, gray, D, want) {
     const cache = new Map(), out = { images: {}, w: 0, h: 0, max: null, bits: 0, z: 0 };
     for (const c of Object.keys(field.channels)) {
       if (only && !only.includes(c)) continue;
-      let acc = null, sharp = -1;
+      let acc = null, sharp = -1, k3 = 0; const dc = D && want.includes(c) && D.waves[c], nz = field.channels[c].length; let stack = null;
       for (const pl of field.channels[c]) {
         const k = pl.src.path;
         if (!cache.has(k)) cache.set(k, await openImage(pl.src));
@@ -92,11 +92,17 @@
         if (!b) throw new Error('Channel ' + c + ' is missing from ' + k);
         if (!out.w) { out.w = im.width; out.h = im.height; out.max = im.max; out.bits = im.bits; }
         if (im.width !== out.w || im.height !== out.h) throw new Error('Channels have different image sizes in ' + field.key);
+        if (dc) { if (!stack) { if (out.w * out.h * nz > 1.3e8) throw new Error(`This stack is too large to deconvolve (${out.w} x ${out.h} x ${nz}). Turn deconvolution off, or export with 2 x 2 binning.`); stack = new Float32Array(out.w * out.h * nz); } stack.set(b, k3++ * out.w * out.h); }
         if (gray && gray[c] && field.channels[c].length > 1) { const s = crisp(b, im.width, im.height); if (s > sharp) { sharp = s; acc = b; } continue; }
-        if (!acc) acc = b; else for (let i = 0; i < acc.length; i++) if (b[i] > acc[i]) acc[i] = b[i];
+        if (!acc) acc = dc ? b.slice() : b; else for (let i = 0; i < acc.length; i++) if (b[i] > acc[i]) acc[i] = b[i];
       }
       out.z = Math.max(out.z, field.channels[c].length);
       out.images[c] = acc;
+      if (stack) { // sharpen plane by plane in depth, then flatten the same way as the original
+        const n = out.w * out.h, use3 = nz >= 3 && D.dz; let m = null;
+        for (let z = 0; z < (use3 ? 1 : nz); z++) { const q = HCI.deconv.channel(use3 ? stack : stack.subarray(z * n, (z + 1) * n), out.w, out.h, use3 ? nz : 1, c, D); if (!q) break; if (!m) m = q.slice(0, n); for (let p = use3 ? n : 0; p < q.length; p++) { const i = p % n; if (q[p] > m[i]) m[i] = q[p]; } }
+        if (m) (out.sharp = out.sharp || {})[c] = m;
+      }
     }
     return out;
   }
@@ -175,7 +181,8 @@
     data.push(A((l) => (sh.x[l] + 0.5) * b), A((l) => (sh.y[l] + 0.5) * b), A((l) => sh.area[l] * b * b), A((l) => sh.solidity[l]), A((l) => sh.ecc[l]),
       A((l) => Math.min(1, (4 * Math.PI * sh.area[l]) / (sh.perim[l] ** 2 || 1))), A((l) => ca[l] * b * b), A((l) => sh.edge[l]));
     if (loops) { add('mem_ok', A((l) => (loops[l - 1].ok ? 1 : 0))); add('mem_support', A((l) => loops[l - 1].support)); add('mem_snr', A((l) => loops[l - 1].mean)); }
-    const small = {}, sat = {};
+    const small = {}, sat = {}, fine2 = {}, used = HCI.deconv ? HCI.deconv.uses(R) : [], structure = (c) => fine2[c] || small[c], level = (c) => { const z = (R.noise[c] || 1) / b; return Math.max(1e-6, fine2[c] ? Math.max(z, V().noise(fine2[c], w, h)) : z); };
+    for (const c of used) { if (!F.sharp || !F.sharp[c]) continue; const im = V().bin(F.sharp[c], F.w, F.h, b).img; for (let i = 0; i < im.length; i++) im[i] -= R.offsets[c] || 0; fine2[c] = im; }
     for (const c of chans) {
       const off = R.offsets[c] || 0, im = V().bin(F.images[c], F.w, F.h, b).img;
       for (let i = 0; i < im.length; i++) im[i] -= off;
@@ -207,10 +214,10 @@
     }
     // Trafficking: where a labelled molecule sits — on the surface, in vesicles inside, or already in a second compartment
     if (R.traffic && small[R.traffic.channel]) {
-      const tc = R.traffic.channel, px = R.traffic.scale / b, nz = Math.max(1e-6, (R.noise[tc] || 1) / b);
+      const tc = R.traffic.channel, px = R.traffic.scale / b, nz = level(tc);
       let partner = null;
-      if (R.traffic.partner && small[R.traffic.partner]) partner = HCI.organelle.mask(small[R.traffic.partner], w, h, Math.max(0.8, px), R.traffic.k || 3, Math.max(1e-6, (R.noise[R.traffic.partner] || 1) / b));
-      const t = HCI.traffic.compartments(small[tc], cell, S.lab, rim || dist, w, h, n, Math.max(0.9, px), 3 * nz, partner, Math.max(1.5, 2.5 / b));
+      if (R.traffic.partner && small[R.traffic.partner]) partner = HCI.organelle.mask(structure(R.traffic.partner), w, h, Math.max(0.8, px), R.traffic.k || 3, level(R.traffic.partner));
+      const t = HCI.traffic.compartments(small[tc], cell, S.lab, rim || dist, w, h, n, Math.max(0.9, px), 3 * nz, partner, Math.max(1.5, 2.5 / b), fine2[tc]);
       add(tc + '|at_surface', A((l) => (t.sn[l] > 3 ? t.surf[l] / t.sn[l] : NaN)));
       add(tc + '|internal', A((l) => (t.inn[l] > 10 ? t.inner[l] / t.inn[l] : NaN)));
       add(tc + '|in_out', A((l) => (t.sn[l] > 3 && t.inn[l] > 10 && t.surf[l] > 0 ? t.inner[l] / t.inn[l] / (t.surf[l] / t.sn[l]) : NaN)));
@@ -220,14 +227,14 @@
       if (partner) { add(tc + '|ves_delivered', A((l) => (t.ves[l] >= 2 ? (100 * t.vesIn[l]) / t.ves[l] : NaN))); add('ves_n', A((l) => t.ves[l])); add('ves_in', A((l) => t.vesIn[l])); }
     }
     if (R.organelle && small[R.organelle.channel]) {
-      const O = HCI.organelle, oc = R.organelle.channel, px = R.organelle.scale / b, mk = O.mask(small[oc], w, h, Math.max(0.8, px), R.organelle.k || 3, Math.max(1e-6, (R.noise[oc] || 1) / b));
+      const O = HCI.organelle, oc = R.organelle.channel, px = R.organelle.scale / b, mk = O.mask(structure(oc), w, h, Math.max(0.8, px), R.organelle.k || 3, level(oc));
       const net = O.network(mk, cell, w, h, n), sc = b, ar = b * b;
       add('net_area', A((l) => net.area[l] * ar)); add('net_px', A((l) => net.area[l])); add('net_objects', A((l) => net.count[l])); add('net_length', A((l) => net.len[l] * sc));
       add('net_branches', A((l) => net.br[l])); add('net_branchlen', A((l) => (net.len[l] * sc) / Math.max(1, net.br[l] + net.ends[l] / 2))); add('net_objlen', A((l) => (net.count[l] ? (net.len[l] * sc) / net.count[l] : NaN)));
       add('net_fragments', A((l) => (net.area[l] > 0 ? net.count[l] / (net.area[l] * ar) : NaN))); add('net_share', A((l) => net.area[l] / ca[l]));
       for (const c of chans) { const v = small[c], t = new Float64Array(n + 1); for (let i = 0; i < v.length; i++) if (mk[i] && cell[i]) t[cell[i]] += v[i]; add(c + '|in_net', A((l) => (net.area[l] > 3 ? t[l] / net.area[l] : NaN))); }
       if (R.organelle.partner && small[R.organelle.partner]) {
-        const pm = O.mask(small[R.organelle.partner], w, h, Math.max(0.8, px), R.organelle.k || 3, Math.max(1e-6, (R.noise[R.organelle.partner] || 1) / b)), ov = O.overlap(mk, pm, cell, n), vo = O.overlap(pm, mk, cell, n);
+        const pm = O.mask(structure(R.organelle.partner), w, h, Math.max(0.8, px), R.organelle.k || 3, level(R.organelle.partner)), ov = O.overlap(mk, pm, cell, n), vo = O.overlap(pm, mk, cell, n);
         add('net_engulfed', A((l) => (ov.inA[l] > 3 ? ov.both[l] / ov.inA[l] : NaN))); add('net_onpartner', A((l) => (vo.inA[l] > 3 ? vo.both[l] / vo.inA[l] : NaN)));
         add('cell_px', A((l) => ca[l])); add('net_px_in', A((l) => ov.both[l])); add('net_ppx', A((l) => vo.inA[l])); add('net_ppx_in', A((l) => vo.both[l]));
       }
@@ -235,7 +242,7 @@
     const spots = [];
     for (const sc of R.spots || []) {
       if (!F.images[sc.channel]) continue;
-      const g = dog(F.images[sc.channel], F.w, F.h, sc.sigma), full = new Uint8Array(g.length), region = sc.where === 'cell' ? cell : S.lab;
+      const g = dog((used.includes(sc.channel) && F.sharp && F.sharp[sc.channel]) || F.images[sc.channel], F.w, F.h, sc.sigma), full = new Uint8Array(g.length), region = sc.where === 'cell' ? cell : S.lab;
       const at = (x, y) => region[Math.min(h - 1, (y / b) | 0) * w + Math.min(w - 1, (x / b) | 0)];
       for (let y = 0; y < F.h; y++) for (let x = 0; x < F.w; x++) full[y * F.w + x] = at(x, y) ? 1 : 0;
       const pk = V().peaks(g, full, F.w, F.h, Math.max(1.5, 1.5 * sc.sigma), sc.threshold), cnt = new Float64Array(n + 1), sum = new Float64Array(n + 1);
@@ -270,14 +277,16 @@
     return Object.assign(strip(r), { repaired });
   }
 
-  /** Spot calibration on one sample field: robust spread of the spot-enhanced image inside nuclei. */
-  function spotNoise(F, R, channel, sigma) {
-    const { P, S } = segmentField(F, R), g = dog(F.images[channel], F.w, F.h, sigma), v = [];
-    const st = Math.max(1, Math.floor(g.length / 400000));
-    for (let y = 0; y < F.h; y++) for (let x = 0; x < F.w; x += st) if (S.lab[Math.min(P.h - 1, (y / P.b) | 0) * P.w + Math.min(P.w - 1, (x / P.b) | 0)]) v.push(g[y * F.w + x]);
-    if (v.length < 50) return null;
-    const m = V().median(v);
-    return V().median(v.map((x) => Math.abs(x - m))) * 1.4826;
+  /** Spot calibration on one sample field: background variation inside nuclei, and how high the peaks stand, at each spot size tried. */
+  function spotNoise(F, R, channel, sigmas) {
+    const { P, S } = segmentField(F, R), im = (F.sharp || {})[channel] || F.images[channel], inside = new Uint8Array(F.w * F.h);
+    for (let y = 0; y < F.h; y++) for (let x = 0; x < F.w; x++) inside[y * F.w + x] = S.lab[Math.min(P.h - 1, (y / P.b) | 0) * P.w + Math.min(P.w - 1, (x / P.b) | 0)] ? 1 : 0;
+    const st = Math.max(1, Math.floor(im.length / 400000));
+    return sigmas.map((sigma) => {
+      const g = dog(im, F.w, F.h, sigma), v = []; for (let y = 0; y < F.h; y++) for (let x = 0; x < F.w; x += st) if (inside[y * F.w + x]) v.push(g[y * F.w + x]);
+      if (v.length < 50) return null; const m = V().median(v), mad = V().median(v.map((x) => Math.abs(x - m))) * 1.4826;
+      return { mad, tops: sigmas.length > 1 ? Float32Array.from(V().peaks(g, inside, F.w, F.h, Math.max(1.5, 1.5 * sigma), 3 * mad), (p) => g[p]) : null };
+    });
   }
 
   /** Is there usable signal around nuclei in this channel? Also returns an Otsu level for the cell body. */
@@ -304,6 +313,7 @@
   function view(F, R, override, size) {
     const r = analyse(F, R, override), k = Math.max(1, Math.ceil(Math.max(F.w, F.h) / size)), out = { images: {}, range: {} };
     for (const c in F.images) { const B = V().bin(F.images[c], F.w, F.h, k); out.images[c] = B.img; out.range[c] = V().percentiles(F.images[c], [20, 99.8]); out.w = B.w; out.h = B.h; }
+    for (const c in F.sharp || {}) { (out.sharp = out.sharp || {})[c] = V().bin(F.sharp[c], F.w, F.h, k).img; }
     const up = (lab) => { const a = new Int32Array(out.w * out.h); for (let y = 0; y < out.h; y++) for (let x = 0; x < out.w; x++) a[y * out.w + x] = lab[Math.min(r.P.h - 1, ((y * k + k / 2) / r.P.b) | 0) * r.P.w + Math.min(r.P.w - 1, ((x * k + k / 2) / r.P.b) | 0)]; return a; };
     return Object.assign(out, { k, nuc: up(r.S.lab), cell: up(r.cell), spots: Float32Array.from(r.spots), fullW: F.w, fullH: F.h, result: strip(r) });
   }
@@ -313,10 +323,10 @@
     const R = job.recipe, mode = R && R.mode;
     if (job.type === 'planeDiam') return planeDiam(job.field, job.channel, job.px);
     if (mode === '3d') { const vol = await loadVolume(job.field, R.channels); return job.type === 'view' ? view3(vol, R) : Object.assign(strip(HCI.volume.analyse(vol, R)), {}); }
-    const F = await loadField(job.field, job.only, job.gray || (R && R.gray));
+    const D = R && R.deconv, F = await loadField(job.field, job.only, job.gray || (R && R.gray), D, D && (job.type === 'spotNoise' ? (D.spots ? [job.channel] : []) : job.type === 'field' ? HCI.deconv.uses(R) : job.type === 'view' ? HCI.deconv.shows(R) : []));
     if (job.type === 'lamp') return lamp(F, R);
     const flat = job.flat || (R && R.flat);
-    if (flat) for (const c in F.images) if (flat[c]) HCI.illum.apply(F.images[c], F.w, F.h, flat[c].coef, flat[c].off);
+    if (flat) for (const c in F.images) if (flat[c]) { HCI.illum.apply(F.images[c], F.w, F.h, flat[c].coef, flat[c].off); if (F.sharp && F.sharp[c]) HCI.illum.apply(F.sharp[c], F.w, F.h, flat[c].coef, flat[c].off); }
     if (mode === 'bf') {
       const r = HCI.brightfield.analyse(F, R, job.override); if (job.type === 'field') return strip(r);
       const o = { images: {}, range: {}, spots: new Float32Array(0), k: r.S.b, w: r.S.w, h: r.S.h, fullW: F.w, fullH: F.h, nuc: r.S.lab, cell: Int32Array.from(r.S.lab), result: strip(r) };
@@ -325,7 +335,7 @@
     if (job.type === 'describe') return { stats: describe(F), w: F.w, h: F.h, bits: F.bits, z: F.z };
     if (job.type === 'tune') return tune(F, job.channel, job.diams, job.candidates);
     if (job.type === 'body') return bodySignal(F, job.recipe);
-    if (job.type === 'spotNoise') return spotNoise(F, job.recipe, job.channel, job.sigma);
+    if (job.type === 'spotNoise') return spotNoise(F, job.recipe, job.channel, job.sigmas);
     if (job.type === 'field') return field(F, job.recipe, job.override);
     if (job.type === 'membrane') return membraneProbe(F, job.recipe, job.channels);
     if (job.type === 'view') return view(F, job.recipe, job.override, job.size || 1000);

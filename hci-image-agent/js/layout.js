@@ -71,7 +71,11 @@
     const zs = {}, zr = /<PlaneID>(\d+)<\/PlaneID>[\s\S]*?<(?:Abs)?PositionZ[^>]*Unit="m"[^>]*>([\d.eE+-]+)</g, body = xml.slice(Math.max(0, xml.search(/<Image[\s>]/)), 4e6 + Math.max(0, xml.search(/<Image[\s>]/)));
     let z, k = 0; while ((z = zr.exec(body)) && k++ < 20000) if (!(z[1] in zs)) zs[z[1]] = +z[2] * 1e6;
     const zv = Object.keys(zs).map(Number).sort((a, b) => a - b), st = zv.slice(1).filter((p, i) => p === zv[i] + 1).map((p) => Math.abs(zs[p] - zs[p - 1])).sort((a, b) => a - b);
-    return { names, pixelSize: px ? +px[1] * 1e6 : null, zStep: st.length ? +st[st.length >> 1].toFixed(4) || null : null };
+    // optics, for deconvolution
+    const na = /<ObjectiveNA[^>]*>([\d.]+)</.exec(xml), ty = /<AcquisitionType[^>]*>([^<]+)</.exec(xml), waves = {}, tag = (t, n) => +((new RegExp('<' + n + '[^>]*>([\\d.]+)<').exec(t) || [])[1]) || 0;
+    for (const e of xml.slice(0, 2e6).matchAll(/<(Entry|Image)[\s>][\s\S]*?<\/\1>/g)) { const id = (/<Entry\s+ChannelID="(\d+)"/.exec(e[0]) || /<ChannelID>(\d+)</.exec(e[0]) || [])[1], ex = tag(e[0], 'MainExcitationWavelength'), em = tag(e[0], 'MainEmissionWavelength'); if (id && ex && em && !waves['ch' + +id]) waves['ch' + +id] = { ex, em }; }
+    const optics = { na: na ? +na[1] : null, confocal: ty ? /confocal/i.test(ty[1]) && !/non.?confocal/i.test(ty[1]) : null, waves };
+    return { names, optics, pixelSize: px ? +px[1] * 1e6 : null, zStep: st.length ? +st[st.length >> 1].toFixed(4) || null : null };
   }
 
   function parse(entries) {

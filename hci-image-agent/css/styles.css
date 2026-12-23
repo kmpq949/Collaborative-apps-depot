@@ -29,7 +29,7 @@ body.drop .ask{outline:3px dashed var(--accent);outline-offset:-8px}
 /* header band: mulberry ground, white text, gold action */
 .ask{background:var(--mul);color:#fff;border-bottom:8px solid var(--gold)}
 .ask small{color:#fff}.ask h1{font-size:26px}
-.ask input:not([type=checkbox]){background:#fff;color:var(--ink);border-color:#fff}.ask input::placeholder{color:#6b6b6b;opacity:1}
+.ask input:not([type=checkbox]),.ask .opts select,.ask details select{background:#fff;color:var(--ink);border-color:#fff}.ask input::placeholder{color:#6b6b6b;opacity:1}
 .ask .row button{background:transparent;color:#fff;border-color:#fff}.ask .row button:hover{background:#fff;color:var(--ink)}
 .ask button.main{background:var(--gold);border-color:var(--gold);color:var(--ink);font-weight:800}
 .ask input[type=checkbox]{accent-color:var(--gold)}.ask :focus-visible{outline-color:var(--gold)}

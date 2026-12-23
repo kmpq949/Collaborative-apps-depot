@@ -9,7 +9,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), root = path.join(here, '..'), require = createRequire(import.meta.url);
-for (const f of ['tiff', 'layout', 'vision', 'track', 'traffic', 'single', 'organelle', 'membrane', 'stats', 'illum', 'brightfield', 'volume', 'measure', 'agent', 'model', 'report']) require(path.join(root, 'js', f + '.js'));
+for (const f of ['tiff', 'layout', 'vision', 'track', 'traffic', 'single', 'organelle', 'membrane', 'stats', 'illum', 'brightfield', 'volume', 'rl-wasm', 'deconv', 'measure', 'agent', 'model', 'report']) require(path.join(root, 'js', f + '.js'));
 const HCI = globalThis.HCI;
 const IMG = /\.(tiff?|png|jpe?g)$/i, SIDE = /(\.xml$|plate.?map.*\.(csv|txt|tsv)$)/i;
 
@@ -26,6 +26,12 @@ function usage() {
   --pixel <µm>         pixel size, if the files do not carry it
   --zstep <µm>         z-step, for stacks
   --depth <auto|3d|2d> how to treat z-stacks (default: auto)
+  --deconv             deconvolve before tracing organelle networks
+  --deconv-spots       also count spots and vesicles on the deconvolved image
+  --na <n>             objective NA (read from Harmony files when present)
+  --scope <confocal|widefield>   microscope type (same)
+  --medium <air|water|silicone|oil>   immersion (default: air below NA 1, else water)
+  --strength <light|standard|strong>  8, 15 or 30 rounds (default: light for confocal, standard for widefield)
   --jobs, -j <n>       fields measured at once (default: cores - 1)
   --cells              also write one row per cell (large)
   --quiet              only print the answer
@@ -49,7 +55,13 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '--pixel') opt.pixelSize = +next();
   else if (a === '--zstep') opt.zStep = +next();
   else if (a === '--depth') opt.depth = next();
-  else if (a === '--jobs' || a === '-j') opt.jobs = Math.max(1, +next() || 1);
+  else if (a === '--deconv') opt.deconv = opt.deconv || {};
+  else if (a === '--deconv-spots') opt.deconv = Object.assign(opt.deconv || {}, { spots: true });
+  else if (a === '--na') opt.deconv = Object.assign(opt.deconv || {}, { na: +next() });
+  else if (a === '--scope') { const v = next(); if (!/^(confocal|widefield)$/.test(v)) { console.error('--scope is confocal or widefield'); process.exit(2); } opt.deconv = Object.assign(opt.deconv || {}, { confocal: v === 'confocal' }); }
+  else if (a === '--medium') opt.deconv = Object.assign(opt.deconv || {}, { medium: next() });
+  else if (a === '--strength') opt.deconv = Object.assign(opt.deconv || {}, { strength: next() });
+  else if (a === '--jobs' || a === '-j') { opt.jobs = Math.max(1, +next() || 1); opt.jobsSet = true; }
   else if (a === '--cells') opt.cells = true;
   else if (a === '--quiet') opt.quiet = true;
   else if (a === '--json') opt.json = true;
@@ -87,7 +99,7 @@ class Pool {
     this.q = []; this.n = 0; this.map = new Map();
   }
   run(job) { return new Promise((ok, no) => { this.q.push({ job, ok, no }); this.pump(); }); }
-  pump() { for (const w of this.w) { if (w.job || !this.q.length) continue; const j = this.q.shift(); w.job = j; w.postMessage({ id: ++this.n, job: j.job }); } }
+  pump() { for (const w of this.limit ? this.w.slice(0, Math.max(this.limit, this.big || 0)) : this.w) { if (w.job || !this.q.length) continue; const j = this.q.shift(); w.job = j; w.postMessage({ id: ++this.n, job: j.job }); } }
   done(w, m) { const j = w.job; w.job = null; if (j) { if (m.error) j.no(new Error(m.error)); else j.ok(m.result); } this.pump(); }
   async close() { await Promise.all(this.w.map((w) => w.terminate())); }
 }
@@ -101,6 +113,7 @@ const plateMapText = opt.map ? await fs.readFile(opt.map, 'utf8') : src.plateMap
 const parsed = plateMapText ? HCI.layout.parsePlateMap(plateMapText) : null;
 if (opt.map && !parsed) throw new Error('Could not read that plate map. Expected columns: well, role, compound, conc.');
 const pool = new Pool(opt.jobs);
+pool.big = opt.jobsSet ? opt.jobs : Math.min(opt.jobs, Math.max(1, Math.floor(os.totalmem() / 3e9))); // about 3 GB per stack being deconvolved
 const agent = new HCI.agent.Agent({
   pool,
   emit: (kind, e) => {
@@ -114,7 +127,7 @@ let st;
 try {
   st = await agent.run({
     entries: src.entries, xml: src.xml, location: path.resolve(loc), goal: opt.goal, depth: opt.depth,
-    pixelSize: opt.pixelSize, zStep: opt.zStep, plateMap: (parsed && parsed.map) || {}, concUnit: (parsed && parsed.unit) || '', channelNames: opt.channels || {}
+    pixelSize: opt.pixelSize, zStep: opt.zStep, deconv: opt.deconv, plateMap: (parsed && parsed.map) || {}, concUnit: (parsed && parsed.concUnit) || '', channelNames: opt.channels || {}
   });
 } finally { await pool.close(); }
 

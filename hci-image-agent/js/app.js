@@ -8,7 +8,7 @@
   class Pool {
     constructor() { this.q = []; this.w = []; this.jobs = new Map(); this.n = 0; this.ok = true; const k = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 1)); try { for (let i = 0; i < k; i++) this.add(); } catch (e) { this.ok = false; } }
     add() {
-      const w = new Worker('js/worker.js?v=9'); w.job = null;
+      const w = new Worker('js/worker.js?v=11'); w.job = null;
       w.onmessage = (e) => { const j = w.job; w.job = null; w.warm = true; if (e.data.error) j.no(new Error(e.data.error)); else j.ok(e.data.result); this.next(); };
       w.onerror = (e) => { e.preventDefault(); const j = w.job; w.job = null; this.w = this.w.filter((x) => x !== w); w.terminate(); if (j) { if (w.warm) { j.no(new Error('A worker ran out of memory or crashed')); try { this.add(); } catch (x) { /* fewer workers */ } } else this.q.unshift(j); } if (!this.w.length) this.ok = false; this.next(); };
       this.w.push(w);
@@ -38,6 +38,7 @@
     for (const p of $('names').value.split(/[,;]/)) { const i = p.indexOf('='); if (i > 0) out.channelNames[p.slice(0, i).trim()] = p.slice(i + 1).trim(); }
     if (+$('zstep').value > 0) out.zStep = +$('zstep').value; if (+$('px').value > 0) out.pixelSize = +$('px').value; out.depth = $('depth').value; out.even = $('even').checked;
     if (+$('diam').value > 0) out.diameter = +$('diam').value;
+    if ($('dcOn').value) out.deconv = { strength: $('dcOn').value, na: +$('dcNa').value || null, confocal: $('dcType').value ? $('dcType').value === 'confocal' : null, medium: $('dcMed').value || null, spots: $('dcSpots').checked };
     if (savedRecipe) out.recipe = savedRecipe;
     return out;
   }
@@ -47,7 +48,7 @@
     lastInput = Object.assign({}, input, { location: where });
     const mine = (agent = new H.agent.Agent({
       pool, model: $('useModel').checked && model ? model : null,
-      approve: $('pause').checked ? (R) => new Promise((ok) => { phase('plan'); $('prog').textContent = 'Waiting for you'; $('gate').hidden = false; $('gateText').textContent = `${R.mode === 'bf' ? 'Organoid outlines from ' + mine.state.label(R.segChannel) + '.' : R.mode === '3d' ? 'True 3D, outline and nuclei from ' + mine.state.label(R.segChannel) + '.' : `Nuclei from ${mine.state.label(R.segChannel)} at about ${Math.round(R.diam)} px, self-score ${Math.round(100 * R.score)} of 100.`} Planned: ${R.analyses.join(', ')}. The reasons are in the log.`; const done = (v) => { $('gate').hidden = true; ok(v); }; $('gateYes').onclick = () => done(true); $('gateNo').onclick = () => done(false); mine.release = () => done(false); }) : null,
+      approve: $('pause').checked || $('dcOn').value ? (R) => !$('pause').checked && !R.deconv ? Promise.resolve(true) :  new Promise((ok) => { phase('plan'); $('prog').textContent = 'Waiting for you'; $('gate').hidden = false; $('gateText').textContent = `${R.mode === 'bf' ? 'Organoid outlines from ' + mine.state.label(R.segChannel) + '.' : R.mode === '3d' ? 'True 3D, outline and nuclei from ' + mine.state.label(R.segChannel) + '.' : `Nuclei from ${mine.state.label(R.segChannel)} at about ${Math.round(R.diam)} px, self-score ${Math.round(100 * R.score)} of 100.`} Planned: ${R.analyses.join(', ')}. ${R.deconv && H.deconv.shows(R).length ? 'Untick Deconvolved under the image to compare with the original. Continue if the structures look real, not speckled or ringed. ' : ''}The reasons are in the log.`; const done = (v) => { $('gate').hidden = true; ok(v); }; $('gateYes').onclick = () => done(true); $('gateNo').onclick = () => done(false); mine.release = () => done(false); }) : null,
       emit: (k, e) => {
         if (agent !== mine) return;
         if (k === 'phase') phase(e); else if (k === 'log') { if (e.phase !== 'conclude' || /language model/.test(e.text)) logRow(e); }
@@ -211,7 +212,7 @@
   // ---------------------------------------------------------------- viewer
   const HUE = [[70, 130, 255], [255, 70, 170], [120, 230, 90], [255, 170, 40], [60, 220, 220]];
   const hue = (c) => { if (st.recipe.gray && st.recipe.gray[c]) return [255, 255, 255]; const i = st.channels.filter((x) => x !== st.recipe.segChannel).indexOf(c); return c === st.recipe.segChannel ? HUE[0] : HUE[1 + (Math.max(0, i) % 4)]; };
-  function channelTicks() { on = { outlines: true, spots: true }; st.channels.forEach((c, i) => (on[c] = i < 5)); $('chs').innerHTML = st.channels.map((c) => `<label class="tick"><input type="checkbox" data-c="${esc(c)}" checked><span class="dot" style="background:rgb(${hue(c)})"></span>${esc(st.label(c))}</label>`).join('') + `<label class="tick"><input type="checkbox" data-c="outlines" checked>Outlines</label>` + (st.recipe.spots.length ? '<label class="tick"><input type="checkbox" data-c="spots" checked>Spots</label>' : ''); }
+  function channelTicks() { on = { outlines: true, spots: true, sharp: true }; st.channels.forEach((c, i) => (on[c] = i < 5)); $('chs').innerHTML = st.channels.map((c) => `<label class="tick"><input type="checkbox" data-c="${esc(c)}" checked><span class="dot" style="background:rgb(${hue(c)})"></span>${esc(st.label(c))}</label>`).join('') + `<label class="tick"><input type="checkbox" data-c="outlines" checked>Outlines</label>` + (st.recipe.spots.length ? '<label class="tick"><input type="checkbox" data-c="spots" checked>Spots</label>' : '') + (st.recipe.deconv && H.deconv.shows(st.recipe).length ? '<label class="tick"><input type="checkbox" data-c="sharp" checked>Deconvolved</label>' : ''); }
   $('chs').onchange = (e) => { on[e.target.dataset.c] = e.target.checked; paint(); };
   let showing = Promise.resolve();
   function show() { return (showing = load()); }
@@ -227,7 +228,7 @@
   $('zPos').oninput = () => { if (view && view.stack) { slice(); paint(); } };
   function paint() {
     if (!view) return; const { w, h } = view, cv = $('cv'); cv.width = w; cv.height = h; const g = cv.getContext('2d'), im = g.createImageData(w, h), d = im.data, L = view.nuc, C = view.cell;
-    const act = Object.keys(view.images).filter((c) => on[c]).map((c) => { const [lo, hi] = view.range[c]; return { a: view.images[c], lo, k: 1 / (hi - lo || 1), c: hue(c) }; });
+    const act = Object.keys(view.images).filter((c) => on[c]).map((c) => { const [lo, hi] = view.range[c]; return { a: on.sharp && view.sharp && view.sharp[c] ? view.sharp[c] : view.images[c], lo, k: 1 / (hi - lo || 1), c: hue(c) }; });
     const jo = view.result.cols.indexOf('mem_ok'), okc = jo >= 0 ? view.result.data[jo] : null;
     const dim = act.length > 2 ? 0.72 : act.length > 1 ? 0.85 : 1;
     for (let p = 0; p < w * h; p++) { let r = 0, G = 0, b = 0; for (const s of act) { let v = (s.a[p] - s.lo) * s.k; v = v < 0 ? 0 : v > 1 ? 1 : v; v = Math.pow(v, 0.85) * dim; r += v * s.c[0]; G += v * s.c[1]; b += v * s.c[2]; } if (on.outlines) { const x = p % w, e = (A) => A[p] && ((x < w - 1 && A[p + 1] !== A[p]) || (p + w < w * h && A[p + w] !== A[p]) || (x > 0 && !A[p - 1]) || (p >= w && !A[p - w])); if (e(L)) { if (st.recipe.mode === 'bf') { r = 255; G = 40; b = 140; } else r = G = b = 255; } else if (st.recipe.mode === '3d' && e(C)) { r = 255; G = 225; b = 90; } else if (st.recipe.membrane && e(C)) { if (okc && !okc[C[p] - 1]) { r = 255; G = 90; b = 60; } else { r = 255; G = 225; b = 90; } } else if (st.recipe.body.channel && e(C)) { r = r * 0.4 + 110; G = G * 0.4 + 110; b = b * 0.4 + 110; } } d[4 * p] = r; d[4 * p + 1] = G; d[4 * p + 2] = b; d[4 * p + 3] = 255; }

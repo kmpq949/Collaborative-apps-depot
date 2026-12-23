@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-for (const f of ['tiff', 'layout', 'vision', 'track', 'traffic', 'single', 'organelle', 'membrane', 'stats', 'illum', 'brightfield', 'volume', 'measure', 'agent', 'demo', 'model', 'report']) require(`../js/${f}.js`);
+for (const f of ['tiff', 'layout', 'vision', 'track', 'traffic', 'single', 'organelle', 'membrane', 'stats', 'illum', 'brightfield', 'volume', 'rl-wasm', 'deconv', 'measure', 'agent', 'demo', 'model', 'report']) require(`../js/${f}.js`);
 const H = globalThis.HCI, L = H.layout, S = H.stats;
 const one = (path) => { const p = L.parse([{ path }]); const { well, field, channel, z, t } = p.planes[0]; return [p.rule, well, field, channel, z, t]; };
 
@@ -254,4 +254,43 @@ test('review queue: the blurred field is ranked first and marking it is recorded
   const rec = JSON.parse(H.report.record(st));
   assert.equal(rec.reviewQueue.length, st.review.length);
   assert.ok(rec.reviewQueue.every((x) => x.checkedByEye), 'not written to the run file');
+});
+
+// A small stack blurred with full diffraction sums, not with the shapes deconv.js uses for confocal data.
+function blurred(confocal) {
+  const X = H.deconv, w = 64, d = 8, px = 0.16, dz = 0.5, na = 0.95, r = 14, src = [[2, 20, 20], [4, 20, 40], [5, 44, 30]], a = new Float32Array(w * w * d).fill(100);
+  const P = Array.from({ length: d }, (_, k) => { const t = new Float32Array((r + 1) ** 2 * 2 + 2); for (let q = 0; q < t.length; q++) { const s = Math.sqrt(q) * px; if (q <= 2 * r * r) t[q] = X.point(s, k * dz, na, 1, 0.52) * (confocal ? X.point(s, k * dz, na, 1, 0.488) : 1); } return t; });
+  for (const [z0, y0, x0] of src) for (let z = 0; z < d; z++) for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) { const Y = y0 + y, X0 = x0 + x; if (Y >= 0 && X0 >= 0 && Y < w && X0 < w) a[(z * w + Y) * w + X0] += 1000 * P[Math.abs(z - z0)][x * x + y * y]; }
+  return { a, w, d, src, b: X.blur({ na, ni: 1, em: 0.52, ex: 0.488, px, dz, confocal, planes: d }) };
+}
+test('deconvolution puts light back at its source and keeps the total', () => {
+  for (const confocal of [true, false]) {
+    const { a, w, d, src, b } = blurred(confocal), o = H.deconv.run(a, w, w, d, b, 15, 100), at = (v, [z, y, x]) => v[(z * w + y) * w + x] - 100, sum = (v) => v.reduce((s, x) => s + x - 100, 0);
+    for (const p of src) assert.ok(at(o, p) > 1.5 * at(a, p), `${confocal ? 'confocal' : 'widefield'} source not sharper: ${at(a, p)} to ${at(o, p)}`);
+    const off = [2, 20, 24]; assert.ok(at(o, off) <= at(a, off) + 1, 'light next to a source grew');
+    if (confocal) assert.ok(Math.abs(sum(o) / sum(a) - 1) < 0.02, 'light not conserved'); assert.ok(o.every(Number.isFinite));
+  }
+});
+test('deconvolution in tiles matches the whole image', () => {
+  const R = H.demo.rng(3), w = 1100, h = 1100, d = 5, a = new Float32Array(w * h * d); for (let i = 0; i < a.length; i++) a[i] = 100 + (R() < 0.001 ? 2000 : 0) + 5 * R();
+  const b = H.deconv.blur({ na: 0.8, ni: 1, em: 0.52, ex: 0.488, px: 0.15, dz: 0.5, confocal: true, planes: d }), o = H.deconv.run(a, w, h, d, b, 8, 100), u = H.deconv.restore(a, w, h, d, b, 8, 100);
+  let m = 0; for (let i = 0; i < o.length; i++) m = Math.max(m, Math.abs(o[i] - u[i])); assert.ok(m < 2, `seam difference ${m}`);
+});
+test('deconvolution asks for missing optics, refuses coarse pixels, and leaves brightness alone', { timeout: 300000 }, async () => {
+  const d = await H.demo.mitoDataset(), four = d.entries.filter((e) => /r0[23]c0[2-5]/.test(e.path)), go = (x) => new H.agent.Agent({ pool }).run({ ...d, entries: four, ...x });
+  await assert.rejects(go({ deconv: { strength: 'auto' }, pixelSize: 0.15 }), /objective NA/);
+  await assert.rejects(go({ deconv: { na: 1.2, medium: 'air', confocal: true }, pixelSize: 0.15 }), /not possible/);
+  const coarse = await go({ deconv: { na: 0.8, confocal: true }, pixelSize: 1.3 }); assert.equal(coarse.recipe.deconv, undefined); assert.ok(coarse.trace.some((t) => /too coarse/.test(t.text)));
+  const raw = await go({ pixelSize: 0.15 }), on = await go({ deconv: { na: 0.95, confocal: true }, pixelSize: 0.15 }), v = (s, k) => s.summary.rows.map((r) => r.v[k]);
+  assert.deepEqual(H.deconv.uses(on.recipe).sort(), ['ch2', 'ch4']); assert.deepEqual(v(on, 'ch3|cell_mean'), v(raw, 'ch3|cell_mean')); assert.notDeepEqual(v(on, 'net_length'), v(raw, 'net_length'));
+});
+test('Harmony index gives the optics', () => {
+  const x = `<Maps/><Image Version="1"><ChannelID>2</ChannelID><ChannelName>Alexa 488</ChannelName><AcquisitionType>NipkowConfocal</AcquisitionType><ObjectiveNA Unit="">1.1</ObjectiveNA><MainExcitationWavelength Unit="nm">488</MainExcitationWavelength><MainEmissionWavelength Unit="nm">522</MainEmissionWavelength></Image>`, o = L.parseHarmonyIndex(x).optics;
+  assert.deepEqual(o, { na: 1.1, confocal: true, waves: { ch2: { ex: 488, em: 522 } } }); assert.equal(L.parseHarmonyIndex(x.replace('NipkowConfocal', 'NonConfocal')).optics.confocal, false);
+});
+
+test('the order files arrive in does not change any value', { timeout: 300000 }, async () => {
+  const d = await H.demo.mitoDataset(), R = H.demo.rng(8), few = d.entries.filter((e) => /r0[23]c/.test(e.path)), run = (entries) => new H.agent.Agent({ pool }).run({ ...d, entries });
+  const mixed = few.map((e) => [R(), e]).sort((a, b) => a[0] - b[0]).map((x) => x[1]), a = await run(few), b = await run(mixed), lines = async (x) => (typeof x === 'string' ? x : await x.text()).split('\r\n').sort();
+  assert.deepEqual(await lines(H.report.wells(b)), await lines(H.report.wells(a))); assert.deepEqual(await lines(H.report.cells(b)), await lines(H.report.cells(a)));
 });
