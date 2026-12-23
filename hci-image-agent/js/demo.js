@@ -99,6 +99,60 @@
     return { entries, truth, plateMap, concUnit: 'nM', channelNames: { ch1: 'Hoechst', ch2: 'CellBrite', ch3: 'HER2' }, goal: 'Does the antibody move HER2 off the membrane, and at what dose?', ec50, note: `Planted truth: EC50 ${ec50} nM; wells F02 and F03 have no membrane stain, to show that the tool refuses to trust them.` };
   }
 
-  HCI.demo = { dataset, membraneDataset, membraneField, field, design, encode, rng };
+  /** Spheroid stack: packed nuclei, a drug that fades with depth, and light lost on the way through. */
+  function spheroidStack(o, seed) {
+    const R = rng(seed), w = o.w || 150, px = o.px || 1.6, dz = o.dz || 6, rad = o.rad * (1 + 0.05 * R.n()), d = o.planes || Math.ceil((2 * rad + 30) / dz), wh = w * w, dna = new Float32Array(wh * d), drug = new Float32Array(wh * d), cx = (w * px) / 2 + 6 * R.n(), cy = (w * px) / 2 + 6 * R.n(), cz = rad + 14, nuc = [];
+    if (!NOISE) { const g = rng(99); NOISE = Float32Array.from({ length: 1 << 17 }, () => g.n()); }
+    const S = 11.5; for (let k = 0; k * S * 0.82 < 2 * rad; k++) for (let j = 0; j * S * 0.87 < 2 * rad; j++) for (let i = 0; i * S < 2 * rad; i++) { const x = -rad + (i + (j % 2) / 2 + (k % 2) / 3) * S + 1.1 * R.n(), y = -rad + j * S * 0.87 + 1.1 * R.n(), z = -rad + k * S * 0.82 + 1.1 * R.n(); if (Math.hypot(x, y, z) < rad - 5) nuc.push([cx + x, cy + y, cz + z]); }
+    for (const [x, y, z] of nuc) { const r = 4.6, m = 2200 * (1 + 0.1 * R.n()); for (let k = Math.max(0, Math.floor((z - 9) / dz)); k <= Math.min(d - 1, (z + 9) / dz); k++) for (let j = Math.max(0, Math.floor((y - 8) / px)); j <= Math.min(w - 1, (y + 8) / px); j++) for (let i = Math.max(0, Math.floor((x - 8) / px)); i <= Math.min(w - 1, (x + 8) / px); i++) { const q = Math.hypot(i * px - x, j * px - y, (k * dz - z) * 0.8) / r; const v = m / (1 + Math.exp((q - 1) * 7)), p = k * wh + j * w + i; if (v > dna[p]) dna[p] = v; } }
+    let q = (R() * 1e6) | 0;
+    for (let k = 0; k < d; k++) for (let j = 0; j < w; j++) for (let i = 0; i < w; i++) {
+      const p = k * wh + j * w + i, x = i * px - cx, y = j * px - cy, z = k * dz - cz, r = Math.hypot(x, y, z), lat = Math.hypot(x, y), path = lat < rad ? Math.max(0, Math.min(z + Math.sqrt(rad * rad - lat * lat), 2 * Math.sqrt(rad * rad - lat * lat))) : 0, loss = Math.exp(-path / o.lambda), dep = rad - r;
+      const v = 120 * (r < rad ? 1 : 0) + dna[p], u = dep > 0 ? 1500 * Math.exp(-dep / o.L) : 0; dna[p] = Math.round(100 + v * loss + 12 * NOISE[(q++ + j * 7919) & 131071]); drug[p] = Math.round(100 + u * loss + 12 * NOISE[(q++ + j * 7919) & 131071]);
+    }
+    return { images: [dna, drug], w, d, px, dz, truth: { nuclei: nuc.length, volume: (4 / 3) * Math.PI * rad ** 3, rad, L: o.L, lambda: o.lambda } };
+  }
+  async function spheroidDataset(onProgress) {
+    const entries = [], plateMap = {}, truth = {}, G = [['neg', 'ADC alone', 18, 2], ['sample', 'ADC + enhancer', 36, 3], ['sample', 'ADC + inactive', 18, 4], ['pos', 'Small molecule', 90, 5]], D = []; let zx = '';
+    for (const [role, compound, L, c] of G) for (let r = 2; r <= 6; r++) D.push({ role, compound, L, r, c });
+    for (let i = 0; i < D.length; i++) {
+      const o = D[i], s = spheroidStack({ rad: 78, L: o.L, lambda: 130, planes: 31 }, 900 + i * 7), w = HCI.layout.well(o.r, o.c), wh = s.w * s.w; truth[w] = s.truth; plateMap[w] = { role: o.role, compound: o.compound, conc: null };
+      for (let k = 0; k < s.d; k++) s.images.forEach((im, c) => entries.push({ path: `Synthetic spheroid plate/Images/r${String(o.r).padStart(2, '0')}c${String(o.c).padStart(2, '0')}f01p${String(k + 1).padStart(2, '0')}-ch${c + 1}sk1fk1fl1.tiff`, data: encode(im.subarray(k * wh, (k + 1) * wh), s.w, s.w) }));
+      if (onProgress) onProgress((i + 1) / D.length); await new Promise((r) => setTimeout(r));
+    }
+    for (let k = 0; k < 31; k++) zx += `<Image><PlaneID>${k + 1}</PlaneID><ImageResolutionX Unit="m">1.6E-06</ImageResolutionX><PositionZ Unit="m">${(k * 6e-6).toExponential()}</PositionZ></Image>`;
+    return { entries, truth, plateMap, xml: zx, concUnit: '', channelNames: { ch1: 'Hoechst', ch2: 'ADC' }, goal: 'How deep does the ADC penetrate the spheroids?', note: 'Planted truth: the signal falls to 37% every 18 µm for ADC alone and ADC + inactive, 36 µm with enhancer, 90 µm for the small molecule. Light loss with depth is also planted, to show that it is corrected.' };
+  }
+
+  /** Cystic organoids growing in gel, seen in brightfield over four days: dark rims, overlaps, blurred ones, uneven light, debris. */
+  function organoidSeries(o, seed) {
+    const R = rng(seed), w = 640, n = w * w, T = o.times, list = [], out = [];
+    if (!NOISE) { const g = rng(99); NOISE = Float32Array.from({ length: 1 << 17 }, () => g.n()); }
+    for (let k = 0; k < 4000 && list.length < 26; k++) { const x = 45 + R() * (w - 90), y = 45 + R() * (w - 90), r = 11 + 7 * R(); if (list.every((c) => Math.hypot(c.x - x, c.y - y) > 1.5 * (c.r + r) + 14)) list.push({ x, y, r, e: 0.92 + 0.16 * R(), g: o.growth * (1 + 0.12 * R.n()), blur: false }); }
+    const ghosts = Array.from({ length: 8 }, () => ({ x: R() * w, y: R() * w, r: 14 + 14 * R(), blur: true })), bits = Array.from({ length: 60 }, () => [R() * w, R() * w, 1 + 1.6 * R()]);
+    for (let t = 0; t < T; t++) {
+      const im = new Float32Array(n).fill(1), hazy = new Float32Array(n), sx = 3 * R.n(), sy = 3 * R.n();
+      const ring = (a, c, r, thick, dark, fill) => { for (let y = Math.max(0, Math.floor(c.y + sy - r - 8)); y <= Math.min(w - 1, c.y + sy + r + 8); y++) for (let x = Math.max(0, Math.floor(c.x + sx - r - 8)); x <= Math.min(w - 1, c.x + sx + r + 8); x++) { const q = Math.hypot((x - c.x - sx) * (c.e || 1), (y - c.y - sy) / (c.e || 1)) - r; a[y * w + x] += -dark * Math.exp(-(q * q) / (2 * thick * thick)) - (q < 0 ? fill : 0); } };
+      for (const c of list) { c.x += 0.8 * R.n(); c.y += 0.8 * R.n(); ring(im, c, c.r * Math.sqrt(1 + (c.g - 1) * (T > 1 ? t / (T - 1) : 0)), 1.7, 0.38, 0.05); }
+      for (const c of ghosts) ring(hazy, c, c.r, 5, 0.16, 0.04);
+      for (const [x, y, r] of bits) ring(im, { x, y }, 0, r, 0.4, 0);
+      const hz = HCI.vision.gauss(hazy, w, w, 5), s = HCI.vision.gauss(im, w, w, 0.7); let q = (R() * 1e6) | 0;
+      out.push(Float32Array.from(s, (v, i) => { const x = i % w, y = (i / w) | 0, lamp = 1 - 0.25 * (((x - w * 0.45) ** 2 + (y - w * 0.55) ** 2) / (w * w * 0.5)); return Math.round(100 + 9000 * lamp * Math.max(0.05, v + hz[i]) + 70 * NOISE[(q++ + y * 7919) & 131071]); }));
+    }
+    const lastR = list.map((c) => c.r * Math.sqrt(c.g)); return { images: out, w, truth: { count: list.length, growth: list.map((c) => c.g).sort((a, b) => a - b)[list.length >> 1], area: list.map((c, i) => Math.PI * lastR[i] ** 2).sort((a, b) => a - b)[list.length >> 1] } };
+  }
+  async function organoidDataset(onProgress) {
+    const entries = [], plateMap = {}, truth = {}, ic50 = 0.1, D = [];
+    for (let r = 2; r <= 3; r++) for (let c = 2; c <= 10; c++) { const x = DOSES[c - 3]; D.push({ r, c, role: c === 2 ? 'neg' : 'sample', compound: c === 2 ? 'DMSO' : 'Compound C', conc: c > 2 ? x : null, growth: 1 + 2.4 * (c === 2 ? 1 : ic50 / (x + ic50)) }); }
+    D.push({ r: 4, c: 2, role: 'neg', compound: 'DMSO', conc: null, growth: 3.4 });
+    for (let i = 0; i < D.length; i++) {
+      const o = D[i], s = organoidSeries({ growth: o.growth, times: 4 }, 300 + i * 11), w = HCI.layout.well(o.r, o.c); truth[w] = s.truth; plateMap[w] = { role: o.role, compound: o.compound, conc: o.conc };
+      s.images.forEach((im, t) => entries.push({ path: `Synthetic organoid plate/Organoids_${String.fromCharCode(64 + o.r)}${o.c}_1_2026y12m${String(1 + t).padStart(2, '0')}d_10h00m.tif`, data: encode(im, s.w, s.w) }));
+      if (onProgress) onProgress((i + 1) / D.length); await new Promise((r) => setTimeout(r));
+    }
+    return { entries, truth, plateMap, concUnit: 'µM', channelNames: {}, goal: 'Do the organoids grow more slowly with treatment, and at what dose?', ec50: ic50, note: `Planted truth: DMSO organoids grow 3.4-fold in area over 72 h; Compound C halves that growth at ${ic50} µM.` };
+  }
+
+  HCI.demo = { organoidSeries, organoidDataset, spheroidStack, spheroidDataset, dataset, membraneDataset, membraneField, field, design, encode, rng };
   if (typeof module !== 'undefined' && module.exports) module.exports = HCI;
 })(typeof self !== 'undefined' ? self : globalThis);

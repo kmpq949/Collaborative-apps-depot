@@ -13,8 +13,10 @@
     ['translocation', /transloc|nuclear (import|entry|local|accum)|nf-?.?b|foxo|n\/?c ratio|nuc\w* ?(to|\/) ?cyto/i, 'Nuclear to cytoplasmic ratio'],
     ['cellcycle', /cell.?cycle|\bg1\b|\bg2|s.phase|dna content|\bedu\b|mitotic/i, 'DNA-content cell cycle'],
     ['coloc', /co-?.?locali|overlap|correlat/i, 'Channel colocalization'],
-    ['count', /count|how many|cell (number|loss)|(fewer|lose|losing|more) cells|viab|prolif|cytotox|surviv|death|kill|growth|number of/i, 'Cell number'],
+    ['count', /count|how many|cell (number|loss)|(fewer|lose|losing|more) cells|viab|prolif|cytotox|surviv|death|kill|number of/i, 'Cell number'],
     ['intensity', /intens|express|level|marker|bright|positiv|induc|knock|degrad/i, 'Marker intensity'],
+    ['growth', /grow|over time|time.?(course|lapse)|kinetic|doubling/i, 'Growth over time'],
+    ['penetration', /penetrat|how deep|depth|core|hypoxi|distance from (the )?surface|gradient|diffus/i, 'Signal by depth'],
     ['size', /\bsize|diameter|how (large|big)|\barea\b|\bvolume\b|swell|shrink/i, 'Object size'],
     ['phenotype', /pheno|paint|morpho|profil|differ|unusual|outlier|hit|explor|screen|shape/i, 'Overall phenotype']
   ];
@@ -78,6 +80,9 @@
       this.check();
       const ex = expandStacks(L.planes, info);
       let planes = ex.planes;
+      if (!input.zStep && !meta.zStep && !info.zStep && info.zPos !== null && info.zPos !== undefined) { // MetaXpress stores the stage height in each file
+        const f0 = L.planes[0], nx = L.planes.find((p) => p.well === f0.well && p.field === f0.field && p.t === f0.t && p.channel === f0.channel && p.plate === f0.plate && p.z === f0.z + 1); if (nx) { const i2 = await this.pool.run({ type: 'inspect', src: nx.src }); if (i2.zPos !== null) info.zStep = Math.abs(i2.zPos - info.zPos) || null; }
+      }
       const names = Object.assign({}, meta.names, input.channelNames || {});
       let fields = HCI.layout.group(planes);
       const channels = [...new Set(planes.map((p) => p.channel))].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
@@ -88,13 +93,17 @@
       const wells = [...new Set(fields.map((f) => f.well))], plates = [...new Set(fields.map((f) => f.plate))], times = [...new Set(fields.map((f) => f.t))].sort((a, b) => a - b);
       const zN = Math.max(...fields.slice(0, 50).map((f) => f.channels[channels[0]].length));
       const label = (c) => names[c] || c;
-      Object.assign(st, { instrument: L.instrument, rule: L.rule, channels, names, label, fields, wells, plates, times, pixelSize: meta.pixelSize || info.pixelSize || null, format: HCI.layout.plateFormat(wells), info });
+      Object.assign(st, { instrument: L.instrument, rule: L.rule, channels, names, label, fields, wells, plates, times, pixelSize: input.pixelSize || meta.pixelSize || info.pixelSize || null, zStep: input.zStep || meta.zStep || info.zStep || null, zN, timeUnit: L.timeUnit || '', format: HCI.layout.plateFormat(wells), info });
       this.log('survey', `Found ${plural(planes.length, 'image plane')}: ${plural(plates.length, 'plate')}, ${plural(wells.length, 'well')}, ${plural(fields.length, 'field')}, ${plural(channels.length, 'channel')}${zN > 1 ? ', ' + zN + ' z planes' : ''}${times.length > 1 ? ', ' + times.length + ' time points' : ''}.`,
         `Naming: ${L.instrument}. Images are ${info.width} x ${info.height}, ${info.bits}-bit.${ex.note ? ' ' + ex.note + '.' : ''}`);
       if (L.unmatched.length) this.log('survey', `${plural(L.unmatched.length, 'image')} did not match the naming pattern and will be left out.`, L.unmatched.slice(0, 3).join(', '), 'warn');
       if (partial) this.log('survey', `${plural(partial, 'field')} missing at least one channel; left out.`, null, 'warn');
       if (info.bits === 8) this.log('survey', 'These are 8-bit images. Counts and shapes are fine; intensity comparisons have limited range.', null, 'warn');
-      if (zN > 1) this.log('survey', `Z planes are combined by maximum projection.`, 'Objects stacked above one another cannot be told apart in a projection.', 'warn');
+      const deep = /spheroid|organoid|\b3d\b|tumou?roid/i.test(st.input.goal) || parseGoal(st.input.goal).some((g) => g.id === 'penetration'), force = input.depth || 'auto';
+      const use3d = input.recipe ? input.recipe.mode === '3d' : zN >= 5 && force !== '2d' && (force === '3d' || deep);
+      if (force === '3d' && zN < 5) this.log('survey', `3D analysis needs at least 5 z planes; this dataset has ${zN}. Analysing in 2D.`, null, 'warn');
+      if (zN > 1 && use3d) this.log('survey', `Analysing in true 3D: ${zN} planes${st.zStep ? ', ' + sig(st.zStep) + ' µm apart' : ''}.`, st.zStep ? `z step ${input.zStep ? 'as you entered' : 'read from the files'}; pixel size ${st.pixelSize ? sig(st.pixelSize) + ' µm' : 'not found'}.` : null);
+      else if (zN > 1) this.log('survey', `Z planes are combined by maximum projection.`, 'Objects stacked above one another cannot be told apart in a projection.' + (zN >= 5 ? ' For true 3D, mention spheroids, organoids or depth in your question, or choose 3D in settings.' : ''), 'warn');
 
       const sampleN = Math.min(fields.length, input.sampleSize || 6), sample = pickSample(fields, sampleN, st.plateMap);
       st.sample = sample.map((f) => f.key);
@@ -119,7 +128,10 @@
         if (missing.length) throw new Error('The recipe expects channel ' + missing.join(', ') + ', which this dataset does not have.');
         R.locked = true;
         this.log('plan', 'Using the saved recipe unchanged, so results are comparable with the earlier run.', `Nuclei from ${label(R.segChannel)}, ${f1(R.diam, 0)} px, ${R.seg.method}.`);
-      } else R = await this.plan(goals, sample, input);
+      } else if (use3d) R = await this.plan3d(goals, sample, input);
+      else if (this.isBrightfield(goals)) R = this.planBF(goals, input);
+      else R = await this.plan(goals, sample, input);
+      this.pool.limit = R.mode === '3d' ? 3 : 0;
       this.check();
       st.recipe = R;
       if (this.approve) { const ok = await this.approve(R); if (ok === false) this.stop(); this.check(); }
@@ -141,9 +153,10 @@
       this.check();
       if (!st.results.size) throw new Error('Every field failed. First error: ' + (fails[0] || ['', 'unknown'])[1]);
       const nCells = [...st.results.values()].reduce((s, r) => s + r.n, 0);
-      this.log('measure', `Measured ${plural(nCells, R.object === 'spheroid' ? 'object' : 'cell')} in ${plural(st.results.size, 'field')}.`, `${[...st.results.values()][0].cols.length} features each, ${f1((Date.now() - t0) / 1000)} s.`);
+      this.log('measure', `Measured ${plural(nCells, R.mode === '3d' ? 'spheroid' : R.mode === 'bf' ? 'organoid outline' : R.object === 'spheroid' ? 'object' : 'cell')} in ${plural(st.results.size, 'field')}.`, `${[...st.results.values()][0].cols.length} features each, ${f1((Date.now() - t0) / 1000)} s.`);
       if (fails.length) this.log('measure', `${plural(fails.length, 'field')} could not be read.`, fails.slice(0, 3).map((f) => f.join(': ')).join('\n'), 'warn');
       st.failed = fails;
+      if (R.mode === 'bf' && times.length > 1) this.track();
 
       // ---------- CHECK
       this.emit('phase', 'check');
@@ -158,6 +171,49 @@
       }
       this.emit('phase', 'done');
       return st;
+    }
+
+    isBrightfield(goals) {
+      const st = this.state, g = st.channels.filter((c) => st.channelStats[c].gray), fl = st.channels.filter((c) => !st.channelStats[c].gray);
+      return g.length > 0 && (!fl.length || /bright\s?field|label.?free|phase|organoid|transmitted|colon(y|ies)/i.test(st.input.goal));
+    }
+    /** Learn the lamp pattern from nuclei across many fields; use it only when two halves of the plate agree. */
+    async evenLight(R, input) {
+      const st = this.state, use = st.channels.filter((c) => !st.channelStats[c].gray), fields = st.fields;
+      if (input.even === false || R.object === 'spheroid' || fields.length < 12) return;
+      const pick = pickSample(fields, Math.min(60, fields.length)), T = await Promise.all(pick.map((f) => this.pool.run({ type: 'lamp', field: f, only: use, recipe: R }))); this.check();
+      const flat = {}, say = []; let few = false;
+      for (const c of use) { const r = HCI.illum.fit(T.map((t) => t[c])); if (/needs/.test(r.reason) && !r.coef) few = true; if (r.ok) flat[c] = { coef: r.coef, off: R.offsets[c], range: r.range }; say.push(`${st.label(c)}: ${r.ok ? `varies ${f1(100 * r.range, 0)}% across the image, corrected` : r.reason + ', left as is'}`); }
+      if (Object.keys(flat).length) R.flat = flat;
+      this.log('plan', R.flat ? 'Uneven illumination found and corrected.' : few ? 'Too few cells to check for uneven illumination.' : 'Illumination needs no correction.', `Judged from the brightness of nuclei against their position in ${pick.length} fields, and applied only where two halves of the plate agree.\n` + say.join('\n'));
+    }
+    async plan3d(goals, sample, input) {
+      const st = this.state, ch = st.channelStats, label = st.label, S = HCI.stats, use = st.channels.filter((c) => !ch[c].gray);
+      const miss = [!st.zStep && 'z step', !st.pixelSize && 'pixel size'].filter(Boolean);
+      if (miss.length) throw new Error(`These files do not say the ${miss.join(' or the ')}. Enter ${miss.length > 1 ? 'them' : 'it'} in micrometres under settings, or choose "Flatten to 2D". Depth cannot be measured without it.`);
+      if (!use.length) throw new Error('3D analysis needs a fluorescence channel, ideally a nuclear stain.');
+      const seg = use.find((c) => NUC.test(label(c))) || use.slice().sort((a, b) => ch[b].nucLike - ch[a].nucLike)[0], rest = use.filter((c) => c !== seg);
+      const d = input.diameter ? input.diameter * st.pixelSize : S.median((await Promise.all(sample.slice(0, 3).map((f) => this.pool.run({ type: 'planeDiam', field: f, channel: seg, px: st.pixelSize })))).filter(Number.isFinite)); this.check();
+      const nuc = Math.max(6, Math.min(18, d || 10)), norm = (s) => s.toLowerCase().replace(/γ/g, 'g').replace(/[^a-z0-9]/g, ''), named = rest.find((c) => norm(label(c)).length > 1 && norm(st.input.goal).includes(norm(label(c)))), target = named || rest.slice().sort((a, b) => ch[b].snr - ch[a].snr)[0] || null;
+      this.log('plan', `${label(seg)} gives the solid outline and the nuclei${NUC.test(label(seg)) ? '' : ' (chosen because it looks most like nuclei; name your channels to change this)'}.`, `Nuclei are about ${f1(nuc)} µm across. Outlines adapt plane by plane, because deep planes are dimmer.`);
+      if (target) this.log('plan', `Depth profile: ${label(target)} by distance from the surface.`, `${named ? 'Named in your question.' : 'Your question named no channel, so I took the strongest.'} Light lost on the way through tissue is estimated from ${label(seg)} and corrected. This assumes ${label(seg)} itself stains evenly; if the stain does not reach the core, core signal will be overestimated.`, named ? 'info' : 'warn');
+      if (st.zStep > 0.5 * nuc) this.log('plan', `The z step (${sig(st.zStep)} µm) is coarse for nuclei of ${f1(nuc)} µm, so nuclei will be undercounted.`, 'Volume and depth profiles are much less affected. A step of half a nucleus or less is better for counting.', 'warn');
+      const an = goals.map((g) => g.id).filter((g) => ['penetration', 'size', 'count', 'intensity', 'phenotype'].includes(g));
+      return { version: VERSION, mode: '3d', object: 'spheroid', segChannel: seg, channels: use, target, diam: nuc / st.pixelSize, seg: { method: 'otsu', smooth: 1, split: 1, sens: 1 }, score: 1, repairBelow: 0, body: { channel: null }, membrane: null, spots: [], offsets: {}, noise: {}, gray: {}, names: st.names, analyses: an.length ? an : ['size'], vol: { px: st.pixelSize, dz: st.zStep, nuc, minUm: Math.max(30, 3 * nuc) } };
+    }
+    planBF(goals, input) {
+      const st = this.state, ch = st.channelStats, label = st.label, seg = st.channels.find((c) => ch[c].gray), gray = Object.fromEntries(st.channels.map((c) => [c, ch[c].gray])), px = st.pixelSize, typ = input.diameter, minD = typ ? typ * 0.4 : px ? 30 / px : st.info.width / 48;
+      const an = goals.map((g) => g.id).filter((g) => ['growth', 'count', 'size', 'intensity', 'phenotype'].includes(g)); if (!an.length || (an[0] === 'phenotype' && st.times.length > 1)) an.unshift(st.times.length > 1 ? 'growth' : 'size');
+      this.log('plan', `Finding organoids or colonies in ${label(seg)} by their dark rim, without staining.`, `Each is traced as its own closed outline, so overlapping ones stay separate. Anything out of focus, or without a crisp rim for three quarters of the way round, is ignored. Smallest counted: ${f1(minD, 0)} px${px ? ` (${f1(minD * px, 0)} µm)` : ''}. Enter a typical diameter in settings to change this.`);
+      const fl = st.channels.filter((c) => !gray[c]); if (fl.length) this.log('plan', `Fluorescence (${fl.map(label).join(', ')}) will be measured inside each outline.`);
+      return { version: VERSION, mode: 'bf', object: 'organoid', segChannel: seg, target: fl[0] || null, diam: minD, bf: { minD, sens: 1 }, seg: { method: 'otsu', smooth: 1, split: 1, sens: 1 }, score: 1, repairBelow: 0, body: { channel: null }, membrane: null, spots: [], offsets: Object.fromEntries(st.channels.map((c) => [c, ch[c].offset])), noise: {}, gray, names: st.names, analyses: an };
+    }
+    track() {
+      const st = this.state, by = new Map(); let start = 0, kept = 0;
+      for (const f of st.fields) { const k = [f.plate, f.well, f.field].join('|'); if (!by.has(k)) by.set(k, []); by.get(k).push(f); }
+      for (const fs of by.values()) { const rs = fs.sort((a, b) => a.t - b.t).map((f) => st.results.get(f.key)), whole = rs.every(Boolean) && fs.length === st.times.length, T = whole ? HCI.brightfield.track(rs) : null; rs.forEach((r, i) => { if (r) { r.cols.push('growth', 'track'); r.data.push(T ? T[i].growth : new Float32Array(r.n).fill(NaN), T ? Float32Array.from(T[i].id, (v) => v + 1) : new Float32Array(r.n)); } }); if (T) { start += rs[0].n; kept += T[T.length - 1].id.filter((v) => v >= 0).length; } }
+      st.trackRate = start ? kept / start : 0;
+      this.log('check', `Followed ${f1(100 * st.trackRate, 0)}% of organoids from the first to the last time point.`, `${kept} of ${start}. Growth is measured only on these, each against its own starting size, so newly focused or merged organoids do not distort it.`, st.trackRate < 0.4 ? 'warn' : 'info');
     }
 
     async plan(goals, sample, input) {
@@ -200,8 +256,9 @@
       if (best.score < 0.55) this.log('plan', 'I am not confident in this segmentation. Check the outlines before using the numbers.', 'Self-score is below 55. Setting the object diameter by hand often fixes this.', 'warn');
 
       const R = { version: VERSION, object, segChannel: seg, diam: best.diam, seg: { method: best.method, smooth: best.smooth, split: best.split, sens: best.sens }, score: best.score, repairBelow: Math.max(0.3, best.score - 0.2),
-        offsets: Object.fromEntries(C.map((c) => [c, ch[c].offset])), noise: Object.fromEntries(C.map((c) => [c, ch[c].noise])), body: { channel: null, threshold: 0, reach: object === 'spheroid' ? 0.15 : 0.6 }, spots: [], coloc: false, analyses: goals.map((g) => g.id), names: st.names, tried: table.map((r) => ({ diam: r.diam, method: r.method, smooth: r.smooth, split: r.split, sens: r.sens, score: r.score })) };
+        offsets: Object.fromEntries(C.map((c) => [c, ch[c].offset])), noise: Object.fromEntries(C.map((c) => [c, ch[c].noise])), flat: null, body: { channel: null, threshold: 0, reach: object === 'spheroid' ? 0.15 : 0.6 }, spots: [], coloc: false, analyses: goals.map((g) => g.id), names: st.names, tried: table.map((r) => ({ diam: r.diam, method: r.method, smooth: r.smooth, split: r.split, sens: r.sens, score: r.score })) };
 
+      await this.evenLight(R, input);
       let others = usable.filter((c) => c !== seg); const goalText = st.input.goal.toLowerCase();
       R.membrane = null;
       const wantMem = R.analyses.includes('membrane'), byDye = others.find((c) => MEMB.test(label(c)));
@@ -263,7 +320,7 @@
       if (empty.length) this.log('check', `${plural(empty.length, 'field')} with no cells. Kept, because that can be a real effect.`, list(empty), 'warn');
       if (fixed.length) this.log('check', `Re-segmented ${plural(fixed.length, 'field')} that scored badly on the first pass.`, list(fixed));
       if (weak.length) this.log('check', `${plural(weak.length, 'field')} still scored low after a second attempt. Worth a look.`, list(weak), 'warn');
-      if (!blur.length && !empty.length && !weak.length) this.log('check', 'All fields passed focus and segmentation checks.', null, 'good');
+      if (!blur.length && !empty.length && !weak.length) this.log('check', st.recipe.mode ? 'Every field contained at least one object.' : 'All fields passed focus and segmentation checks.', st.recipe.mode ? 'There is no automatic focus check in this mode, so look at the outlines.' : null, st.recipe.mode ? 'info' : 'good');
     }
   }
 
@@ -280,10 +337,22 @@
     const rows = [...groups.values()], cols = (rows.find((r) => r.used.length) || { used: [{ cols: [] }] }).used[0].cols, ix = (n) => cols.indexOf(n), iEdge = ix('edge');
     const iOk = ix('mem_ok'), needsLoop = (n) => iOk >= 0 && /cell_area|cell_mean|cyto_mean|nc_ratio|mem_mean|mem_excess|mem_ratio|texture|pearson/.test(n); // unsupported outlines never reach the averages
     const pull = (g, name) => { const j = ix(name), out = []; if (j < 0) return out; const lp = needsLoop(name); for (const r of g.used) for (let i = 0; i < r.n; i++) if (!r.data[iEdge][i] && (!lp || r.data[iOk][i])) out.push(r.data[j][i]); return out; };
-    const neg = rows.filter((r) => r.info.role === 'neg' && r.used.length), pos = rows.filter((r) => r.info.role === 'pos' && r.used.length);
-    const D = [];
+    const neg = rows.filter((r) => r.info.role === 'neg' && r.used.length && r.t === st.times[st.times.length - 1]), pos = rows.filter((r) => r.info.role === 'pos' && r.used.length && r.t === st.times[st.times.length - 1]);
+    const tLast = st.times[st.times.length - 1], D = [];
     const def = (id, lab, unit, fn, big) => D.push({ id, label: lab, unit, fn, higher: big });
     const obj = R.object === 'spheroid' ? 'Spheroids' : 'Cells';
+    const M3 = R.mode === '3d', BF = R.mode === 'bf';
+    if (M3) {
+      const p = (n) => (g) => S.median(pull(g, n)), whole = (n) => (g) => { const v = pull(g, n), c = pull(g, 'cut'); return S.median(v.filter((_, i) => !c[i])); };
+      def('count', 'Spheroids per field', '', (g) => (g.used.length ? S.mean(g.used.map((r) => r.n)) : NaN)); def('volume', 'Volume', '1000 µm³', (g) => whole('volume')(g) / 1000); def('diam_um', 'Diameter', 'µm', whole('diam_um')); def('nuclei', 'Nuclei detected per spheroid', '', whole('nuclei')); def('density', 'Nuclei per million µm³', '', p('density'));
+      for (const c of R.channels) { if (c !== seg) { def(c + '|core_rim', label(c) + ' core/rim', '', p(c + '|core_rim')); def(c + '|half_depth', label(c) + ' depth where signal halves', 'µm', p(c + '|half_depth')); } def(c + '|cell_mean', label(c) + ' mean', '', p(c + '|cell_mean')); }
+    } else if (BF) {
+      const k = st.pixelSize || 1, u = st.pixelSize ? 'µm' : 'px', p = (n) => (g) => S.median(pull(g, n)), all = (g, n) => g.used.flatMap((r) => Array.from(r.data[r.cols.indexOf(n)]));
+      def('count', 'Organoids per field', '', (g) => (g.used.length ? S.mean(g.used.map((r) => r.n)) : NaN)); def('nuc_area', 'Organoid area', u + '²', (g) => S.median(pull(g, 'nuc_area')) * k * k); def('diam', 'Organoid diameter', u, (g) => 2 * Math.sqrt(S.median(pull(g, 'nuc_area')) / Math.PI) * k);
+      if (st.times.length > 1) def('growth', 'Growth since start', 'fold', p('growth'));
+      def('covered', 'Total organoid area per field', u + '²', (g) => (g.used.length ? (all(g, 'nuc_area').reduce((a, b) => a + b, 0) * k * k) / g.used.length : NaN)); def('nuc_form', 'Roundness', '', p('nuc_form')); def('dark', 'Darkness', '%', p('dark')); def('bf_texture', 'Texture', '', p('bf_texture'));
+      for (const c of st.channels) if (!R.gray[c]) { def(c + '|cell_mean', label(c) + ' per organoid', '', p(c + '|cell_mean')); }
+    } else {
     def('count', obj + ' per field', '', (g) => (g.used.length ? S.mean(g.used.map((r) => r.n)) : NaN));
     const px = st.pixelSize, area = px ? px * px : 1, au = px ? 'µm²' : 'px';
     def('nuc_area', (R.object === 'spheroid' ? 'Spheroid' : 'Nuclear') + ' area', au, (g) => S.median(pull(g, 'nuc_area')) * area);
@@ -307,6 +376,7 @@
       }
     }
     for (const c of cols) if (/~.*\|pearson$/.test(c)) { const [a, b] = c.split('|')[0].split('~'); def(c, `${label(a)} / ${label(b)} correlation`, 'r', (g) => S.median(pull(g, c))); }
+    }
     let cyc = null;
     if (R.analyses.includes('cellcycle')) {
       const ref = (neg.length >= 3 ? neg : rows).flatMap((g) => pull(g, seg + '|nuc_total'));
@@ -327,7 +397,7 @@
     }
     for (const d of D) d.zprime = S.zPrime(pos.map((g) => g.v[d.id]), neg.map((g) => g.v[d.id]));
 
-    const T = R.target, byGoal = { membrane: R.membrane && (T || R.membrane.channel) + '|mem_excess', spots: T && T + '|spots', translocation: T && T + '|nc_ratio', cellcycle: 'cc_G2M', coloc: (D.find((d) => /pearson$/.test(d.id)) || {}).id, count: 'count', size: R.membrane && /cell (size|area)/i.test(st.input.goal) ? 'cell_area' : 'nuc_area', intensity: T && T + '|cell_mean', phenotype: '_distance' };
+    const T = R.target, byGoal = M3 ? { penetration: T && T + '|core_rim', size: 'volume', count: 'nuclei', intensity: T && T + '|cell_mean', phenotype: '_distance' } : BF ? { growth: st.times.length > 1 && 'growth', size: 'nuc_area', count: 'count', intensity: T && T + '|cell_mean', phenotype: '_distance' } : { membrane: R.membrane && (T || R.membrane.channel) + '|mem_excess', spots: T && T + '|spots', translocation: T && T + '|nc_ratio', cellcycle: 'cc_G2M', coloc: (D.find((d) => /pearson$/.test(d.id)) || {}).id, count: 'count', size: R.membrane && /cell (size|area)/i.test(st.input.goal) ? 'cell_area' : 'nuc_area', intensity: T && T + '|cell_mean', phenotype: '_distance' };
 
     // Phenotypic distance over non-redundant readouts
     const live = rows.filter((g) => g.used.length && g.cells > 0), feats = [];
@@ -342,16 +412,18 @@
     const pd = D.find((d) => d.id === primary);
 
     // Dose response
-    const fits = [], tLast = st.times[st.times.length - 1], cps = [...new Set(rows.filter((g) => g.info.role === 'sample' && g.info.compound && g.info.conc > 0).map((g) => g.info.compound))];
+    const fits = [], cps = [...new Set(rows.filter((g) => g.info.role === 'sample' && g.info.compound && g.info.conc > 0).map((g) => g.info.compound))];
     for (const c of cps) { const gs = rows.filter((g) => g.info.compound === c && g.info.conc > 0 && g.t === tLast && g.used.length && Number.isFinite(g.v[primary])); fits.push(Object.assign({ compound: c }, S.fit4PL(gs.map((g) => g.info.conc), gs.map((g) => g.v[primary])))); }
 
-    const hits = rows.filter((g) => g.info.role === 'sample' && g.used.length && Math.abs(g.z[primary]) >= 3).sort((a, b) => Math.abs(b.z[primary]) - Math.abs(a.z[primary]));
+    const hits = rows.filter((g) => g.info.role === 'sample' && g.t === tLast && g.used.length && Math.abs(g.z[primary]) >= 3).sort((a, b) => Math.abs(b.z[primary]) - Math.abs(a.z[primary]));
     const findings = [], F = (text, evidence, tone) => findings.push({ text, evidence, tone: tone || 'info' });
-    const nm = (g) => g.well + (st.plates.length > 1 ? ' (' + g.plate.split('/').pop() + ')' : '') + (st.times.length > 1 ? ' t' + g.t : '');
-    const samples = rows.filter((g) => g.info.role === 'sample' && g.used.length);
+    const nm = (g) => g.well + (st.plates.length > 1 ? ' (' + g.plate.split('/').pop() + ')' : '') + (st.times.length > 1 && g.t !== tLast ? ' t' + g.t : '');
+    const samples = rows.filter((g) => g.info.role === 'sample' && g.t === tLast && g.used.length);
+    const timeNote = () => F(`Wells are compared at the last time point${st.timeUnit ? ' (' + sig(tLast) + ' ' + st.timeUnit + ')' : ''}.`, `${st.times.length} time points measured. The curves show all of them.`);
     if (rows.length < 3) F(`${pd.label}: ` + rows.map((g) => `${nm(g)} ${sig(g.v[primary])}`).join(', ') + '.', 'With fewer than three wells there is no basis for comparison.');
     else if (refKind === 'neg') F(hits.length ? `${hits.length} of ${plural(samples.length, 'test well')} differ from controls in ${lower(pd.label)}.` : `No test well differs clearly from controls in ${lower(pd.label)}.`, (hits.length ? 'Strongest: ' + hits.slice(0, 5).map((g) => `${nm(g)} (${sig(g.v[primary])}, z ${f1(g.z[primary])})`).join(', ') + '. ' : '') + `Controls: ${sig(S.median(neg.map((g) => g.v[primary])))}${pd.unit ? ' ' + pd.unit : ''}; test wells: ${sig(Math.min(...S.fin(samples.map((g) => g.v[primary]))))} to ${sig(Math.max(...S.fin(samples.map((g) => g.v[primary]))))}. Cut-off: 3 robust standard deviations from ${neg.length} control wells.`, hits.length && !(pd.zprime < 0) ? 'good' : 'info');
     else F(hits.length ? `${plural(hits.length, 'well')} stand out from the plate in ${lower(pd.label)}. Exploratory only.` : `No well stands out from the plate in ${lower(pd.label)}.`, (hits.length ? hits.slice(0, 5).map((g) => `${nm(g)} (${sig(g.v[primary])}, z ${f1(g.z[primary])})`).join(', ') + '. ' : '') + 'Fewer than 3 negative control wells were given, so wells are compared with the plate median. If most wells are active this will miss them.', 'warn');
+    if (st.times.length > 1) timeNote();
     if (Number.isFinite(pd.zprime)) F(`Assay window for ${lower(pd.label)}: Z' = ${f1(pd.zprime, 2)}.`, pd.zprime >= 0.5 ? `Above 0.5, the usual bar for a screen-ready assay (${pos.length} positive, ${neg.length} negative wells).` : `Below the usual 0.5 bar for a screen-ready assay (${pos.length} positive, ${neg.length} negative wells).`, pd.zprime >= 0.5 ? 'good' : 'warn');
     const bestZ = D.filter((d) => Number.isFinite(d.zprime) && d.id !== primary).sort((a, b) => b.zprime - a.zprime)[0];
     if (bestZ && Number.isFinite(pd.zprime) && bestZ.zprime > pd.zprime + 0.15) F(`${bestZ.label} separates your controls better (Z' = ${f1(bestZ.zprime, 2)}).`, `Best of ${D.length} readouts on this plate. Confirm on another plate before switching.`);
@@ -369,7 +441,12 @@
       F(`${f1(all, 0)}% of cells in a typical well have a supported ${label(R.membrane.channel)} outline.`, 'Only these cells count toward membrane, cytoplasm and cell-area results. Support is judged against loops traced in pure noise.', all < 50 ? 'warn' : 'info');
       if (poor.length) F(`Membrane signal is too weak in ${plural(poor.length, 'well')}: fewer than half the cells could be outlined.`, poor.slice(0, 8).map((g) => `${nm(g)} (${f1(g.v.mem_traced, 0)}%)`).join(', ') + '. Treat their membrane values with caution.', 'warn');
     }
-    const few = rows.filter((g) => g.used.length && g.cells < 30 && R.object !== 'spheroid');
+    if (M3) {
+      const lam = [...st.results.values()].map((r) => r.lambda).filter(Number.isFinite), cutN = rows.reduce((s, g) => s + pull(g, 'cut').filter(Boolean).length, 0), un = S.median(rows.flatMap((g) => pull(g, 'unlit')));
+      if (lam.length) F(`Light fades by 63% every ${f1(S.median(lam), 0)} µm of tissue; corrected.`, `Estimated from ${label(seg)}. Voxels behind more than twice that depth are left out of depth profiles (${f1(100 * un, 0)}% of a typical spheroid).`, un > 0.3 ? 'warn' : 'info');
+      if (cutN) F(`${plural(cutN, 'spheroid')} run past the top or bottom of the stack.`, 'Their volume and nuclei are left out, and their depth profile uses only the part that was imaged.', 'warn');
+    }
+    const few = rows.filter((g) => g.used.length && g.cells < 30 && !M3 && !BF && R.object !== 'spheroid');
     if (few.length) F(`${plural(few.length, 'well')} with fewer than 30 cells; averages there are noisy.`, few.slice(0, 8).map((g) => `${nm(g)} (${g.cells})`).join(', '), 'warn');
     const gone = rows.filter((g) => !g.used.length);
     if (gone.length) F(`${plural(gone.length, 'well')} with no usable field; no value reported.`, gone.slice(0, 8).map(nm).join(', '), 'warn');
@@ -378,12 +455,19 @@
       if (e.length >= 12 && i.length >= 12) { const d = S.median(e.map((g) => g.v.count)) / S.median(i.map((g) => g.v.count)) - 1; if (Math.abs(d) > 0.2) F(`Outer wells have ${f1(100 * Math.abs(d), 0)}% ${d < 0 ? 'fewer' : 'more'} cells than inner wells.`, 'This can be an edge effect, or simply where treatments were placed.', 'warn'); }
     }
     if (primary.startsWith('cc_')) F('Cell-cycle phases are estimated from DNA content alone.', 'S phase overlaps G1 and G2/M without EdU or a similar marker, and G2 cannot be told from mitosis.', 'warn');
-    st.summary = { rows, readouts: D, primary, refKind, neg: neg.length, pos: pos.length, hits: hits.map((g) => g.key), fits, pca: pcaOut, findings, feats, cellCycle: cyc && { g1: cyc.g1 }, cols };
+    st.summary = { rows, readouts: D, primary, refKind, time: tLast, neg: neg.length, pos: pos.length, hits: hits.map((g) => g.key), fits, pca: pcaOut, findings, feats, cellCycle: cyc && { g1: cyc.g1 }, cols };
     return st.summary;
   }
   const lower = (s) => (/^[A-Z][a-z]/.test(s) && !/^(Hoechst|Draq|Alexa)/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
   const sig = (x) => (!Number.isFinite(x) ? 'n/a' : x === 0 ? '0' : Math.abs(x) >= 1000 ? Math.round(x).toLocaleString('en-US') : String(+x.toPrecision(3)));
 
-  HCI.agent = { Agent, summarise, parseGoal, pickSample, expandStacks, sig, VERSION, GOALS };
+  /** Average depth profile, or primary readout over time, for up to three treatment groups. */
+  function groups(st) {
+    const s = st.summary, key = (g) => (g.info.role === 'neg' ? 'Negative control' : g.info.role === 'pos' ? 'Positive control' : [g.info.compound || g.well, g.info.conc === null || g.info.conc === undefined ? '' : g.info.conc + ' ' + st.concUnit].join(' ').trim()), top = s.rows.find((g) => g.key === s.hits[0]) || s.rows.find((g) => g.info.role === 'sample' && g.used.length), want = [];
+    for (const r of ['neg', 'pos']) { const g = s.rows.find((x) => x.info.role === r); if (g) want.push([key(g), r]); }
+    if (top) want.push([key(top), 'sample']);
+    return want.map(([name, role]) => ({ name: role === 'sample' ? name : (s.rows.find((x) => x.info.role === role).info.compound || name) + (role === 'neg' ? ' (negative)' : ' (positive)'), role, rows: s.rows.filter((g) => key(g) === name) }));
+  }
+  HCI.agent = { groups, Agent, summarise, parseGoal, pickSample, expandStacks, sig, VERSION, GOALS };
   if (typeof module !== 'undefined' && module.exports) module.exports = HCI;
 })(typeof self !== 'undefined' ? self : globalThis);

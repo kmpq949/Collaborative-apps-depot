@@ -34,17 +34,57 @@
     const ome = /<OME/.test(d);
     const c = ome ? g(/SizeC="(\d+)"/) : g(/channels=(\d+)/), z = ome ? g(/SizeZ="(\d+)"/) : g(/slices=(\d+)/), t = ome ? g(/SizeT="(\d+)"/) : g(/frames=(\d+)/);
     const names = ome ? [...d.matchAll(/<Channel[^>]*\sName="([^"]+)"/g)].map((m) => m[1]) : [];
+    const um = (v) => (Number.isFinite(v) && v > 0 ? v : null), ij = /unit=(\u00B5m|micron|um|µm)/i.test(d), sc = /spatial-calibration-x"[^>]*value="([\d.]+)"/.exec(d), zp = /id="z-position"[^>]*value="(-?[\d.]+)"/.exec(d);
     const px = ome ? +((/PhysicalSizeX="([\d.eE+-]+)"/.exec(d) || [])[1] || 0) : 0;
     return { pages: n, bands: p.bands.length, width: p.width, height: p.height, bits: p.bits, float: p.float, sizeC: c, sizeZ: z, sizeT: t,
-      order: ome ? (/DimensionOrder="XY(\w+)"/.exec(d) || [])[1] || 'CZT' : 'CZT', names, pixelSize: px || null };
+      order: ome ? (/DimensionOrder="XY(\w+)"/.exec(d) || [])[1] || 'CZT' : 'CZT', names, pixelSize: um(px) || (ij && o.tif.xres ? um(1 / o.tif.xres) : null) || (sc ? um(+sc[1]) : null), zStep: um(ome ? +((/PhysicalSizeZ="([\d.eE+-]+)"/.exec(d) || [])[1]) : ij ? +((/spacing=([\d.]+)/.exec(d) || [])[1]) : NaN), zPos: zp ? +zp[1] : null };
   }
 
   /** Load every channel of a field as a max projection over z. */
-  async function loadField(field, only) {
+  async function loadVolume(field, channels) {
+    const cache = new Map(), out = { v: {}, w: 0, h: 0, d: 0, b: 1, W: 0, H: 0 }, d = Math.max(...channels.map((c) => field.channels[c].length));
+    for (const c of channels) {
+      const pls = field.channels[c]; if (pls.length !== d) throw new Error('Channels have different numbers of z planes in ' + field.key);
+      for (let k = 0; k < d; k++) {
+        const pl = pls[k], key = pl.src.path; if (!cache.has(key)) { if (cache.size > 2) cache.clear(); cache.set(key, await openImage(pl.src)); }
+        const o = cache.get(key), im = o.raster || (await HCI.tiff.readPage(o.tif, pl.page || 0)), a = im.bands[pl.band || 0];
+        if (!out.w) { out.W = im.width; out.H = im.height; out.b = Math.max(1, Math.ceil(Math.max(Math.max(im.width, im.height) / 540, Math.sqrt((im.width * im.height * d) / 9e6)))); out.w = Math.floor(im.width / out.b); out.h = Math.floor(im.height / out.b); out.d = d; }
+        if (!out.v[c]) out.v[c] = new Float32Array(out.w * out.h * d);
+        out.v[c].set(V().bin(a, im.width, im.height, out.b).img, k * out.w * out.h);
+      }
+    }
+    return out;
+  }
+  function view3(vol, R) {
+    const r = HCI.volume.analyse(vol, R), { w, h, d } = vol, wh = w * h, out = { images: {}, range: {}, w, h, k: vol.b, fullW: vol.W, fullH: vol.H, spots: new Float32Array(0), result: strip(r) }, nuc = new Int32Array(wh * d), rad = Math.max(1, (R.vol.nuc * 0.35) / r.a);
+    r.C.forEach((c, i) => { const s = Math.ceil((R.vol.nuc * 0.35) / R.vol.dz) - 1; for (let z = Math.max(0, c[2] - s); z <= Math.min(d - 1, c[2] + s); z++) for (let y = Math.max(0, Math.floor(c[1] - rad)); y <= Math.min(h - 1, c[1] + rad); y++) for (let x = Math.max(0, Math.floor(c[0] - rad)); x <= Math.min(w - 1, c[0] + rad); x++) if (Math.hypot(x - c[0], y - c[1]) <= rad) nuc[z * wh + y * w + x] = i + 1; });
+    for (const c in vol.v) out.range[c] = V().percentiles(vol.v[c], [20, 99.8], 200000);
+    return Object.assign(out, { stack: { d, images: vol.v, nuc, cell: r.O.lab } });
+  }
+  /** Nuclear diameter in a dense stack: the blob size that responds most strongly in single planes. Packing does not confuse it. */
+  async function planeDiam(field, channel, px) {
+    const p = field.channels[channel], score = new Map();
+    for (const f of [0.2, 0.3, 0.4]) {
+      const pl = p[Math.floor(p.length * f)], o = await openImage(pl.src), im = o.raster || (await HCI.tiff.readPage(o.tif, pl.page || 0)), b = Math.max(1, Math.floor(1 / px)), B = V().bin(im.bands[pl.band || 0], im.width, im.height, b), all = new Uint8Array(B.w * B.h).fill(1), res = [];
+      for (let D = 5; D <= 18; D *= 1.09) { const s = D / px / b / 3.5; if (s < 0.55) continue; const g = V().gauss(B.img, B.w, B.h, s), k = V().gauss(B.img, B.w, B.h, s * 1.6); for (let i = 0; i < g.length; i++) g[i] -= k[i]; const pk = V().peaks(g, all, B.w, B.h, Math.max(1.5, 1.2 * s), 0).map((q) => g[q]).sort((x, y) => y - x); if (pk.length < 5) continue; res.push([D, HCI.stats.median(pk.slice(0, Math.max(5, Math.floor(pk.length * 0.15))))]); }
+      const top = Math.max(...res.map((r) => r[1])); for (const [D, v] of res) score.set(D, (score.get(D) || 0) + v / top);
+    }
+    let best = null; for (const [D, v] of score) if (!best || v > best[1]) best = [D, v]; return best ? best[0] : null;
+  }
+  /** Brightness of each whole nucleus in every channel, relative to its field, with its position (-1..1). */
+  function lamp(F, R) {
+    const { P, S } = segmentField(F, R), sh = V().shapes(S.lab, P.w, P.h, S.n), out = {};
+    for (const c in F.images) { const im = V().bin(F.images[c], F.w, F.h, P.b).img, s = new Float64Array(S.n + 1); for (let i = 0; i < im.length; i++) s[S.lab[i]] += im[i] - (R.offsets[c] || 0); const v = []; for (let l = 1; l <= S.n; l++) if (!sh.edge[l]) v.push([((sh.x[l] + 0.5) / P.w) * 2 - 1, ((sh.y[l] + 0.5) / P.h) * 2 - 1, s[l] / sh.area[l]]); const m = V().median(v.map((q) => q[2])); out[c] = m > 0 ? v.map((q) => [q[0], q[1], Math.min(4, q[2] / m)]) : []; }
+    return out;
+  }
+
+  /** Transmitted light through a stack: keep the sharpest plane, a projection would smear it. */
+  const crisp = (im, w, h) => { let s = 0, m = 0, n = 0; for (let y = 2; y < h - 2; y += 3) for (let x = 2; x < w - 2; x += 3) { const p = y * w + x; s += (im[p + 1] - im[p - 1]) ** 2 + (im[p + w] - im[p - w]) ** 2; m += im[p]; n++; } return s / n / ((m / n) ** 2 || 1); };
+  async function loadField(field, only, gray) {
     const cache = new Map(), out = { images: {}, w: 0, h: 0, max: null, bits: 0, z: 0 };
     for (const c of Object.keys(field.channels)) {
       if (only && !only.includes(c)) continue;
-      let acc = null;
+      let acc = null, sharp = -1;
       for (const pl of field.channels[c]) {
         const k = pl.src.path;
         if (!cache.has(k)) cache.set(k, await openImage(pl.src));
@@ -52,6 +92,7 @@
         if (!b) throw new Error('Channel ' + c + ' is missing from ' + k);
         if (!out.w) { out.w = im.width; out.h = im.height; out.max = im.max; out.bits = im.bits; }
         if (im.width !== out.w || im.height !== out.h) throw new Error('Channels have different image sizes in ' + field.key);
+        if (gray && gray[c] && field.channels[c].length > 1) { const s = crisp(b, im.width, im.height); if (s > sharp) { sharp = s; acc = b; } continue; }
         if (!acc) acc = b; else for (let i = 0; i < acc.length; i++) if (b[i] > acc[i]) acc[i] = b[i];
       }
       out.z = Math.max(out.z, field.channels[c].length);
@@ -186,7 +227,7 @@
     return { cols, data, n, q, sp, sharp, sat, P, S, cell, spots };
   }
 
-  const strip = (r) => ({ cols: r.cols, data: r.data, n: r.n, q: r.q, sp: r.sp, sharp: r.sharp, sat: r.sat });
+  const strip = (r) => ({ cols: r.cols, data: r.data, n: r.n, q: r.q, sp: r.sp, sharp: r.sharp, sat: r.sat, prof: r.prof, lambda: r.lambda });
 
   /** Full field job with one self-repair attempt when the result scores badly. */
   function field(F, R, override) {
@@ -239,7 +280,18 @@
 
   async function handle(job) {
     if (job.type === 'inspect') return inspect(job.src);
-    const F = await loadField(job.field, job.only);
+    const R = job.recipe, mode = R && R.mode;
+    if (job.type === 'planeDiam') return planeDiam(job.field, job.channel, job.px);
+    if (mode === '3d') { const vol = await loadVolume(job.field, R.channels); return job.type === 'view' ? view3(vol, R) : Object.assign(strip(HCI.volume.analyse(vol, R)), {}); }
+    const F = await loadField(job.field, job.only, job.gray || (R && R.gray));
+    if (job.type === 'lamp') return lamp(F, R);
+    const flat = job.flat || (R && R.flat);
+    if (flat) for (const c in F.images) if (flat[c]) HCI.illum.apply(F.images[c], F.w, F.h, flat[c].coef, flat[c].off);
+    if (mode === 'bf') {
+      const r = HCI.brightfield.analyse(F, R, job.override); if (job.type === 'field') return strip(r);
+      const o = { images: {}, range: {}, spots: new Float32Array(0), k: r.S.b, w: r.S.w, h: r.S.h, fullW: F.w, fullH: F.h, nuc: r.S.lab, cell: Int32Array.from(r.S.lab), result: strip(r) };
+      for (const c in F.images) { o.images[c] = V().bin(F.images[c], F.w, F.h, r.S.b).img; o.range[c] = V().percentiles(F.images[c], R.gray[c] ? [0.3, 99.7] : [20, 99.8]); } return o;
+    }
     if (job.type === 'describe') return { stats: describe(F), w: F.w, h: F.h, bits: F.bits, z: F.z };
     if (job.type === 'tune') return tune(F, job.channel, job.diams, job.candidates);
     if (job.type === 'body') return bodySignal(F, job.recipe);

@@ -28,7 +28,7 @@ Read-only, limited to the folders you list, reachable only from your own compute
 
 ## What the agent does
 
-1. **Find images.** Works out plate, well, field, channel, z and time.
+1. **Find images.** Works out plate, well, field, channel, z and time. Reads pixel size and z step from the files.
 2. **Look at samples.** Measures signal, noise, saturation and object size in fields across the plate.
 3. **Plan.** Reads your question, identifies the nuclear and cell-body channels, tries 16 or more segmentation settings and keeps the one that scores best.
 4. **Measure.** Runs every field in parallel. Fields that score badly are re-segmented once, and logged.
@@ -39,11 +39,21 @@ Every decision is logged with its reason. You can pause before the full run, adj
 
 ### Questions it understands
 
-Cell number, membrane signal and internalization, nucleus or spheroid size, foci and other spots, nuclear translocation, marker intensity, DNA-content cell cycle, colocalization, and overall phenotype. If the question names none of these it measures overall phenotype.
+How deep a drug penetrates a spheroid, organoid growth over time, cell number, membrane signal and internalization, nucleus or spheroid size, foci and other spots, nuclear translocation, marker intensity, DNA-content cell cycle, colocalization, and overall phenotype. If the question names none of these it measures overall phenotype.
 
 ### Is it AI?
 
 By default the planner is a transparent rules engine with a self-scoring search. No model, no network, same answer every time. A language model is optional. It reads the question, chooses the analysis, and explains results. It receives the question, channel names, plate map treatment names and summary numbers, never images or paths. Enable it by setting `ANTHROPIC_API_KEY` before starting the companion (`HCI_MODEL` and `HCI_MODEL_URL` select a model or a company gateway), then ticking the box in settings. Measurements and statistics never come from the language model.
+
+## 3D and brightfield
+
+**True 3D** runs when there are at least 5 z planes and the question mentions depth, spheroids or organoids (or you choose it in settings). Every plate can have its own z step and number of planes. The step is read from Harmony `Index.xml`, OME-TIFF, ImageJ TIFF or MetaXpress files. If the files do not say, the tool stops and asks, because depth cannot be measured without it.
+
+It reports volume, nuclei detected, core-to-rim ratio, and the depth at which a signal halves. Light lost on the way through tissue is estimated from the nuclear stain and corrected. That assumes the nuclear stain itself reaches the core evenly. If it does not, core signal is overestimated.
+
+**Brightfield** runs when the images are transmitted light. Organoids are found by their dark rim, each traced as its own closed outline, and followed over time. Incucyte file names give real hours. Fluorescence in the same field is measured inside each outline.
+
+**Uneven illumination** is learned from the brightness of nuclei against their position over many fields. It is corrected only when two halves of the plate agree, and can be switched off.
 
 ## Methods
 
@@ -58,8 +68,11 @@ By default the planner is a transparent rules engine with a self-scoring search.
 
 - Classical segmentation. See [VALIDATION.md](VALIDATION.md) for accuracy and known failures.
 - Membrane loops need a nucleus to start from and are drawn outward from it, so long, branched or strongly curved cells will be wrong. Support is judged against camera-like noise, not against autofluorescence or debris: always include an unstained control well.
-- Z stacks are analysed as maximum projections, not in 3D.
-- No illumination correction, tracking over time, brightfield-only analysis, OME-Zarr, ND2 or CZI.
+- 3D nuclei are counted as centres, not outlined, and are undercounted when the z step is more than half a nucleus. Large stacks are reduced to about 540 px across.
+- Other modes flatten z stacks. Only organoids in brightfield are tracked over time.
+- Brightfield needs organoids with a rim darker than the gel. Flat cell layers and phase-contrast single cells are not supported. There is no automatic focus check in 3D or brightfield.
+- A multi-page TIFF with no metadata and more than 5 pages is read as a z stack, even if it is a time series.
+- No OME-Zarr, ND2 or CZI.
 - z scores are not adjusted for testing many wells. Confirm hits on a second plate.
 
 ## Development

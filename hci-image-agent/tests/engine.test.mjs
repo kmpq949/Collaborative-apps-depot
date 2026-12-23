@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-for (const f of ['tiff', 'layout', 'vision', 'membrane', 'measure', 'stats', 'agent', 'demo', 'model', 'report']) require(`../js/${f}.js`);
+for (const f of ['tiff', 'layout', 'vision', 'membrane', 'stats', 'illum', 'brightfield', 'volume', 'measure', 'agent', 'demo', 'model', 'report']) require(`../js/${f}.js`);
 const H = globalThis.HCI, L = H.layout, S = H.stats;
 const one = (path) => { const p = L.parse([{ path }]); const { well, field, channel, z, t } = p.planes[0]; return [p.rule, well, field, channel, z, t]; };
 
@@ -98,4 +98,37 @@ test('membrane plate: planted EC50 recovered, unstained wells give no membrane v
   assert.ok(fit.ok && Math.abs(Math.log(fit.ec50 / d.ec50)) < Math.log(1.3), 'EC50 ' + fit.ec50);
   assert.ok(s.hits.length >= 10, 'hits ' + s.hits.length);
   for (const w of ['F02', 'F03']) assert.ok(!(s.rows.find((r) => r.well === w).v.mem_traced > 5));
+});
+
+const pool = { run: (j) => H.measure.handle(j) };
+test('z step, Incucyte names and new questions', () => {
+  const x = [1, 2, 3].map((k) => `<Image><PlaneID>${k}</PlaneID><PositionZ Unit="m">${(k * 2.5e-6).toExponential()}</PositionZ></Image>`).join('');
+  assert.ok(Math.abs(L.parseHarmonyIndex(x).zStep - 2.5) < 1e-6);
+  const p = L.parse([{ path: 'a/Org_B2_1_2026y12m01d_10h00m.tif' }, { path: 'a/Org_B2_1_2026y12m02d_22h30m.tif' }]);
+  assert.equal(p.rule, 'incucyte'); assert.deepEqual(p.planes.map((q) => q.t), [0, 36.5]); assert.equal(p.planes[0].well, 'B02');
+  assert.equal(H.agent.parseGoal('How deep does the ADC penetrate?')[0].id, 'penetration'); assert.equal(H.agent.parseGoal('Do organoids grow more slowly?')[0].id, 'growth');
+});
+test('illumination: recovers a lamp pattern, ignores cell placement, refuses noise', () => {
+  const u = H.demo.rng(3), make = (f, place) => Array.from({ length: 24 }, () => Array.from({ length: 40 }, () => { const x = place(u() * 2 - 1), y = u() * 2 - 1; return [x, y, f(x, y) * (1 + 0.25 * u.n())]; }));
+  const lamp = (x, y) => 1 - 0.15 * (x * x + y * y), ok = H.illum.fit(make(lamp, (x) => x * 0.7 + 0.3)); // cells crowd to one side
+  assert.ok(ok.ok); const g = H.illum.grid(ok.coef); assert.ok(Math.abs(g[7 * 16 + 7] / g[0] - 1 / 0.736) < 0.12, String(g[7 * 16 + 7] / g[0]));
+  assert.equal(H.illum.fit(make(() => 1, (x) => x)).ok, false);
+});
+test('3D: volume, light loss and depth of signal at different z steps', () => {
+  for (const [dz, px, Ld] of [[3, 1.2, 20], [8, 1.6, 40]]) {
+    const s = H.demo.spheroidStack({ rad: 65, L: Ld, lambda: 130, dz, px, w: Math.ceil(210 / px) }, 11), r = H.volume.analyse({ v: { a: s.images[0], b: s.images[1] }, w: s.w, h: s.w, d: s.d, b: 1 }, { segChannel: 'a', vol: { px, dz, nuc: 9.5, minUm: 40 } }), g = (k) => r.data[r.cols.indexOf(k)][0];
+    assert.equal(r.n, 1); assert.ok(Math.abs(g('volume') / s.truth.volume - 1) < 0.12); assert.ok(Math.abs(r.lambda / 130 - 1) < 0.2, 'lambda ' + r.lambda); assert.ok(Math.abs(g('b|half_depth') / (5 + Ld * Math.LN2) - 1) < 0.2, 'half ' + g('b|half_depth'));
+  }
+});
+test('3D plate: enhancer found, inactive arm not', { timeout: 300000 }, async () => {
+  const d = await H.demo.spheroidDataset(), st = await new H.agent.Agent({ pool }).run({ ...d }), s = st.summary, by = (n) => s.rows.filter((r) => r.info.compound === n);
+  assert.equal(st.recipe.mode, '3d'); assert.equal(st.zStep, 6); assert.equal(s.primary, 'ch2|core_rim');
+  assert.ok(by('ADC + enhancer').every((r) => s.hits.includes(r.key))); assert.ok(!by('ADC + inactive').some((r) => s.hits.includes(r.key)));
+  await assert.rejects(new H.agent.Agent({ pool }).run({ ...d, xml: null }), /z step/);
+});
+test('brightfield plate: organoids counted, tracked, and the planted dose recovered', { timeout: 300000 }, async () => {
+  const d = await H.demo.organoidDataset(), st = await new H.agent.Agent({ pool }).run({ ...d }), s = st.summary, f = s.fits[0];
+  assert.equal(st.recipe.mode, 'bf'); assert.ok(st.trackRate > 0.9); assert.ok(s.rows.every((r) => Math.abs(r.v.count - 26) <= 6), s.rows.map((r) => r.v.count).join());
+  assert.ok(f.ok && Math.abs(Math.log(f.ec50 / d.ec50)) < Math.log(1.4), String(f.ec50));
+  assert.ok(H.report.html(st, []).length > 1000 && H.report.wells(st).includes('Growth since start'));
 });

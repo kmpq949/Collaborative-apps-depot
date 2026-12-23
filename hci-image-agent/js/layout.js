@@ -27,6 +27,9 @@
     { id: 'incell', name: 'IN Cell Analyzer',
       re: /([A-P])\s*-\s*(\d{1,2})\(fld\s*(\d+)\s*wv\s*([^)]*?)\)/i,
       map: (m) => ({ well: normWell(m[1] + m[2]), field: +m[3], channel: m[4].split(' - ')[0].trim(), z: 1, t: 1 }) },
+    { id: 'incucyte', name: 'Incucyte',
+      re: /_([A-P]\d{1,2})_(\d+)_(\d{4})y(\d{2})m(\d{2})d_(\d{2})h(\d{2})m/i,
+      map: (m, p) => ({ well: normWell(m[1]), field: +m[2], z: 1, t: Date.UTC(+m[3], +m[4] - 1, +m[5], +m[6], +m[7]) / 36e5, channel: /green/i.test(p) ? 'Green' : /red/i.test(p) ? 'Red' : /orange/i.test(p) ? 'Orange' : /nir/i.test(p) ? 'NIR' : 'Phase' }) },
     { id: 'cellinsight', name: 'CellInsight / EVOS M7000',
       re: /_([A-P]\d{2})f(\d+)d(\d+)/i,
       map: (m) => ({ well: normWell(m[1]), field: +m[2] + 1, channel: 'd' + m[3], z: 1, t: 1 }) },
@@ -64,7 +67,11 @@
       while ((k = r2.exec(xml)) && n++ < 400) names['ch' + +k[1]] = k[2].trim();
     }
     const px = /<ImageResolutionX[^>]*Unit="m"[^>]*>([\d.eE+-]+)</.exec(xml);
-    return { names, pixelSize: px ? +px[1] * 1e6 : null };
+    // z step: distance between neighbouring planes of one field
+    const zs = {}, zr = /<PlaneID>(\d+)<\/PlaneID>[\s\S]*?<(?:Abs)?PositionZ[^>]*Unit="m"[^>]*>([\d.eE+-]+)</g, body = xml.slice(Math.max(0, xml.search(/<Image[\s>]/)), 4e6 + Math.max(0, xml.search(/<Image[\s>]/)));
+    let z, k = 0; while ((z = zr.exec(body)) && k++ < 20000) if (!(z[1] in zs)) zs[z[1]] = +z[2] * 1e6;
+    const zv = Object.keys(zs).map(Number).sort((a, b) => a - b), st = zv.slice(1).filter((p, i) => p === zv[i] + 1).map((p) => Math.abs(zs[p] - zs[p - 1])).sort((a, b) => a - b);
+    return { names, pixelSize: px ? +px[1] * 1e6 : null, zStep: st.length ? +st[st.length >> 1].toFixed(4) || null : null };
   }
 
   function parse(entries) {
@@ -76,6 +83,7 @@
       if (n && (!best || n > best.n * 1.02)) best = { rule, n };
     }
     const planes = [], unmatched = [];
+    const hours = (list) => { if (best && best.rule.id === 'incucyte' && list.length) { const t0 = Math.min(...list.map((p) => p.t)); for (const p of list) p.t = +(p.t - t0).toFixed(2); } return list; };
     if (best) {
       for (const e of images) {
         const base = e.path.split('/').pop(), m = best.rule.re.exec(base);
@@ -88,7 +96,8 @@
       // No plate naming: every file is its own "well" so that loose images still work.
       images.forEach((e) => planes.push({ plate: 'images', well: e.path.split('/').pop().replace(IMAGE, ''), field: 1, channel: 'ch1', z: 1, t: 1, src: e, page: null }));
     }
-    return { rule: best ? best.rule.id : 'loose', instrument: best ? best.rule.name : 'loose images, no plate naming', planes, unmatched,
+    hours(planes);
+    return { timeUnit: best && best.rule.id === 'incucyte' ? 'h' : '', rule: best ? best.rule.id : 'loose', instrument: best ? best.rule.name : 'loose images, no plate naming', planes, unmatched,
       skipped: entries.length - images.length };
   }
 

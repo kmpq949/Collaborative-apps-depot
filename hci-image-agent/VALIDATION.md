@@ -51,6 +51,37 @@ Irregular touching cells with 20% of each outline missing, across 6 images not u
 - The synthetic cells suit the method: each can be drawn as one loop around its nucleus. Real cells will score lower.
 - Demo plate: planted EC50 0.2 nM, recovered 0.21 (95% interval 0.19 to 0.23); both unstained wells refused.
 
+## Brightfield organoids
+
+**Real images.** A published 8-frame time-lapse from the OrganoID project, compared with that tool's own published outlines. OrganoID's result is a reference, not ground truth.
+
+| Comparison | Result |
+| --- | --- |
+| OrganoID outlines also found here at a similar size | 156 of 223 (70%) |
+| Followed from first to last frame | 21 of 32 here; 17 of 19 in OrganoID |
+| Median growth of 14 organoids tracked by both | 2.7-fold here, 3.4-fold in OrganoID |
+
+This tool also outlines objects that OrganoID leaves out, more so in late, crowded frames. These images were used while developing the method, so expect somewhat lower agreement on new data. It was also inspected by eye on cystic organoids from the OrgaQuant project.
+
+**Synthetic plate.** 26 organoids per field with blurred ones and debris: counts of 26 to 29, all tracked over 72 h, EC50 0.105 against 0.1 planted. Growth reads about 14% low, because the outer edge of the rim is measured.
+
+## 3D spheroids (synthetic only)
+
+| Planted | Recovered |
+| --- | --- |
+| Volume, z steps of 3 to 10 µm | 94 to 98% |
+| Light loss, 63% every 80 to 130 µm | within 10% |
+| Depth where signal halves | within 12% |
+| Nuclei, z step 3 µm | 95% |
+| Nuclei, z step 6 µm | 82% |
+| Nuclei, z step 10 µm | 67% |
+
+On the simulated stacks distributed with StarDist (nuclei only), centres were found with 90% precision and 58% recall. Counts in dense tissue are therefore a lower bound; compare wells rather than quote absolute numbers. No real spheroid stack has been tested.
+
+## Uneven illumination
+
+Planted 14% fall-off on the synthetic plate; estimated at 8 to 18% depending on the channel. Unit tests confirm that it ignores where cells sit and refuses to correct random variation.
+
 ## File reading
 
 16 TIFF variants (8/16/32-bit, signed, float, big-endian, BigTIFF, tiled, striped, LZW, Deflate, PackBits, with and without predictors, RGB, inverted) agree with `tifffile`.
@@ -59,7 +90,8 @@ Irregular touching cells with 20% of each outline missing, across 6 images not u
 
 - Real multi-channel plates from any instrument. File-name patterns follow each vendor's convention but were tested on constructed names.
 - Membrane tracing on real CellBrite images.
-- Spheroids and organoids, translocation, cell-body outlines, colocalization and cell-cycle phases on real annotated data.
+- 3D analysis on real spheroids or organoids from any instrument.
+- Translocation, cell-body outlines, colocalization and cell-cycle phases on real annotated data.
 - Private S3 through the companion (needs AWS credentials).
 
 Before using it for decisions, run it beside your current Harmony, MetaXpress or IN Carta analysis on a plate you know.

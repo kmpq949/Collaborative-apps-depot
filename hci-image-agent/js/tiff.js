@@ -110,7 +110,7 @@
       at = big ? Number(dv.getBigUint64(link, le)) : dv.getUint32(link, le);
     }
     if (!pages.length) throw new Error('No image pages found in this TIFF');
-    return { buffer, le, pages, description: typeof pages[0][270] === 'string' ? pages[0][270] : '' };
+    return { buffer, le, pages, xres: pages[0][282] ? pages[0][282][0] : 0, description: typeof pages[0][270] === 'string' ? pages[0][270] : '' };
   }
 
   async function readPage(tif, index) {
