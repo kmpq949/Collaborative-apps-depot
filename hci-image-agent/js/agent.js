@@ -75,7 +75,7 @@
     /** input: {entries, goal, plateMap, channelNames, recipe, diameter, xml, sampleSize} */
     async run(input) {
       this.trace = [];
-      const st = (this.state = { version: VERSION, input: { goal: input.goal || '', location: input.location || '' }, plateMap: input.plateMap || {}, concUnit: input.concUnit || '', excluded: Object.assign({}, input.excluded), started: new Date().toISOString(), trace: this.trace, planner: this.model ? this.model.name : 'built-in rules' });
+      const st = (this.state = { version: VERSION, input: { goal: input.goal || '', location: input.location || '' }, plateMap: input.plateMap || {}, concUnit: input.concUnit || '', excluded: Object.assign({}, input.excluded), reviewed: Object.assign({}, input.reviewed), started: new Date().toISOString(), trace: this.trace, planner: this.model ? this.model.name : 'built-in rules' });
       // ---------- OBSERVE
       this.emit('phase', 'survey');
       const L = HCI.layout.parse(input.entries);
@@ -363,7 +363,47 @@
       if (empty.length) this.log('check', `${plural(empty.length, 'field')} with no cells. Kept, because that can be a real effect.`, list(empty), 'warn');
       if (fixed.length) this.log('check', `Re-segmented ${plural(fixed.length, 'field')} that scored badly on the first pass.`, list(fixed));
       if (weak.length) this.log('check', `${plural(weak.length, 'field')} still scored low after a second attempt. Worth a look.`, list(weak), 'warn');
+      this.review();
       if (!blur.length && !empty.length && !weak.length) this.log('check', st.recipe.mode ? 'Every field contained at least one object.' : 'All fields passed focus and segmentation checks.', st.recipe.mode ? 'There is no automatic focus check in this mode, so look at the outlines.' : null, st.recipe.mode ? 'info' : 'good');
+    }
+
+    /**
+     * Rank the fields worth a human eye, worst first. Nothing here is a verdict: it is where the
+     * measurement is least certain, so a few minutes of looking buys the most.
+     */
+    review() {
+      const st = this.state, S = HCI.stats, res = [...st.results.entries()];
+      const num = (k) => { const v = res.map(([, r]) => r[k]).filter((x) => Number.isFinite(x)); return { m: S.median(v), s: S.mad(v) || 0 }; };
+      const sc = num('n'), sh = res.map(([, r]) => r.sharp).filter(Number.isFinite), shM = S.median(sh), shS = S.mad(sh) || 0;
+      const qs = res.map(([, r]) => r.q && r.q.total).filter(Number.isFinite), qM = S.median(qs), qS = S.mad(qs) || 0;
+      const memShare = (r) => { const j = r.cols.indexOf('mem_ok'); if (j < 0) return null; let k = 0; for (let i = 0; i < r.n; i++) if (r.data[j][i]) k++; return r.n ? k / r.n : 0; };
+      const out = [];
+      for (const [key, r] of res) {
+        const why = []; let doubt = 0;
+        const q = (st.qc[key] || {}).flags || [];
+        if (q.includes('out of focus')) { doubt += 3; why.push('out of focus, already excluded'); }
+        else if (Number.isFinite(r.sharp) && shS > 0 && r.sharp < shM - 2.5 * shS) { doubt += 1.6; why.push('softer edges than the rest of the plate'); }
+        if (r.q && Number.isFinite(r.q.total) && qS > 0 && r.q.total < qM - 3 * qS) { doubt += 2; why.push(`segmentation scored ${Math.round(100 * r.q.total)} against ${Math.round(100 * qM)} typical`); }
+        if (r.repaired) { doubt += 1.2; why.push('needed a second segmentation pass'); }
+        if (!r.n) { doubt += 2.5; why.push('no cells found'); }
+        else if (sc.s > 0 && Math.abs(r.n - sc.m) > 3 * sc.s) { doubt += 1.2; why.push(`${r.n} cells against ${Math.round(sc.m)} typical`); }
+        const sat = r.sat ? Math.max(...Object.values(r.sat)) : 0;
+        if (sat > 0.01) { doubt += 1.4; why.push(`${f1(100 * sat)}% of pixels at the top of the camera range`); }
+        const ms = memShare(r);
+        if (ms !== null && ms < 0.6) { doubt += 1.5; why.push(`only ${Math.round(100 * ms)}% of cells have a supported membrane outline`); }
+        if (why.length) out.push({ key, doubt, why, excluded: !!(st.excluded[key] || (st.qc[key] || {}).fail) });
+      }
+      out.sort((a, b) => b.doubt - a.doubt);
+      // Always leave a few to look at, even on a plate where nothing tripped a threshold: the lowest-scoring
+      // fields are the best spot-check there is.
+      if (out.length < 5) {
+        const have = new Set(out.map((x) => x.key));
+        for (const [key, r] of res.filter(([k]) => !have.has(k)).sort((a, b) => (a[1].q ? a[1].q.total : 1) - (b[1].q ? b[1].q.total : 1)).slice(0, 5 - out.length))
+          out.push({ key, doubt: 0, why: [`nothing wrong found; this is the weakest segmentation on the plate (${Math.round(100 * ((r.q || {}).total || 0))} of 100)`], excluded: false });
+      }
+      st.review = out.slice(0, 20);
+      st.reviewed = st.reviewed || {};
+      if (st.review.length) this.log('check', `${plural(st.review.length, 'field')} worth your eye before you trust this.`, 'Ranked by how uncertain the measurement is, worst first, in the review list under the image. Marking them keeps a record in the run file; it does not change any number unless you exclude one.', 'warn');
     }
   }
 
@@ -536,8 +576,7 @@
       }).filter((c) => c.n >= 4);
     }
     const hits = rows.filter((g) => g.info.role === 'sample' && g.t === tLast && g.used.length && Math.abs(g.z[primary]) >= 3).sort((a, b) => Math.abs(b.z[primary]) - Math.abs(a.z[primary]));
-    const findings = [], F = (text, evidence, tone) => findings.push({ text, evidence, tone: tone || 'info' });
-    const nm = (g) => g.well + (st.plates.length > 1 ? ' (' + g.plate.split('/').pop() + ')' : '') + (st.times.length > 1 && g.t !== tLast ? ' t' + g.t : '');
+    const findings = [], F = (text, evidence, tone) => findings.push({ text, evidence, tone: tone || 'info' });    const nm = (g) => g.well + (st.plates.length > 1 ? ' (' + g.plate.split('/').pop() + ')' : '') + (st.times.length > 1 && g.t !== tLast ? ' t' + g.t : '');
     const samples = rows.filter((g) => g.info.role === 'sample' && g.t === tLast && g.used.length);
     const timeNote = () => F(`Wells are compared at the last time point${st.timeUnit ? ' (' + sig(tLast) + ' ' + st.timeUnit + ')' : ''}.`, `${st.times.length} time points measured. The curves show all of them.`);
     if (rows.length < 3) F(`${pd.label}: ` + rows.map((g) => `${nm(g)} ${sig(g.v[primary])}`).join(', ') + '.', 'With fewer than three wells there is no basis for comparison.');
@@ -597,6 +636,12 @@
       if (e.length >= 12 && i.length >= 12) { const d = S.median(e.map((g) => g.v.count)) / S.median(i.map((g) => g.v.count)) - 1; if (Math.abs(d) > 0.2) F(`Outer wells have ${f1(100 * Math.abs(d), 0)}% ${d < 0 ? 'fewer' : 'more'} cells than inner wells.`, 'This can be an edge effect, or simply where treatments were placed.', 'warn'); }
     }
     if (primary.startsWith('cc_')) F('Cell-cycle phases are estimated from DNA content alone.', 'S phase overlaps G1 and G2/M without EdU or a similar marker, and G2 cannot be told from mitosis.', 'warn');
+    if (st.review && st.review.length) {
+      const done = st.review.filter((x) => st.reviewed[x.key] || st.excluded[x.key]).length; // a field the tool dropped by itself has still not been seen by anyone
+      const ex = st.review.filter((x) => st.excluded[x.key]).length;
+      F(done === st.review.length ? `You checked all ${st.review.length} uncertain fields by eye${ex ? `, and excluded ${ex}` : ''}.` : `${st.review.length - done} of ${st.review.length} uncertain fields are still unchecked.`,
+        done === st.review.length ? 'Recorded in the run file, so the next person can see what was looked at.' : 'They are listed under the image, worst first. Looking at the first few is usually enough to tell whether the plate can be trusted.', done === st.review.length ? 'good' : 'warn');
+    }
     // Trafficking kinetics: how fast each arm takes the cargo in, from the time course itself
     let kinetics = null;
     if (R.traffic && st.times.length >= 4) try {

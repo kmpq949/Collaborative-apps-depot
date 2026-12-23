@@ -8,7 +8,7 @@
   class Pool {
     constructor() { this.q = []; this.w = []; this.jobs = new Map(); this.n = 0; this.ok = true; const k = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 1)); try { for (let i = 0; i < k; i++) this.add(); } catch (e) { this.ok = false; } }
     add() {
-      const w = new Worker('js/worker.js?v=8'); w.job = null;
+      const w = new Worker('js/worker.js?v=9'); w.job = null;
       w.onmessage = (e) => { const j = w.job; w.job = null; w.warm = true; if (e.data.error) j.no(new Error(e.data.error)); else j.ok(e.data.result); this.next(); };
       w.onerror = (e) => { e.preventDefault(); const j = w.job; w.job = null; this.w = this.w.filter((x) => x !== w); w.terminate(); if (j) { if (w.warm) { j.no(new Error('A worker ran out of memory or crashed')); try { this.add(); } catch (x) { /* fewer workers */ } } else this.q.unshift(j); } if (!this.w.length) this.ok = false; this.next(); };
       this.w.push(w);
@@ -100,7 +100,7 @@
     $('strat').hidden = strata.length < 2; $('strat').innerHTML = strata.map((k) => { const i = k.lastIndexOf('|'); return `<option value="${esc(k)}">${esc(k.slice(0, i).split('/').pop())}${st.times.length > 1 ? ', time ' + esc(k.slice(i + 1)) : ''}</option>`; }).join(''); $('strat').value = stratum;
     $('finds').innerHTML = s.findings.slice(1).map((f) => `<li>${f.tone === 'warn' ? '<span class="tag warn">Check this</span>' : ''}<b>${esc(f.text)}</b><small>${esc(f.evidence)}</small></li>`).join(''); $('sFind').hidden = s.findings.length < 2;
     $('sTalk').hidden = !(model && $('useModel').checked); if (!$('sTalk').hidden) { $('talkT').textContent = 'Interpretation by ' + model.name; $('narr').textContent = st.narrative || ''; }
-    drawPlate(); drawCurve(); drawDist(); drawSyn(); drawDose(); drawRank(); drawPca(); drawTable(); show();
+    drawPlate(); drawCurve(); drawDist(); drawSyn(); drawDose(); drawRank(); drawPca(); drawTable(); drawReview(); show();
   }
   const shownKeep = (s) => { const v = $('ro').value; return st.keepRo && s.readouts.some((d) => d.id === v) ? v : s.primary; };
   $('ro').onchange = () => { st.keepRo = true; st.primaryOverride = $('ro').value; H.agent.summarise(st); render(); };
@@ -238,15 +238,25 @@
   const step = (d) => { if (!st) return; cur = (cur + d + st.fields.length) % st.fields.length; preview = null; show(); if (st.summary) { drawPlate(); drawDist(); } };
   $('prev').onclick = () => step(-1); $('next').onclick = () => step(1);
   $('zoom').onclick = () => { const z = $('cv').style.width === '300%' ? 1 : $('cv').style.width === '200%' ? 3 : 2; $('cv').style.width = z * 100 + '%'; $('view').style.maxHeight = z > 1 ? '640px' : ''; $('zoom').textContent = z === 3 ? 'Zoom out' : 'Zoom in'; };
-  function labelEx() { const f = st.fields[cur]; $('exField').textContent = st.excluded[f.key] ? 'Include this field' : 'Exclude this field'; $('exWell').textContent = st.excluded[f.well] ? 'Include this well' : 'Exclude this well'; }
-  const toggle = (k) => { if (!st || !st.summary) return; if (st.excluded[k]) delete st.excluded[k]; else st.excluded[k] = true; st.narrative = ''; H.agent.summarise(st); render(); };
+  function drawReview() {
+    const R = st.review || []; $('sRev').hidden = !R.length; if (!R.length) return;
+    st.reviewed = st.reviewed || {};
+    const state = (x) => (st.excluded[x.key] || st.excluded[x.key.split('|').slice(0, 2).join('|')] ? 'excluded' : st.reviewed[x.key] ? 'accepted' : (st.qc[x.key] || {}).fail ? 'dropped by the check' : '');
+    const done = R.filter((x) => st.reviewed[x.key] || st.excluded[x.key]).length;
+    $('revCount').textContent = `${done} of ${R.length} checked`;
+    $('rev').innerHTML = R.map((x, i) => { const p = x.key.split('|'), v = state(x); return `<li><button class="link" data-i="${i}">${esc(p[1])}, field ${esc(p[2])}${st.times.length > 1 ? ', time ' + esc(p[3] || '') : ''}</button>${v ? ` <span class="tag ${v === 'accepted' ? 'good' : 'warn'}">${esc(v)}</span>` : ''}<small>${esc(x.why.join('; '))}</small></li>`; }).join('');
+  }
+  $('rev').onclick = (e) => { const b = e.target.closest('button[data-i]'); if (!b || !st) return; const k = st.review[+b.dataset.i].key, i = st.fields.findIndex((f) => f.key === k); if (i >= 0) { cur = i; preview = null; show(); $('sView').scrollIntoView({ behavior: 'smooth', block: 'start' }); } };
+  $('okField').onclick = () => { if (!st) return; const k = st.fields[cur].key; st.reviewed = st.reviewed || {}; if (st.reviewed[k]) delete st.reviewed[k]; else { st.reviewed[k] = true; delete st.excluded[k]; } st.narrative = ''; H.agent.summarise(st); render(); };
+  function labelEx() { const f = st.fields[cur]; $('exField').textContent = st.excluded[f.key] ? 'Include this field' : 'Exclude this field'; const inRev = (st.review || []).some((x) => x.key === f.key); $('okField').hidden = !inRev; if (inRev) { const ok = (st.reviewed || {})[f.key]; $('okField').textContent = ok ? 'Marked as right' : 'Outlines look right'; $('okField').classList.toggle('main', !ok); } $('exWell').textContent = st.excluded[f.well] ? 'Include this well' : 'Exclude this well'; }
+  const toggle = (k) => { if (!st || !st.summary) return; if (st.excluded[k]) delete st.excluded[k]; else { st.excluded[k] = true; if (st.reviewed) delete st.reviewed[k]; } st.narrative = ''; H.agent.summarise(st); render(); };
   $('exField').onclick = () => toggle(st.fields[cur].key); $('exWell').onclick = () => toggle(st.fields[cur].well);
   function setAdjust() { const R = st.recipe; $('aD').max = Math.max(200, Math.round(R.diam * 2.5)); $('aD').value = R.diam; $('aS').value = R.seg.sens; $('aP').value = R.seg.split; $('aM').value = R.seg.method; outs(); }
   const outs = () => { $('oD').textContent = Math.round($('aD').value); $('oS').textContent = '×' + (+$('aS').value).toFixed(2); $('oP').textContent = +$('aP').value < 0.7 ? 'more' : +$('aP').value > 1.1 ? 'less' : 'normal'; };
   for (const i of ['aD', 'aS', 'aP']) $(i).oninput = outs;
   const adjusted = () => ({ diam: +$('aD').value, method: $('aM').value, sens: +$('aS').value, split: +$('aP').value, smooth: st.recipe.seg.smooth });
   $('aTry').onclick = () => { preview = adjusted(); show(); };
-  $('aAll').onclick = () => { if (!st || busy) return; const a = adjusted(), R = JSON.parse(JSON.stringify(st.recipe)); R.diam = a.diam; R.seg = { method: a.method, sens: a.sens, split: a.split, smooth: a.smooth }; R.edited = true; R.repairBelow = 0; start(Object.assign({}, lastInput, { recipe: R, excluded: st.excluded }), lastInput.location); };
+  $('aAll').onclick = () => { if (!st || busy) return; const a = adjusted(), R = JSON.parse(JSON.stringify(st.recipe)); R.diam = a.diam; R.seg = { method: a.method, sens: a.sens, split: a.split, smooth: a.smooth }; R.edited = true; R.repairBelow = 0; start(Object.assign({}, lastInput, { recipe: R, excluded: st.excluded, reviewed: st.reviewed }), lastInput.location); };
 
   // ---------------------------------------------------------------- exports and questions
   async function save(name, data) {

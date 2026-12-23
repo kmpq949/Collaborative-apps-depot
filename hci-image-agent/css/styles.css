@@ -68,3 +68,9 @@ section{margin-bottom:32px}section>.row:first-child{justify-content:space-betwee
 footer{border-top:1px solid var(--line);padding:18px 0 40px;font-size:14px;color:var(--soft)}
 @media(max-width:860px){.grid{gap:0}.grid>div{display:contents}#sPlate{order:1}#sView{order:2}#sFind{order:3}#sTalk{order:4}#sDist{order:5}#sSyn{order:5}#sCurve{order:5}#sDose{order:5}#sRank{order:6}#sPca{order:7}#sTab{order:8}#sOut{order:9}#sLog{order:10}.grid,.asks{grid-template-columns:minmax(0,1fr)}.steps{font-size:13px;grid-template-columns:repeat(3,minmax(0,1fr))}.view{max-height:none}.asks button{width:100%}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+.tag.good{display:inline-block;background:#e7f3e9;color:#143d1c;padding:1px 8px;border-radius:4px}
+button.link{background:none;border:0;padding:0;font:inherit;font-weight:600;color:var(--ink);text-decoration:underline;cursor:pointer;width:auto}
+#rev li{padding:10px 0}
+#rev small{display:block;margin-top:3px}
+#rev .tag{margin-left:8px}

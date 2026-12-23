@@ -241,3 +241,17 @@ test('workstation version: same answer from the command line', { timeout: 900000
   for (const f of ['report.html', 'wells.csv', 'run.json']) assert.ok((await fs.stat(path.join(out, f))).size > 500, `${f} missing or tiny`);
   await fs.rm(dir, { recursive: true, force: true });
 });
+
+test('review queue: the blurred field is ranked first and marking it is recorded', { timeout: 300000 }, async () => {
+  const d = await H.demo.dataset(), st = await new H.agent.Agent({ pool }).run({ ...d });
+  assert.ok(st.review && st.review.length, 'no review queue');
+  assert.match(st.review[0].key, /\|F06\|/, `first for review was ${st.review[0].key}`);
+  assert.ok(st.review[0].why.join(' ').includes('focus'), st.review[0].why.join('; '));
+  assert.ok(st.summary.findings.some((f) => /unchecked/.test(f.text)), 'no prompt to check them');
+  for (const x of st.review) st.reviewed[x.key] = true;
+  H.agent.summarise(st);
+  assert.ok(st.summary.findings.some((f) => /checked all/.test(f.text)), 'marking them is not reported');
+  const rec = JSON.parse(H.report.record(st));
+  assert.equal(rec.reviewQueue.length, st.review.length);
+  assert.ok(rec.reviewQueue.every((x) => x.checkedByEye), 'not written to the run file');
+});

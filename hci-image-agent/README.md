@@ -65,6 +65,12 @@ It reports volume, nuclei detected, core-to-rim ratio, and the depth at which a 
 
 **Uneven illumination** is learned from the brightness of nuclei against their position over many fields. It is corrected only when two halves of the plate agree, and can be switched off.
 
+## Reviewing what it did
+
+The agent ranks the fields where its own measurement is least certain -- out of focus, a segmentation score well below the rest of the plate, far too few or too many cells, saturated pixels, membrane loops without support -- and lists them under the image, worst first. Clicking one opens it. **Outlines look right** records your judgement; **Exclude this field** also changes the numbers. Both are written into the run file, so the next person can see what was looked at and what was not. On a clean plate nothing trips a threshold, so it offers the five weakest fields as a spot check.
+
+This is the honest part of the tool: it does not know whether its outlines are right on your cells, and it says which ones to check rather than hiding the doubt in an average.
+
 ## Workstation version
 
 The same engine, run from the command line instead of a browser, for whole plates on a lab workstation or a shared server. It is the same JavaScript, and a test on every commit checks that the command line gives exactly the same well table as the engine called directly.

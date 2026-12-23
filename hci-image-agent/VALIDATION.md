@@ -94,7 +94,7 @@ Planted 14% fall-off on the synthetic plate; estimated at 8 to 18% depending on 
 - Translocation, cell-body outlines, colocalization and cell-cycle phases on real annotated data.
 - Private S3 through the companion (needs AWS credentials).
 
-Before using it for decisions, run it beside your current Harmony, MetaXpress or IN Carta analysis on a plate you know.
+Before using it for decisions, run it beside your current Harmony, MetaXpress or IN Carta analysis on a plate you know, and work through the review list under the image.
 
 ## Single cells, organelles, trafficking and fate
 

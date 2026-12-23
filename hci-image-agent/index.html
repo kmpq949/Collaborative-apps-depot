@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Give it the location of a high-content imaging dataset and a question. It plans, segments, checks itself, and reports.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700;800&display=swap">
-<link rel="stylesheet" href="css/styles.css?v=6">
+<link rel="stylesheet" href="css/styles.css?v=9">
 </head>
 <body>
 <header class="ask"><div class="wrap">
@@ -55,7 +55,8 @@
         <label id="zRow" hidden style="margin-top:10px">Depth <span id="zOut"></span><input type="range" id="zPos" min="0" max="1" step="1"></label>
         <div class="row" style="margin-top:10px"><div class="chs" id="chs"></div></div>
         <p class="read soft" id="read">Select a cell to see its measurements.</p>
-        <div class="row"><button id="exField">Exclude this field</button><button id="exWell">Exclude this well</button></div>
+        <div class="row"><button class="main" id="okField" hidden>Outlines look right</button><button id="exField">Exclude this field</button><button id="exWell">Exclude this well</button></div>
+        <section id="sRev" hidden style="margin:14px 0 0"><div class="row"><h2 style="font-size:17px">Worth your eye <span class="tag" id="revCount"></span></h2></div><ol class="finds" id="rev"></ol><small>Ranked by how uncertain the measurement is. Marking a field records your judgement in the run file; only excluding changes a number.</small></section>
         <details id="adj"><summary>Adjust how cells are found</summary>
           <div class="opts"><label>Diameter, px <span id="oD"></span><input type="range" id="aD" min="5" max="200"></label><label>Threshold <span id="oS"></span><input type="range" id="aS" min="0.3" max="2.5" step="0.05"></label><label>Splitting of touching cells <span id="oP"></span><input type="range" id="aP" min="0.4" max="1.6" step="0.05"></label>
           <label>Method<select id="aM"><option value="otsu">Otsu</option><option value="li">Li</option><option value="triangle">Triangle</option><option value="local">Local contrast</option></select></label></div>
@@ -85,6 +86,6 @@
 </main>
 <footer><div class="wrap">Research use only. Classical segmentation. 2D nuclei benchmarked at F1 0.84 on 50 held-out annotated images; 3D, membrane and brightfield modes tested mainly on synthetic data. Check the outlines on your own cells. <a href="https://github.com/kmpq949/Collaborative-apps-depot/tree/main/hci-image-agent">Source, methods and validation</a></div></footer>
 <div id="tip" hidden></div>
-<script src="js/tiff.js?v=8"></script><script src="js/layout.js?v=8"></script><script src="js/vision.js?v=8"></script><script src="js/membrane.js?v=8"></script><script src="js/stats.js?v=8"></script><script src="js/single.js?v=8"></script><script src="js/organelle.js?v=8"></script><script src="js/traffic.js?v=8"></script><script src="js/track.js?v=8"></script><script src="js/illum.js?v=8"></script><script src="js/brightfield.js?v=8"></script><script src="js/volume.js?v=8"></script><script src="js/measure.js?v=8"></script><script src="js/agent.js?v=8"></script><script src="js/demo.js?v=8"></script><script src="js/sources.js?v=8"></script><script src="js/model.js?v=8"></script><script src="js/report.js?v=8"></script><script src="js/app.js?v=8"></script>
+<script src="js/tiff.js?v=9"></script><script src="js/layout.js?v=9"></script><script src="js/vision.js?v=9"></script><script src="js/membrane.js?v=9"></script><script src="js/stats.js?v=9"></script><script src="js/single.js?v=9"></script><script src="js/organelle.js?v=9"></script><script src="js/traffic.js?v=9"></script><script src="js/track.js?v=9"></script><script src="js/illum.js?v=9"></script><script src="js/brightfield.js?v=9"></script><script src="js/volume.js?v=9"></script><script src="js/measure.js?v=9"></script><script src="js/agent.js?v=9"></script><script src="js/demo.js?v=9"></script><script src="js/sources.js?v=9"></script><script src="js/model.js?v=9"></script><script src="js/report.js?v=9"></script><script src="js/app.js?v=9"></script>
 </body>
 </html>
