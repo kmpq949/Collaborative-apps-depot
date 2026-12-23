@@ -5,6 +5,7 @@
   const VERSION = '1.0.0';
   const NUC = /hoechst|dapi|draq|nuc|h2b|syto|dna\b|to-?pro|\bpi\b/i;
   const BODY = /cell\s?mask|tubulin|actin|phalloidin|wga|membrane|cytoplasm|cytosol|tracker|concanavalin|cona|\ber\b|calnexin|vimentin|keratin|ck\d|gapdh|celltrace|cfse/i;
+  const MITO = /mito|tmrm|tmre|tom(m)?20|hsp60|mitotracker|cox4|atp5|pmpi|dsred2.?mito/i, LYSO = /lyso|lamp[12]|cathepsin|acidic|dq.?red/i;
   const MEMB = /cell\s?brite|\bwga\b|membrane|mem\s?(glow|brite)|cadherin|atp1a1|na.?k.?atpase/i;
   const GRAY = /bright\s?field|^bf$|phase|dpc|\bdic\b|transmitted/i;
   const GOALS = [
@@ -15,6 +16,8 @@
     ['coloc', /co-?.?locali|overlap|correlat/i, 'Channel colocalization'],
     ['count', /count|how many|cell (number|loss)|(fewer|lose|losing|more) cells|viab|prolif|cytotox|surviv|death|kill|number of/i, 'Cell number'],
     ['intensity', /intens|express|level|marker|bright|positiv|induc|knock|degrad/i, 'Marker intensity'],
+    ['organelle', /mitochond|mitophag|fission|fusion|fragment|network|autophag|lysosom|organelle/i, 'Organelle network'],
+    ['combination', /synerg|combinat|\bcombo\b|additiv|work(s)? better together|together than/i, 'Drug combination'],
     ['growth', /grow|over time|time.?(course|lapse)|kinetic|doubling/i, 'Growth over time'],
     ['penetration', /penetrat|how deep|depth|core|hypoxi|distance from (the )?surface|gradient|diffus/i, 'Signal by depth'],
     ['size', /\bsize|diameter|how (large|big)|\barea\b|\bvolume\b|swell|shrink/i, 'Object size'],
@@ -278,7 +281,7 @@
         const bs = await Promise.all(sample.map((f) => this.pool.run({ type: 'body', field: f, recipe: R })));
         this.check();
         const con = others.map((c) => ({ c, v: S.median(bs.map((b) => b[c].contrast)), t: S.median(bs.map((b) => b[c].threshold)) })).sort((a, b) => b.v - a.v);
-        const byName = con.find((x) => BODY.test(label(x.c)) && x.v > 1), pick = byName || (con[0].v > 3 ? con[0] : null);
+        const byName = con.find((x) => BODY.test(label(x.c)) && x.v > 1), notNuc = con.filter((x) => ch[x.c].nucLike < 0.6), pick = byName || (notNuc.length && notNuc[0].v > 3 ? notNuc[0] : null);
         if (pick && !R.membrane && object !== 'spheroid') { R.body.channel = pick.c; R.body.threshold = pick.t; R.body.reach = 1.2; }
         if (!R.membrane) this.log('plan', R.body.channel ? `Cell outlines come from ${label(R.body.channel)}, spreading out from each nucleus.` : 'No clear cell-body stain, so cytoplasm is a ring around each nucleus.', con.map((x) => `${label(x.c)}: signal around nuclei ${f1(x.v)}`).join('\n') + (R.body.channel ? '' : '\nCell area is not meaningful with a ring.'));
         const free = others.filter((c) => c !== R.body.channel), target = named[0] || (free.length ? free.sort((a, b) => ch[b].snr - ch[a].snr)[0] : others[0]);
@@ -291,7 +294,14 @@
             this.log('plan', `Counting spots in ${label(target)} inside each ${where}, with one threshold for the whole plate.`, `Threshold ${f1(thr)} grey levels = 5x the quietest sample fields' background variation. A fixed threshold keeps wells comparable.` + (named.length ? '' : ' Channel chosen by me because your question did not name one.'));
           }
         } else if (['intensity', 'translocation'].some((g) => R.analyses.includes(g))) this.log('plan', `The marker of interest is taken to be ${label(target)}.`, named.length ? 'Named in your question.' : 'Your question did not name a channel, so I chose the strongest free one. Name it to change this.', named.length ? 'info' : 'warn');
-        R.coloc = R.analyses.includes('coloc') || (R.analyses.includes('phenotype') && others.length > 1 && others.length <= 3);
+        R.organelle = null;
+      const mitoC = others.find((c) => MITO.test(label(c))), lysoC = others.find((c) => LYSO.test(label(c)) && c !== mitoC);
+      if (mitoC && (R.analyses.includes('organelle') || lysoC)) {
+        R.organelle = { channel: mitoC, partner: lysoC || null, scale: st.pixelSize ? Math.max(0.9, 0.7 / st.pixelSize) : 1.2, k: 3 };
+        if (R.organelle.partner) R.analyses = R.analyses.filter((g) => g !== 'spots');
+        this.log('plan', `Tracing the ${label(mitoC)} network inside each cell: how much, how many pieces, and how branched.`, `Thin structures are found against their own surroundings and thinned to a skeleton, so branch points and branch length can be counted. ${lysoC ? `Overlap with ${label(lysoC)} is reported as well, which is the mitophagy readout.` : 'No lysosome channel, so engulfment is not measured.'} ${st.pixelSize ? `Structures about ${f1(0.8)} µm wide.` : 'Pixel size unknown, so the width is a guess; enter it in settings.'}`);
+      }
+      R.coloc = R.analyses.includes('coloc') || (R.analyses.includes('phenotype') && others.length > 1 && others.length <= 3);
         if (R.analyses.includes('coloc') && others.length < 2) { this.log('plan', 'Colocalization needs two non-nuclear channels; only one is present.', null, 'warn'); R.analyses = R.analyses.filter((g) => g !== 'coloc'); }
       } else {
         if (R.membrane) R.target = null;
@@ -335,10 +345,19 @@
       if (!st.excluded[f.key] && !st.excluded[f.well] && !(st.qc[f.key] || {}).fail) g.used.push(r);
     }
     const rows = [...groups.values()], cols = (rows.find((r) => r.used.length) || { used: [{ cols: [] }] }).used[0].cols, ix = (n) => cols.indexOf(n), iEdge = ix('edge');
+    const tot = (g, n) => { const j = ix(n); if (j < 0) return NaN; let q = 0; for (const r of g.used) for (let i = 0; i < r.n; i++) if (!r.data[iEdge][i]) q += r.data[j][i] || 0; return q; };
     const iOk = ix('mem_ok'), needsLoop = (n) => iOk >= 0 && /cell_area|cell_mean|cyto_mean|nc_ratio|mem_mean|mem_excess|mem_ratio|texture|pearson/.test(n); // unsupported outlines never reach the averages
     const pull = (g, name) => { const j = ix(name), out = []; if (j < 0) return out; const lp = needsLoop(name); for (const r of g.used) for (let i = 0; i < r.n; i++) if (!r.data[iEdge][i] && (!lp || r.data[iOk][i])) out.push(r.data[j][i]); return out; };
     const neg = rows.filter((r) => r.info.role === 'neg' && r.used.length && r.t === st.times[st.times.length - 1]), pos = rows.filter((r) => r.info.role === 'pos' && r.used.length && r.t === st.times[st.times.length - 1]);
     const tLast = st.times[st.times.length - 1], D = [];
+    // ---- single cells: gate against the pooled control cells, then ask who moved
+    const SG = HCI.single, pool = {}, gates = {}, gateFor = (id) => {
+      if (id in gates) return gates[id];
+      if (neg.length < 3 || !cols.includes(id)) return (gates[id] = null);
+      pool[id] = neg.flatMap((g) => pull(g, id));
+      return (gates[id] = SG.gate(pool[id], rows.filter((g) => g.info.role === 'sample' && g.t === tLast).flatMap((g) => pull(g, id))));
+    };
+
     const def = (id, lab, unit, fn, big) => D.push({ id, label: lab, unit, fn, higher: big });
     const obj = R.object === 'spheroid' ? 'Spheroids' : 'Cells';
     const M3 = R.mode === '3d', BF = R.mode === 'bf';
@@ -368,6 +387,8 @@
       def(c + '|cell_mean', label(c) + ' in cell', '', (g) => S.median(pull(g, c + '|cell_mean')));
       def(c + '|nc_ratio', label(c) + ' nucleus/cytoplasm', '', (g) => S.median(pull(g, c + '|nc_ratio')));
       def(c + '|texture', label(c) + ' texture', '', (g) => S.median(pull(g, c + '|texture')));
+      def(c + '|radial', label(c) + ' pushed to the cell edge', '', (g) => S.median(pull(g, c + '|radial')));
+      def(c + '|granular_fine', label(c) + ' fine granularity', '', (g) => S.median(pull(g, c + '|granular_fine')));
       if (neg.length >= 3) { const t = S.quantile(neg.flatMap((g) => pull(g, c + '|cell_mean')), 0.95); def(c + '|positive', label(c) + ' positive cells', '%', (g) => { const v = pull(g, c + '|cell_mean').filter(Number.isFinite); return v.length ? (100 * v.filter((x) => x > t).length) / v.length : NaN; }); }
       if (ix(c + '|spots') >= 0) {
         def(c + '|spots', label(c) + ' spots per cell', '', (g) => S.mean(pull(g, c + '|spots')));
@@ -375,15 +396,38 @@
         def(c + '|spotpos', `Cells with more than ${f1(t, 0)} ${label(c)} spots`, '%', (g) => { const v = pull(g, c + '|spots'); return v.length ? (100 * v.filter((x) => x > t).length) / v.length : NaN; });
       }
     }
+    if (R.organelle) {
+      const o = label(R.organelle.channel), u = st.pixelSize ? 'µm' : 'px', k = st.pixelSize || 1, p = (n) => (g) => S.median(pull(g, n));
+      def('net_share', o + ' share of the cell', '', p('net_share')); def('net_objects', o + ' separate pieces per cell', '', p('net_objects'));
+      def('net_objlen', o + ' mean length of each piece', u, (g) => S.median(pull(g, 'net_objlen')) * k);
+      def('net_branchlen', o + ' mean branch length', u, (g) => S.median(pull(g, 'net_branchlen')) * k);
+      def('net_branches', o + ' branch points per cell', '', p('net_branches'));
+      def('net_length', o + ' total network length', u, (g) => S.median(pull(g, 'net_length')) * k);
+      for (const c of st.channels) if (!st.channelStats[c].gray && cols.includes(c + '|in_net')) def(c + '|in_net', label(c) + ' inside the ' + o, '', p(c + '|in_net'));
+      if (R.organelle.partner) { const q = label(R.organelle.partner); // pooled over the well: a per-cell median would read zero wherever a cell has few lysosomes
+        def('net_onpartner', q + ' sitting on the ' + o, '%', (g) => (100 * tot(g, 'net_ppx_in')) / (tot(g, 'net_ppx') || NaN));
+        def('net_engulfed', o + ' inside ' + q, '%', (g) => (100 * tot(g, 'net_px_in')) / (tot(g, 'net_px') || NaN));
+        // Above chance: a lysosome dropped at random would land on the network as often as the network covers the cell
+        def('net_enrich', q + ' on the ' + o + ', above chance', 'x', (g) => (tot(g, 'net_ppx_in') / (tot(g, 'net_ppx') || NaN)) / (tot(g, 'net_px') / (tot(g, 'cell_px') || NaN))); }
+    }
     for (const c of cols) if (/~.*\|pearson$/.test(c)) { const [a, b] = c.split('|')[0].split('~'); def(c, `${label(a)} / ${label(b)} correlation`, 'r', (g) => S.median(pull(g, c))); }
     }
-    let cyc = null;
+    let cyc = null, cycMark = null;
     if (R.analyses.includes('cellcycle')) {
       const ref = (neg.length >= 3 ? neg : rows).flatMap((g) => pull(g, seg + '|nuc_total'));
       cyc = S.cellCycle(null, ref);
-      if (cyc) for (const [p, l] of [['subG1', 'Sub-G1'], ['G1', 'G1'], ['S', 'S phase'], ['G2M', 'G2/M'], ['over4N', 'Over 4N']])
+      const found = SG.cycleMarkers(st.channels.filter((c) => c !== seg && !st.channelStats[c].gray), label), use = {};
+      for (const k of ['edu', 'ph3']) if (found[k]) { const col = found[k].channel + '|nuc_mean', G = SG.markerGate(rows.flatMap((g) => pull(g, col))); if (G) use[k] = { col, G, channel: found[k].channel }; }
+      cycMark = Object.keys(use).length ? use : null;
+      if (cyc && cycMark) {
+        const iT = ix(seg + '|nuc_total'), iE = use.edu ? ix(use.edu.col) : -1, iP = use.ph3 ? ix(use.ph3.col) : -1;
+        const tally = (g) => { const out = {}; let n = 0; for (const r of g.used) for (let i = 0; i < r.n; i++) { if (r.data[iEdge][i]) continue; const p = SG.phase(r.data[iT][i] / cyc.g1, { edu: iE >= 0 ? r.data[iE][i] > use.edu.G.level : undefined, ph3: iP >= 0 ? r.data[iP][i] > use.ph3.G.level : undefined }); if (p) { out[p] = (out[p] || 0) + 1; n++; } } return { out, n }; };
+        for (const [p, l] of SG.PHASES) def('cc_' + p, l, '%', (g) => { const { out, n } = tally(g); return n ? (100 * (out[p] || 0)) / n : NaN; });
+      } else if (cyc) for (const [p, l] of [['subG1', 'Sub-G1'], ['G1', 'G1'], ['S', 'S phase'], ['G2M', 'G2/M'], ['over4N', 'Over 4N']])
         def('cc_' + p, l + ' (DNA content)', '%', (g) => { const v = pull(g, seg + '|nuc_total').map(cyc.phase).filter(Boolean); return v.length ? (100 * v.filter((x) => x === p).length) / v.length : NaN; });
     }
+    const perCell = D.filter((d) => cols.includes(d.id) && /^(nuc_area|cell_area|nuc_form)$|\|(nuc_mean|cell_mean|nc_ratio|spots|mem_excess|core_rim)$/.test(d.id)).map((d) => [d.id, d.label]).slice(0, 18);
+    if (neg.length >= 3) for (const [id, lab] of perCell) def(id + '|responders', lab + ': responding cells', '%', (g) => { const G = gateFor(id); return G ? 100 * SG.share(pull(g, id), G) : NaN; });
     for (const g of rows) { g.v = {}; g.z = {}; g.cells = g.used.reduce((s, r) => s + r.n, 0); for (const d of D) g.v[d.id] = d.fn(g); }
 
     // Normalise within plate and time point
@@ -397,7 +441,7 @@
     }
     for (const d of D) d.zprime = S.zPrime(pos.map((g) => g.v[d.id]), neg.map((g) => g.v[d.id]));
 
-    const T = R.target, byGoal = M3 ? { penetration: T && T + '|core_rim', size: 'volume', count: 'nuclei', intensity: T && T + '|cell_mean', phenotype: '_distance' } : BF ? { growth: st.times.length > 1 && 'growth', size: 'nuc_area', count: 'count', intensity: T && T + '|cell_mean', phenotype: '_distance' } : { membrane: R.membrane && (T || R.membrane.channel) + '|mem_excess', spots: T && T + '|spots', translocation: T && T + '|nc_ratio', cellcycle: 'cc_G2M', coloc: (D.find((d) => /pearson$/.test(d.id)) || {}).id, count: 'count', size: R.membrane && /cell (size|area)/i.test(st.input.goal) ? 'cell_area' : 'nuc_area', intensity: T && T + '|cell_mean', phenotype: '_distance' };
+    const T = R.target, byGoal = M3 ? { penetration: T && T + '|core_rim', size: 'volume', count: 'nuclei', intensity: T && T + '|cell_mean', phenotype: '_distance' } : BF ? { growth: st.times.length > 1 && 'growth', size: 'nuc_area', count: 'count', intensity: T && T + '|cell_mean', phenotype: '_distance' } : { membrane: R.membrane && (T || R.membrane.channel) + '|mem_excess', spots: T && T + '|spots', translocation: T && T + '|nc_ratio', cellcycle: ['cc_G2M', 'cc_G2', 'cc_S', 'cc_M'].find((k) => D.some((d) => d.id === k)), coloc: (D.find((d) => /pearson$/.test(d.id)) || {}).id, combination: 'count', organelle: R.organelle && (R.organelle.partner && /mitophag|engulf|autophag|lysosom/i.test(st.input.goal) ? 'net_enrich' : 'net_objlen'), count: 'count', size: R.membrane && /cell (size|area)/i.test(st.input.goal) ? 'cell_area' : 'nuc_area', intensity: T && T + ((st.channelStats[T] || {}).nucLike > 0.6 ? '|nuc_mean' : '|cell_mean'), phenotype: '_distance' };
 
     // Phenotypic distance over non-redundant readouts
     const live = rows.filter((g) => g.used.length && g.cells > 0), feats = [];
@@ -408,6 +452,16 @@
     const P = live.length >= 6 ? S.pca(live.map((g) => feats.map((k) => Math.max(-20, Math.min(20, Number.isFinite(g.z[k]) ? g.z[k] : 0)))), 2) : null;
     const pcaOut = P && { ev: P.ev, pts: live.map((g, i) => ({ key: g.key, x: P.scores[i][0], y: P.scores[i][1] || 0 })), top: P.loads.map((v) => v.map((x, i) => [feats[i], x]).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 3)) };
 
+    // ---- mechanism: compare each test compound's whole profile with the reference compounds on the plate
+    let mech = null;
+    const refRows = rows.filter((g) => g.info.moa && g.used.length && g.t === tLast);
+    if (refRows.length >= 2 && feats.length >= 4) {
+      const byName = new Map();
+      for (const g of rows) { if (!g.used.length || g.t !== tLast || g.info.role === 'neg') continue; const k = (g.info.compound || g.well) + (g.info.conc === null || g.info.conc === undefined ? '' : ' ' + g.info.conc + ' ' + st.concUnit); if (!byName.has(k)) byName.set(k, { name: k, moa: g.info.moa, rows: [] }); byName.get(k).rows.push(g); }
+      const prof = [...byName.values()].map((c) => Object.assign(c, { v: feats.map((f) => S.mean(c.rows.map((g) => g.z[f]).filter(Number.isFinite))) })).filter((c) => c.v.every(Number.isFinite));
+      const refs = prof.filter((c) => c.moa), tests = prof.filter((c) => !c.moa);
+      if (refs.length >= 2 && tests.length) mech = tests.map((t) => { const sc = refs.map((r) => ({ ref: r.name, moa: r.moa, r: S.corr(t.v, r.v) })).sort((a, b) => b.r - a.r); return { name: t.name, best: sc[0], second: sc[1], strength: Math.sqrt(S.mean(t.v.map((x) => x * x))) }; }).sort((a, b) => b.best.r - a.best.r);
+    }
     let primary = st.primaryOverride && D.some((d) => d.id === st.primaryOverride) ? st.primaryOverride : R.analyses.map((g) => byGoal[g]).find((id) => id && D.some((d) => d.id === id)) || 'count';
     const pd = D.find((d) => d.id === primary);
 
@@ -415,6 +469,22 @@
     const fits = [], cps = [...new Set(rows.filter((g) => g.info.role === 'sample' && g.info.compound && g.info.conc > 0).map((g) => g.info.compound))];
     for (const c of cps) { const gs = rows.filter((g) => g.info.compound === c && g.info.conc > 0 && g.t === tLast && g.used.length && Number.isFinite(g.v[primary])); fits.push(Object.assign({ compound: c }, S.fit4PL(gs.map((g) => g.info.conc), gs.map((g) => g.v[primary])))); }
 
+    // ---- combinations
+    let combo = null;
+    if (rows.some((g) => g.info.compound2 && g.info.conc2 > 0)) {
+      const base = primary === '_distance' || /responders$/.test(primary) ? 'count' : primary; // an unbounded score makes a poor effect scale
+      const live = rows.filter((g) => g.t === tLast && g.used.length && Number.isFinite(g.v[base])), ctrl = S.median((neg.length ? neg : live).map((g) => g.v[base]));
+      const down = S.median(live.filter((g) => (g.info.conc || 0) + (g.info.conc2 || 0) > 0).map((g) => g.v[base])) < ctrl;
+      const eff = (x) => { if (!(ctrl !== 0) || !Number.isFinite(x)) return NaN; const e = down ? 1 - x / ctrl : 1 - ctrl / x; return Math.max(0, Math.min(1, e)); };
+      const names = [...new Set(live.filter((g) => g.info.compound2).map((g) => [g.info.compound, g.info.compound2].join(' + ')))];
+      combo = names.slice(0, 4).map((nm) => {
+        const [A, B] = nm.split(' + '), part = live.filter((g) => (g.info.compound === A || !g.info.conc) && (g.info.compound2 === B || !g.info.conc2));
+        const cells = part.map((g) => ({ a: g.info.conc || 0, b: g.info.conc2 || 0, e: eff(g.v[base]), well: g.well })).filter((c) => Number.isFinite(c.e));
+        const only = (k) => { const q = cells.filter((c) => c[k] > 0 && !(c[k === 'a' ? 'b' : 'a'] > 0)); return q.length >= 5 ? S.fit4PL(q.map((c) => c[k]), q.map((c) => c.e), 0) : null; };
+        const fa = only('a'), fb = only('b');
+        return Object.assign({ name: nm, a: A, b: B, readout: (D.find((x) => x.id === base) || {}).label }, SG.synergy(cells, fa && fa.ok && fb && fb.ok ? { a: fa.p, b: fb.p, at: (e) => e } : null));
+      }).filter((c) => c.n >= 4);
+    }
     const hits = rows.filter((g) => g.info.role === 'sample' && g.t === tLast && g.used.length && Math.abs(g.z[primary]) >= 3).sort((a, b) => Math.abs(b.z[primary]) - Math.abs(a.z[primary]));
     const findings = [], F = (text, evidence, tone) => findings.push({ text, evidence, tone: tone || 'info' });
     const nm = (g) => g.well + (st.plates.length > 1 ? ' (' + g.plate.split('/').pop() + ')' : '') + (st.times.length > 1 && g.t !== tLast ? ' t' + g.t : '');
@@ -446,6 +516,28 @@
       if (lam.length) F(`Light fades by 63% every ${f1(S.median(lam), 0)} µm of tissue; corrected.`, `Estimated from ${label(seg)}. Voxels behind more than twice that depth are left out of depth profiles (${f1(100 * un, 0)}% of a typical spheroid).`, un > 0.3 ? 'warn' : 'info');
       if (cutN) F(`${plural(cutN, 'spheroid')} run past the top or bottom of the stack.`, 'Their volume and nuclei are left out, and their depth profile uses only the part that was imaged.', 'warn');
     }
+    const G0 = gateFor(primary);
+    if (G0 && hits.length) {
+      const seen = new Set(), top = [];
+      for (const g of hits) { const nmK = g.info.compound || g.well; if (seen.has(nmK) || top.length >= 4) continue; seen.add(nmK);
+        const same = rows.filter((x) => x.t === tLast && (x.info.compound || x.well) === nmK && x.info.conc === g.info.conc && x.used.length), p = SG.population(same.flatMap((x) => pull(x, primary)), pool[primary], G0);
+        if (p && p.kind !== 'none') top.push(Object.assign({ g, label: nmK + (g.info.conc === null || g.info.conc === undefined ? '' : ' ' + g.info.conc + ' ' + st.concUnit) + ` (${same.length} wells)` }, p)); }
+      if (top.length) {
+        const sub = top.filter((x) => x.kind === 'subset'), uni = top.filter((x) => x.kind === 'uniform');
+        F(`${sub.length ? `${sub.length} of ${top.length} treatments moved only part of the cell population` : uni.length === top.length ? 'Every cell responded, not just a subset' : 'A mixture of whole-population and partial responses'}.`,
+          top.map((x) => `${x.label}: ${f1(100 * x.responders, 0)}% of cells past the control gate, ${x.kind === 'weak' ? 'too small a shift to tell a subset from the whole population' : `${f1(100 * x.ifAll, 0)}% expected if every cell had moved as far as the top of the distribution, so about ${f1(100 * x.moved, 0)}% of cells responded${x.kind === 'subset' ? ' and the rest look untreated' : ''}`}`).join('\n') + `\nGate: ${sig(G0.level)}, set so ${f1(100 * G0.tail, 0)}% of control cells fall outside. A well average cannot tell these apart.`, sub.length ? 'warn' : 'info');
+      }
+    }
+    if (mech) {
+      const good = mech.filter((m) => m.best.r > 0.5 && m.strength > 1);
+      F(good.length ? `${good.length} of ${plural(mech.length, 'test compound')} match a reference compound's phenotype.` : 'No test compound matches a reference compound closely enough to suggest a mechanism.',
+        (good.length ? good.slice(0, 8).map((m) => `${m.name} looks most like ${m.best.ref} (${m.best.moa}), correlation ${sig(m.best.r)}${m.second && m.second.r > m.best.r - 0.1 ? `; nearly as close to ${m.second.ref} (${m.second.moa})` : ''}`).join('\n') + '\n' : '') + `Profiles are ${feats.length} readouts per well, scaled against the controls. A similar profile suggests a similar mechanism; it does not prove one, and compounds that simply kill cells look alike.`, good.length ? 'good' : 'info');
+    }
+    for (const c of combo || []) {
+      const call = !c.clear ? 'about additive' : c.meanBliss > 0 ? 'more than additive' : 'less than additive';
+      F(`${c.name}: ${call}.`, `Measured on ${lower(c.readout || 'the main readout')}. Bliss excess ${sig(c.meanBliss)} on average (give or take ${sig(2 * c.se)}), up to ${sig(c.maxBliss)} across ${c.n} combination wells; highest-single-agent excess ${sig(c.meanHSA)}.${Number.isFinite(c.ci) ? ` Loewe combination index ${sig(c.ci)} (below 1 is more than additive).` : ' Loewe needs a clear curve for each single agent, which this plate does not give.'} One experiment, no repeats.`, call === 'more than additive' ? 'good' : 'info');
+    }
+    if (cycMark) F(`Cell cycle uses ${Object.values(cycMark).map((u) => label(u.channel)).join(' and ')}, not DNA content alone.`, `${cycMark.edu ? 'EdU marks true S phase. ' : ''}${cycMark.ph3 ? 'Phospho-histone H3 separates mitosis from G2. ' : ''}Cells with S-phase DNA but no EdU are reported separately: that is a stalled fork, not synthesis.`);
     const few = rows.filter((g) => g.used.length && g.cells < 30 && !M3 && !BF && R.object !== 'spheroid');
     if (few.length) F(`${plural(few.length, 'well')} with fewer than 30 cells; averages there are noisy.`, few.slice(0, 8).map((g) => `${nm(g)} (${g.cells})`).join(', '), 'warn');
     const gone = rows.filter((g) => !g.used.length);
@@ -455,7 +547,7 @@
       if (e.length >= 12 && i.length >= 12) { const d = S.median(e.map((g) => g.v.count)) / S.median(i.map((g) => g.v.count)) - 1; if (Math.abs(d) > 0.2) F(`Outer wells have ${f1(100 * Math.abs(d), 0)}% ${d < 0 ? 'fewer' : 'more'} cells than inner wells.`, 'This can be an edge effect, or simply where treatments were placed.', 'warn'); }
     }
     if (primary.startsWith('cc_')) F('Cell-cycle phases are estimated from DNA content alone.', 'S phase overlaps G1 and G2/M without EdU or a similar marker, and G2 cannot be told from mitosis.', 'warn');
-    st.summary = { rows, readouts: D, primary, refKind, time: tLast, neg: neg.length, pos: pos.length, hits: hits.map((g) => g.key), fits, pca: pcaOut, findings, feats, cellCycle: cyc && { g1: cyc.g1 }, cols };
+    st.summary = { rows, readouts: D, primary, combo, mech, pull, gateFor, pool, cycleMarkers: cycMark && Object.fromEntries(Object.entries(cycMark).map(([k, v]) => [k, v.channel])), refKind, time: tLast, neg: neg.length, pos: pos.length, hits: hits.map((g) => g.key), fits, pca: pcaOut, findings, feats, cellCycle: cyc && { g1: cyc.g1 }, cols };
     return st.summary;
   }
   const lower = (s) => (/^[A-Z][a-z]/.test(s) && !/^(Hoechst|Draq|Alexa)/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);

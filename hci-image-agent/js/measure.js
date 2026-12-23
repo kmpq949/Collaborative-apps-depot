@@ -181,11 +181,12 @@
       for (let i = 0; i < im.length; i++) im[i] -= off;
       small[c] = im;
       const ns = new Float64Array(n + 1), n2 = new Float64Array(n + 1), rs = new Float64Array(n + 1), rn = new Float64Array(n + 1), tx = new Float64Array(n + 1), cs = new Float64Array(n + 1), ms = new Float64Array(n + 1), mn = new Float64Array(n + 1);
-      const fine = V().gauss(im, w, h, 0.8), wide = V().gauss(im, w, h, 2.5);
+      const rad = new Float64Array(n + 1), gf = new Float64Array(n + 1), gc = new Float64Array(n + 1), eq = (l) => Math.sqrt(ca[l] / Math.PI) || 1;
+      const fine = V().gauss(im, w, h, 0.8), wide = V().gauss(im, w, h, 2.5), of = HCI.organelle.open(im, w, h, 2), oc2 = HCI.organelle.open(im, w, h, 5);
       for (let i = 0; i < im.length; i++) {
         const l = cell[i]; if (!l) continue;
         const v = im[i], dd = fine[i] - wide[i];
-        cs[l] += v; tx[l] += dd * dd;
+        cs[l] += v; tx[l] += dd * dd; rad[l] += v * Math.min(1, dist[i] / eq(l)); gf[l] += Math.max(0, v - (of[i] - off)); gc[l] += Math.max(0, v - (oc2[i] - off));
         if (S.lab[i]) { ns[l] += v; n2[l] += v * v; }
         if (rim && rim[i] <= 1.5) { ms[l] += v; mn[l]++; }
         else if (!S.lab[i] && dist[i] > 1.01 && (!rim || rim[i] > 2.5)) { rs[l] += v; rn[l]++; } // leave a one-pixel gap so nuclear signal does not leak into the ring
@@ -198,9 +199,49 @@
       add(c + '|nc_ratio', A((l) => { const r = rn[l] > 3 ? rs[l] / rn[l] : NaN; return r > 2 * (R.noise[c] || 0) / b ? ns[l] / sh.area[l] / r : NaN; }));
       if (rim) { add(c + '|mem_mean', A((l) => (mn[l] ? ms[l] / mn[l] : NaN))); add(c + '|mem_excess', A((l) => (mn[l] && rn[l] > 3 ? ms[l] / mn[l] - rs[l] / rn[l] : NaN))); add(c + '|mem_ratio', A((l) => { const r = rn[l] > 3 ? rs[l] / rn[l] : NaN; return r > 2 * (R.noise[c] || 0) / b ? ms[l] / mn[l] / r : NaN; })); }
       add(c + '|texture', A((l) => { const m = cs[l] / ca[l]; return m > 0 ? Math.sqrt(tx[l] / ca[l]) / m : NaN; }));
+      add(c + '|radial', A((l) => (cs[l] > 0 ? rad[l] / cs[l] : NaN))); // 0 hugs the nucleus, 1 sits at the cell edge
+      add(c + '|granular_fine', A((l) => (cs[l] > 0 ? gf[l] / cs[l] : NaN))); add(c + '|granular_coarse', A((l) => (cs[l] > 0 ? gc[l] / cs[l] : NaN)));
       const cap = F.max; let k = 0;
       if (cap) for (let i = 0; i < F.images[c].length; i += 3) { const v = F.images[c][i]; if (v === cap || v === 4095 || v === 16383) k++; }
       sat[c] = k / Math.ceil(F.images[c].length / 3);
+    }
+    // Organelles: networks, overlap between compartments, and where a marker sits in the cell
+    const org = {};
+    for (const o of R.organelles || []) {
+      if (!F.images[o.channel]) continue;
+      const m = HCI.organelle.mask(small[o.channel], w, h, cell, Math.max(0.8, o.sigma / b), o.cut, (R.noise[o.channel] || 1) / b);
+      org[o.channel] = m;
+      const net = HCI.organelle.network(m, cell, w, h, n), px2 = b * b;
+      add(o.channel + '|org_count', A((l) => net.count[l]));
+      add(o.channel + '|org_area', A((l) => net.area[l] * px2));
+      add(o.channel + '|org_fraction', A((l) => net.area[l] / ca[l]));
+      add(o.channel + '|org_thinness', A((l) => net.thin[l]));
+      add(o.channel + '|org_piece', A((l) => (net.count[l] ? (net.area[l] * px2) / net.count[l] : NaN))); add(o.channel + '|org_largest', A((l) => (net.area[l] > 0 ? (100 * net.largest[l]) / net.area[l] : NaN)));
+      const os = new Float64Array(n + 1), im0 = small[o.channel]; for (let i = 0; i < m.length; i++) if (m[i]) os[cell[i]] += im0[i];
+      add(o.channel + '|org_mean', A((l) => (net.area[l] > 0 ? os[l] / net.area[l] : NaN)));
+    }
+    for (const [x, y] of R.overlaps || []) {
+      if (!org[x] || !org[y]) continue;
+      const o1 = HCI.organelle.overlap(org[x], org[y], small[x], cell, n), o2 = HCI.organelle.overlap(org[y], org[x], small[y], cell, n);
+      add(x + '>' + y + '|overlap', A((l) => o1.signal[l])); add(y + '>' + x + '|overlap', A((l) => o2.signal[l]));
+    }
+    if (R.traffic && F.images[R.traffic.channel]) {
+      const t = HCI.organelle.compartments(small[R.traffic.channel], cell, rim, org[R.traffic.compartment] || null, n, 0);
+      add(R.traffic.channel + '|at_surface', A((l) => 100 * t.membrane[l])); add(R.traffic.channel + '|internal', A((l) => 100 * t.internal[l]));
+      if (org[R.traffic.compartment]) add(R.traffic.channel + '|in_' + R.traffic.compartment, A((l) => 100 * t.compartment[l]));
+    }
+    if (R.organelle && small[R.organelle.channel]) {
+      const O = HCI.organelle, oc = R.organelle.channel, px = R.organelle.scale / b, mk = O.mask(small[oc], w, h, Math.max(0.8, px), R.organelle.k || 3, Math.max(1e-6, (R.noise[oc] || 1) / b));
+      const net = O.network(mk, cell, w, h, n), sc = b, ar = b * b;
+      add('net_area', A((l) => net.area[l] * ar)); add('net_px', A((l) => net.area[l])); add('net_objects', A((l) => net.count[l])); add('net_length', A((l) => net.len[l] * sc));
+      add('net_branches', A((l) => net.br[l])); add('net_branchlen', A((l) => (net.len[l] * sc) / Math.max(1, net.br[l] + net.ends[l] / 2))); add('net_objlen', A((l) => (net.count[l] ? (net.len[l] * sc) / net.count[l] : NaN)));
+      add('net_fragments', A((l) => (net.area[l] > 0 ? net.count[l] / (net.area[l] * ar) : NaN))); add('net_share', A((l) => net.area[l] / ca[l]));
+      for (const c of chans) { const v = small[c], t = new Float64Array(n + 1); for (let i = 0; i < v.length; i++) if (mk[i] && cell[i]) t[cell[i]] += v[i]; add(c + '|in_net', A((l) => (net.area[l] > 3 ? t[l] / net.area[l] : NaN))); }
+      if (R.organelle.partner && small[R.organelle.partner]) {
+        const pm = O.mask(small[R.organelle.partner], w, h, Math.max(0.8, px), R.organelle.k || 3, Math.max(1e-6, (R.noise[R.organelle.partner] || 1) / b)), ov = O.overlap(mk, pm, cell, n), vo = O.overlap(pm, mk, cell, n);
+        add('net_engulfed', A((l) => (ov.inA[l] > 3 ? ov.both[l] / ov.inA[l] : NaN))); add('net_onpartner', A((l) => (vo.inA[l] > 3 ? vo.both[l] / vo.inA[l] : NaN)));
+        add('cell_px', A((l) => ca[l])); add('net_px_in', A((l) => ov.both[l])); add('net_ppx', A((l) => vo.inA[l])); add('net_ppx_in', A((l) => vo.both[l]));
+      }
     }
     const spots = [];
     for (const sc of R.spots || []) {

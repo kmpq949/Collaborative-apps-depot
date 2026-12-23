@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-for (const f of ['tiff', 'layout', 'vision', 'membrane', 'stats', 'illum', 'brightfield', 'volume', 'measure', 'agent', 'demo', 'model', 'report']) require(`../js/${f}.js`);
+for (const f of ['tiff', 'layout', 'vision', 'track', 'single', 'organelle', 'membrane', 'stats', 'illum', 'brightfield', 'volume', 'measure', 'agent', 'demo', 'model', 'report']) require(`../js/${f}.js`);
 const H = globalThis.HCI, L = H.layout, S = H.stats;
 const one = (path) => { const p = L.parse([{ path }]); const { well, field, channel, z, t } = p.planes[0]; return [p.rule, well, field, channel, z, t]; };
 
@@ -21,7 +21,9 @@ test('thumbnails are ignored and plates stay separate', () => {
 });
 test('plate map and well lists', () => {
   const m = L.parsePlateMap('Well,Compound,Conc (nM),Role\nA1,DMSO,,\nB02,"X, y",30,\nC3,E,1,Positive\nzz,,,');
-  assert.equal(m.map.A01.role, 'neg'); assert.deepEqual(m.map.B02, { compound: 'X, y', conc: 30, role: 'sample' });
+  assert.equal(m.map.A01.role, 'neg'); assert.deepEqual(m.map.B02, { compound: 'X, y', conc: 30, compound2: '', conc2: null, moa: '', role: 'sample' });
+  const k = L.parsePlateMap('well,drug,conc (uM),drug2,conc2,moa\nB2,A,1,B,0.5,kinase');
+  assert.ok(k.hasCombo && k.hasMoa); assert.deepEqual(k.map.B02, { compound: 'A', conc: 1, compound2: 'B', conc2: 0.5, moa: 'kinase', role: 'sample' });
   assert.equal(m.map.C03.role, 'pos'); assert.equal(m.concUnit, 'nM'); assert.equal(m.bad.length, 1);
   assert.deepEqual(L.parseWellList('A1-B2, h12'), ['A01', 'A02', 'B01', 'B02', 'H12']);
   assert.throws(() => L.parseWellList('A1-Q'));
@@ -131,4 +133,62 @@ test('brightfield plate: organoids counted, tracked, and the planted dose recove
   assert.equal(st.recipe.mode, 'bf'); assert.ok(st.trackRate > 0.9); assert.ok(s.rows.every((r) => Math.abs(r.v.count - 26) <= 6), s.rows.map((r) => r.v.count).join());
   assert.ok(f.ok && Math.abs(Math.log(f.ec50 / d.ec50)) < Math.log(1.4), String(f.ec50));
   assert.ok(H.report.html(st, []).length > 1000 && H.report.wells(st).includes('Growth since start'));
+});
+
+test('gating: a marker that is on or off, however rare the positives', () => {
+  const u = H.demo.rng(5), mk = (frac) => Array.from({ length: 4000 }, () => (u() < frac ? 1400 * Math.exp(0.3 * u.n()) : 50 * Math.exp(0.25 * u.n())));
+  for (const f of [0.3, 0.02]) { const g = H.single.markerGate(mk(f)); assert.ok(g, 'no gate at ' + f); assert.ok(Math.abs(H.single.share(mk(f), g) - f) < 0.25 * f + 0.01, `${f} -> ${H.single.share(mk(f), g)}`); }
+  assert.equal(H.single.markerGate(Array.from({ length: 4000 }, () => 50 * Math.exp(0.25 * u.n()))), null);
+});
+test('populations: a whole-population shift and a resistant subset are told apart', () => {
+  const u = H.demo.rng(9), ctrl = Array.from({ length: 3000 }, () => 300 * Math.exp(0.33 * u.n()));
+  const make = (f, fold) => Array.from({ length: 800 }, () => 300 * Math.exp(0.33 * u.n()) * (u() < f ? 1 : fold));
+  const g = H.single.gate(ctrl, make(0, 3.4));
+  const all = H.single.population(make(0, 3.4), ctrl, g), part = H.single.population(make(0.35, 3.4), ctrl, g), none = H.single.population(make(1, 1), ctrl, g);
+  assert.equal(all.kind, 'uniform'); assert.ok(all.moved > 0.85, String(all.moved));
+  assert.equal(part.kind, 'subset'); assert.ok(Math.abs(part.moved - 0.65) < 0.12, String(part.moved));
+  assert.equal(none.kind, 'none');
+});
+test('combination: Bliss recovers a planted interaction and calls additivity additive', () => {
+  const dose = [0, 0.03, 0.1, 0.3, 1, 3], cells = (boost) => { const o = []; for (const a of dose) for (const b of dose) { const ea = (0.9 * a) / (a + 0.5), eb = (0.85 * b) / (b + 0.4); o.push({ a, b, e: Math.min(0.97, ea + eb - ea * eb + boost * ea * eb), well: 'X' }); } return o; };
+  const syn = H.single.synergy(cells(0.55), null), add = H.single.synergy(cells(0), null);
+  assert.ok(syn.clear && syn.meanBliss > 0.05, JSON.stringify(syn.meanBliss)); assert.ok(!add.clear || Math.abs(add.meanBliss) < 0.02, String(add.meanBliss));
+});
+test('subset plate: cell cycle from markers, and the resistant arm is found', { timeout: 300000 }, async () => {
+  const d = await H.demo.resistantDataset(), st = await new H.agent.Agent({ pool }).run({ ...d }), s = st.summary;
+  assert.deepEqual(s.cycleMarkers, { edu: 'ch2', ph3: 'ch3' });
+  for (const w of ['B02', 'C03', 'D04']) { const g = s.rows.find((r) => r.well === w); assert.ok(Math.abs(g.v.cc_S - d.truth[w].S) < 6, `${w} S ${g.v.cc_S} vs ${d.truth[w].S}`); assert.ok(Math.abs(g.v.cc_M - d.truth[w].M) < 3, `${w} M`); }
+  const G = s.gateFor(s.primary), bit = (nm) => H.single.population(s.rows.filter((r) => r.info.compound.startsWith(nm)).flatMap((r) => s.pull(r, s.primary)), s.pool[s.primary], G);
+  assert.ok(bit('Drug U').moved > 0.85, 'U ' + bit('Drug U').moved); assert.ok(bit('Drug P').moved < 0.8, 'P ' + bit('Drug P').moved);
+});
+test('combination plate: the planted interaction is reported', { timeout: 300000 }, async () => {
+  const d = await H.demo.comboDataset(), st = await new H.agent.Agent({ pool }).run({ ...d }), c = st.summary.combo[0];
+  assert.ok(c.clear && c.meanBliss > 0.04, JSON.stringify({ b: c.meanBliss, se: c.se }));
+  assert.ok(st.summary.findings.some((f) => /more than additive/.test(f.text)));
+});
+
+test('organelle network: counts separate pieces and measures their length', () => {
+  const w = 260, h = 160, img = new Float32Array(w * h).fill(100), cell = new Int32Array(w * h).fill(1);
+  const draw = (x0, y0, len) => { for (let t = 0; t < len; t++) for (let dy = -1; dy <= 1; dy++) img[(y0 + dy) * w + x0 + t] += 900 * (dy ? 0.5 : 1); };
+  for (let k = 0; k < 5; k++) draw(20, 20 + k * 25, 40); // five straight, well-separated filaments
+  const m = H.organelle.mask(img, w, h, 1.2, 3, 1), net = H.organelle.network(m, cell, w, h, 1);
+  assert.equal(net.count[1], 5); assert.ok(Math.abs(net.len[1] / 5 - 40) < 8, 'length ' + net.len[1] / 5);
+  assert.ok(net.br[1] <= 2, 'spurious branch points ' + net.br[1]);
+  const lys = new Uint8Array(w * h); for (let k = 0; k < 5; k++) for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) lys[(20 + k * 25 + dy) * w + 30 + dx] = 1;
+  const ov = H.organelle.overlap(lys, m, cell, 1); assert.ok(ov.both[1] / ov.inA[1] > 0.5, 'overlap ' + ov.both[1] / ov.inA[1]);
+});
+
+test('mitochondria plate: fragmentation, membrane potential and mitophagy', { timeout: 300000 }, async () => {
+  const d = await H.demo.mitoDataset(), st = await new H.agent.Agent({ pool }).run({ ...d }), s = st.summary;
+  assert.equal(st.recipe.organelle.channel, 'ch2'); assert.equal(st.recipe.organelle.partner, 'ch4');
+  const by = (nm, k) => S.median(s.rows.filter((r) => r.info.compound === nm).map((r) => r.v[k]));
+  assert.ok(by('Uncoupler', 'ch3|in_net') / by('DMSO', 'ch3|in_net') < 0.55, 'TMRM not reduced');
+  assert.ok(by('Uncoupler', 'net_objlen') < 0.6 * by('DMSO', 'net_objlen'), 'not fragmented');
+  assert.ok(by('Mitophagy inducer', 'net_enrich') > 3 * by('DMSO', 'net_enrich'), 'mitophagy missed');
+});
+test('Cell Painting plate: unknown compounds are matched to the right reference', { timeout: 300000 }, async () => {
+  const d = await H.demo.paintDataset(), st = await new H.agent.Agent({ pool }).run({ ...d }), s = st.summary;
+  assert.ok(s.mech && s.mech.length >= 10, 'no profile matching');
+  const where = (nm) => s.rows.find((r) => r.info.compound === nm.trim()), right = s.mech.filter((m) => m.best.moa === (d.truth[(where(m.name) || {}).well] || {}).moa).length;
+  assert.ok(right >= 8, `${right} of ${s.mech.length} matched`);
 });

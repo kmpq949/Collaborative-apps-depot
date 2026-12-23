@@ -153,6 +153,117 @@
     return { entries, truth, plateMap, concUnit: 'µM', channelNames: {}, goal: 'Do the organoids grow more slowly with treatment, and at what dose?', ec50: ic50, note: `Planted truth: DMSO organoids grow 3.4-fold in area over 72 h; Compound C halves that growth at ${ic50} µM.` };
   }
 
-  HCI.demo = { organoidSeries, organoidDataset, spheroidStack, spheroidDataset, dataset, membraneDataset, membraneField, field, design, encode, rng };
+  /** Nuclei with DNA content, EdU, phospho-H3 and a target marker. Some arms shift every cell, others only a resistant subset. */
+  function markerField(o, seed) {
+    const R = rng(seed), W = 320, n = W * W, cells = [], out = [0, 1, 2, 3].map(() => new Float32Array(n));
+    if (!NOISE) { const g = rng(99); NOISE = Float32Array.from({ length: 1 << 17 }, () => g.n()); }
+    const want = Math.round(46 * o.live);
+    for (let k = 0; k < 6000 && cells.length < want; k++) { const x = 16 + R() * (W - 32), y = 16 + R() * (W - 32); if (cells.every((c) => (c.x - x) ** 2 + (c.y - y) ** 2 > 620)) cells.push({ x, y }); }
+    for (const c of cells) {
+      const u = R(), ph = u < o.g1 ? 'G1' : u < o.g1 + o.s ? 'S' : u < o.g1 + o.s + o.g2 ? 'G2' : 'M';
+      c.dna = ph === 'G1' ? 1 : ph === 'S' ? 1.15 + 0.7 * R() : 2; c.ph = ph;
+      c.edu = ph === 'S' ? 900 * (0.6 + 0.8 * R()) : 0; c.ph3 = ph === 'M' ? 1400 * (0.7 + 0.6 * R()) : 0;
+      c.r = R() < o.resist; // a resistant cell ignores the drug entirely
+      c.mark = 300 * Math.exp(0.33 * R.n()) * (c.r ? 1 : o.fold);
+      const rad = 9 * (o.nucScale || 1) * Math.pow(c.dna, 1 / 3) * (ph === 'M' ? 0.72 : 1), amp = (2000 * c.dna) / ((rad * rad) / 81);
+      for (let y = Math.max(0, (c.y - 16) | 0); y < Math.min(W, c.y + 16); y++) for (let x = Math.max(0, (c.x - 16) | 0); x < Math.min(W, c.x + 16); x++) {
+        const q = Math.hypot(x - c.x, y - c.y) / rad, p = y * W + x, e = 1 / (1 + Math.exp((q - 1) * 7));
+        out[0][p] = Math.max(out[0][p], amp * e); out[1][p] = Math.max(out[1][p], c.edu * e); out[2][p] = Math.max(out[2][p], c.ph3 * e); out[3][p] = Math.max(out[3][p], c.mark * e);
+      }
+    }
+    if (o.speck) for (const c of cells) for (let k = 0; k < 14; k++) { const a = R() * 6.283, r = 13 * Math.sqrt(R()), x = Math.round(c.x + r * Math.cos(a)), y = Math.round(c.y + r * Math.sin(a)); if (x > 0 && y > 0 && x < W - 1 && y < W - 1) out[3][y * W + x] += 900 * o.speck * c.mark / 300; }
+    let q = (R() * 1e6) | 0;
+    const imgs = out.map((a) => { const g = HCI.vision.gauss(a, W, W, 0.9); return Float32Array.from(g, (v, i) => Math.round(100 + v + 18 * NOISE[(q++ + ((i / W) | 0) * 7919) & 131071])); });
+    const ph = {}; for (const c of cells) ph[c.ph] = (ph[c.ph] || 0) + 1;
+    return { images: imgs, w: W, truth: { cells: cells.length, resistant: cells.filter((c) => c.r).length / (cells.length || 1), S: (100 * (ph.S || 0)) / (cells.length || 1), M: (100 * (ph.M || 0)) / (cells.length || 1) } };
+  }
+  async function resistantDataset(onProgress) {
+    const entries = [], plateMap = {}, truth = {}, D = [];
+    const arms = [['neg', 'DMSO', { fold: 1, resist: 0, s: 0.3, g2: 0.15, m: 0.04 }], ['sample', 'Drug U (whole population)', { fold: 3.2, resist: 0, s: 0.12, g2: 0.3 }], ['sample', 'Drug P (resistant subset)', { fold: 3.4, resist: 0.35, s: 0.14, g2: 0.28 }], ['pos', 'Reference', { fold: 3.3, resist: 0, s: 0.05, g2: 0.45 }]];
+    for (let r = 2; r <= 6; r++) arms.forEach(([role, compound, o], i) => D.push({ r, c: 2 + i, role, compound, o }));
+    for (let i = 0; i < D.length; i++) {
+      const d = D[i], g1 = 1 - (d.o.s + d.o.g2 + (d.o.m || 0.02)), f = markerField(Object.assign({ live: 1, g1, m: 0.02 }, d.o), 700 + i * 13), w = HCI.layout.well(d.r, d.c);
+      truth[w] = f.truth; plateMap[w] = { role: d.role, compound: d.compound, conc: null };
+      f.images.forEach((im, k) => entries.push({ path: `Synthetic subset plate/Images/r${String(d.r).padStart(2, '0')}c${String(d.c).padStart(2, '0')}f01p01-ch${k + 1}sk1fk1fl1.tiff`, data: encode(im, f.w, f.w) }));
+      if (i % 3 === 2) { if (onProgress) onProgress((i + 1) / D.length); await new Promise((r) => setTimeout(r)); }
+    }
+    return { entries, truth, plateMap, concUnit: '', channelNames: { ch1: 'Hoechst', ch2: 'EdU', ch3: 'pH3', ch4: 'Target' }, goal: 'Does the drug raise Target levels in every cell, and what happens to the cell cycle?',
+      note: 'Planted truth: Drug U raises Target 3.2-fold in every cell; Drug P raises it 3.4-fold but 35% of cells are fully resistant. Both arrest in G2.' };
+  }
+  /** Mitochondria drawn as curved filaments, with lysosomes that may engulf them. */
+  function mitoField(o, seed) {
+    const R = rng(seed), W = 420, n = W * W, cells = [], ch = [0, 1, 2, 3].map(() => new Float32Array(n));
+    if (!NOISE) { const g = rng(99); NOISE = Float32Array.from({ length: 1 << 17 }, () => g.n()); }
+    for (let k = 0; k < 4000 && cells.length < 20; k++) { const x = 42 + R() * (W - 84), y = 42 + R() * (W - 84); if (cells.every((c) => Math.hypot(c.x - x, c.y - y) > 88)) cells.push({ x, y }); }
+    const dot = (a, x, y, amp, sp) => { for (let j = Math.max(0, (y - 2) | 0); j <= Math.min(W - 1, y + 2); j++) for (let i = Math.max(0, (x - 2) | 0); i <= Math.min(W - 1, x + 2); i++) a[j * W + i] += amp * Math.exp(-((i - x) ** 2 + (j - y) ** 2) / (2 * sp * sp)); };
+    let onMito = 0, lysoN = 0;
+    for (const c of cells) {
+      for (let j = Math.max(0, c.y - 13) | 0; j <= Math.min(W - 1, c.y + 13); j++) for (let i = Math.max(0, c.x - 13) | 0; i <= Math.min(W - 1, c.x + 13); i++) ch[0][j * W + i] = Math.max(ch[0][j * W + i], 2200 / (1 + Math.exp((Math.hypot(i - c.x, j - c.y) - 9) * 1.7)));
+      const pts = [];
+      for (let f = 0; f < o.filaments; f++) {
+        let a = R() * 6.283, rr = 14 + 26 * Math.sqrt(R()), x = c.x + rr * Math.cos(a), y = c.y + rr * Math.sin(a), dir = R() * 6.283;
+        for (let t = 0; t < o.len; t++) { dir += 0.26 * R.n(); x += Math.cos(dir); y += Math.sin(dir); if (Math.hypot(x - c.x, y - c.y) > 40 || Math.hypot(x - c.x, y - c.y) < 12) { dir += Math.PI; x += 2 * Math.cos(dir); y += 2 * Math.sin(dir); } if (x > 1 && y > 1 && x < W - 2 && y < W - 2) { dot(ch[1], x, y, 620, 0.62); dot(ch[2], x, y, 620 * o.tmrm, 0.62); pts.push([x, y]); } }
+      }
+      for (let k = 0; k < o.lyso; k++) { lysoN++; let x, y; if (pts.length && R() < o.engulf) { const q2 = pts[(R() * pts.length) | 0]; x = q2[0]; y = q2[1]; onMito++; } else { const a = R() * 6.283, rr = 14 + 27 * Math.sqrt(R()); x = c.x + rr * Math.cos(a); y = c.y + rr * Math.sin(a); } dot(ch[3], x, y, 1600, 1.35); }
+    }
+    let q = (R() * 1e6) | 0;
+    const imgs = ch.map((a) => { const g = HCI.vision.gauss(a, W, W, 0.85); return Float32Array.from(g, (v, i) => Math.round(100 + v + 16 * NOISE[(q++ + ((i / W) | 0) * 7919) & 131071])); });
+    return { images: imgs, w: W, truth: { cells: cells.length, branch: o.len, engulfed: lysoN ? onMito / lysoN : 0, tmrm: o.tmrm } };
+  }
+  async function mitoDataset(onProgress) {
+    const entries = [], plateMap = {}, truth = {}, arms = [
+      ['neg', 'DMSO', { filaments: 4, len: 40, tmrm: 1, lyso: 6, engulf: 0.04 }],
+      ['sample', 'Uncoupler', { filaments: 16, len: 10, tmrm: 0.33, lyso: 7, engulf: 0.06 }],
+      ['pos', 'Mitophagy inducer', { filaments: 13, len: 12, tmrm: 0.6, lyso: 8, engulf: 0.65 }],
+      ['sample', 'Fusion promoter', { filaments: 2, len: 80, tmrm: 1.1, lyso: 6, engulf: 0.03 }]], D = [];
+    for (let r = 2; r <= 5; r++) arms.forEach(([role, compound, o], i) => D.push({ r, c: 2 + i, role, compound, o }));
+    for (let i = 0; i < D.length; i++) {
+      const d = D[i], f = mitoField(d.o, 1200 + i * 11), w = HCI.layout.well(d.r, d.c);
+      truth[w] = f.truth; plateMap[w] = { role: d.role, compound: d.compound, conc: null };
+      f.images.forEach((im, k) => entries.push({ path: `Synthetic mitochondria plate/Images/r${String(d.r).padStart(2, '0')}c${String(d.c).padStart(2, '0')}f01p01-ch${k + 1}sk1fk1fl1.tiff`, data: encode(im, f.w, f.w) }));
+      if (i % 3 === 2) { if (onProgress) onProgress((i + 1) / D.length); await new Promise((r) => setTimeout(r)); }
+    }
+    return { entries, truth, plateMap, concUnit: '', channelNames: { ch1: 'Hoechst', ch2: 'MitoTracker', ch3: 'TMRM', ch4: 'LAMP1' }, goal: 'Is the mitochondrial network fragmented, and is it being engulfed by lysosomes?',
+      note: 'Planted truth: the uncoupler fragments the network and drops TMRM to a third; the mitophagy inducer puts two thirds of all lysosomes on mitochondria; the fusion promoter makes long filaments.' };
+  }
+  /** Cell Painting: five mechanisms, each with a labelled reference compound and two blinded test compounds. */
+  async function paintDataset(onProgress) {
+    const MOA = [
+      ['Tubulin inhibitor', { nucScale: 1.24, fold: 1.4, speck: 0.1, s: 0.05, g2: 0.5, live: 0.8 }],
+      ['DNA damage', { nucScale: 1.14, fold: 3, speck: 0.05, s: 0.1, g2: 0.4, live: 0.9 }],
+      ['Proteasome inhibitor', { nucScale: 1, fold: 1.8, speck: 0.6, s: 0.15, g2: 0.2, live: 0.85 }],
+      ['HSP90 inhibitor', { nucScale: 1.06, fold: 2.2, speck: 0.35, s: 0.12, g2: 0.25, live: 0.85 }],
+      ['Aurora inhibitor', { nucScale: 1.5, fold: 1.3, speck: 0.08, s: 0.08, g2: 0.15, live: 0.6 }]];
+    const entries = [], plateMap = {}, truth = {}, D = [];
+    for (let i = 0; i < 3; i++) D.push({ r: 2 + i, c: 2, role: 'neg', compound: 'DMSO', moa: '', o: { fold: 1, s: 0.3, g2: 0.15, live: 1 } });
+    MOA.forEach(([moa, o], k) => { D.push({ r: 2, c: 3 + k, role: 'sample', compound: 'Reference ' + (k + 1), moa, o }); for (let j = 0; j < 2; j++) D.push({ r: 3 + j, c: 3 + k, role: 'sample', compound: `Compound ${String.fromCharCode(70 + k)}${j + 1}`, moa: '', o, trueMoa: moa }); });
+    for (let i = 0; i < D.length; i++) {
+      const d = D[i], g1 = 1 - (d.o.s + d.o.g2 + 0.02), f = markerField(Object.assign({ resist: 0, g1, m: 0.02, live: 1 }, d.o), 2200 + i * 17), w = HCI.layout.well(d.r, d.c);
+      truth[w] = { moa: d.trueMoa || d.moa || 'control' }; plateMap[w] = { role: d.role, compound: d.compound, conc: null, moa: d.moa };
+      f.images.forEach((im, k) => entries.push({ path: `Synthetic Cell Painting plate/Images/r${String(d.r).padStart(2, '0')}c${String(d.c).padStart(2, '0')}f01p01-ch${k + 1}sk1fk1fl1.tiff`, data: encode(im, f.w, f.w) }));
+      if (i % 3 === 2) { if (onProgress) onProgress((i + 1) / D.length); await new Promise((r) => setTimeout(r)); }
+    }
+    return { entries, truth, plateMap, concUnit: '', channelNames: { ch1: 'Hoechst', ch2: 'EdU', ch3: 'pH3', ch4: 'Target' }, goal: 'Which reference compound does each unknown compound most resemble?',
+      note: 'Planted truth: compounds F1/F2 match Reference 1, G1/G2 match Reference 2, and so on through K1/K2 and Reference 5.' };
+  }
+
+  /** Two compounds crossed in a grid, with a known more-than-additive interaction on cell number. */
+  async function comboDataset(onProgress) {
+    const entries = [], plateMap = {}, truth = {}, dose = [0, 0.03, 0.1, 0.3, 1, 3], EA = 0.5, EB = 0.4, BOOST = 0.55, D = [];
+    for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) D.push({ r: 2 + i, c: 2 + j, a: dose[j], b: dose[i] });
+    D.push({ r: 8, c: 2, a: 0, b: 0 }, { r: 8, c: 3, a: 0, b: 0 });
+    for (let i = 0; i < D.length; i++) {
+      const o = D[i], ea = (0.9 * o.a) / (o.a + EA), eb = (0.85 * o.b) / (o.b + EB), e = Math.min(0.97, ea + eb - ea * eb + BOOST * ea * eb);
+      const w = HCI.layout.well(o.r, o.c), f = field({ foci: 1.2, n: 1 - e }, 400 + i * 7);
+      truth[w] = { cells: f.truth.cells, effect: e, bliss: BOOST * ea * eb };
+      plateMap[w] = { role: o.a || o.b ? 'sample' : 'neg', compound: 'Compound D', conc: o.a || null, compound2: 'Compound E', conc2: o.b || null };
+      f.images.forEach((im, k) => { if (k < 1) entries.push({ path: `Synthetic combination plate/Images/r${String(o.r).padStart(2, '0')}c${String(o.c).padStart(2, '0')}f01p01-ch${k + 1}sk1fk1fl1.tiff`, data: encode(im, W, W) }); });
+      if (i % 4 === 3) { if (onProgress) onProgress((i + 1) / D.length); await new Promise((r) => setTimeout(r)); }
+    }
+    return { entries, truth, plateMap, concUnit: 'µM', channelNames: { ch1: 'Hoechst' }, goal: 'Do Compound D and Compound E work better together than apart?',
+      note: 'Planted truth: the two compounds are more than additive, adding 0.55 x (effect of D) x (effect of E) above the Bliss expectation.' };
+  }
+
+  HCI.demo = { markerField, mitoField, mitoDataset, paintDataset, resistantDataset, comboDataset, organoidSeries, organoidDataset, spheroidStack, spheroidDataset, dataset, membraneDataset, membraneField, field, design, encode, rng };
   if (typeof module !== 'undefined' && module.exports) module.exports = HCI;
 })(typeof self !== 'undefined' ? self : globalThis);

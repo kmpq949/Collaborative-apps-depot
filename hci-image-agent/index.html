@@ -19,7 +19,7 @@
       <button class="main" id="go">Analyse</button>
     </div>
     <div class="row">
-      <button type="button" id="pickDir">Choose folder</button><button type="button" id="pickFiles">Choose files</button><select id="demo" aria-label="Try a demo"><option value="">Try a demo</option><option value="dataset">DNA damage foci, 2D</option><option value="membraneDataset">Dim membranes, 2D</option><option value="spheroidDataset">Drug depth in spheroids, 3D</option><option value="organoidDataset">Organoid growth, brightfield</option></select>
+      <button type="button" id="pickDir">Choose folder</button><button type="button" id="pickFiles">Choose files</button><select id="demo" aria-label="Try a demo"><option value="">Try a demo</option><option value="dataset">DNA damage foci, 2D</option><option value="membraneDataset">Dim membranes, 2D</option><option value="spheroidDataset">Drug depth in spheroids, 3D</option><option value="organoidDataset">Organoid growth, brightfield</option><option value="resistantDataset">Resistant subset and cell cycle, 2D</option><option value="comboDataset">Drug combination grid</option><option value="mitoDataset">Mitochondrial network, 2D</option><option value="paintDataset">Cell Painting mechanisms</option></select>
       <button type="button" id="stop" hidden>Stop</button>
       <input type="file" id="dir" webkitdirectory multiple hidden><input type="file" id="files" multiple accept=".tif,.tiff,.png,.jpg,.jpeg,.xml,.csv,.tsv,.txt" hidden>
     </div>
@@ -62,6 +62,8 @@
           <div class="row"><button id="aTry">Preview here</button><button class="main" id="aAll">Apply to whole plate</button></div></details>
       </section>
       <section id="sCurve" hidden><div class="row"><h2 id="curveT"></h2></div><svg class="chart" id="curve" height="270"></svg><div class="key" id="curveK"></div><small id="curveN"></small></section>
+      <section id="sDist" hidden><div class="row"><h2 id="distT">Single cells</h2></div><svg class="chart" id="dist" height="250"></svg><div class="key" id="distK"></div><small id="distN"></small></section>
+      <section id="sSyn" hidden><div class="row"><h2 id="synT">Combination</h2></div><div id="syn"></div></section>
       <section id="sDose" hidden><div class="row"><h2>Dose response</h2></div><div id="dose"></div></section>
       <section id="sRank" hidden><div class="row"><h2 id="rankT">Every well, ranked</h2></div><svg class="chart" id="rank" height="260"></svg><div class="key" id="roles"></div></section>
       <section id="sPca" hidden><div class="row"><h2>Wells that look alike sit together</h2></div><svg class="chart" id="pca" height="300"></svg><small id="pcaNote"></small></section>
@@ -83,6 +85,6 @@
 </main>
 <footer><div class="wrap">Research use only. Classical segmentation. 2D nuclei benchmarked at F1 0.84 on 50 held-out annotated images; 3D, membrane and brightfield modes tested mainly on synthetic data. Check the outlines on your own cells. <a href="https://github.com/kmpq949/Collaborative-apps-depot/tree/main/hci-image-agent">Source, methods and validation</a></div></footer>
 <div id="tip" hidden></div>
-<script src="js/tiff.js?v=6"></script><script src="js/layout.js?v=6"></script><script src="js/vision.js?v=6"></script><script src="js/membrane.js?v=6"></script><script src="js/stats.js?v=6"></script><script src="js/illum.js?v=6"></script><script src="js/brightfield.js?v=6"></script><script src="js/volume.js?v=6"></script><script src="js/measure.js?v=6"></script><script src="js/agent.js?v=6"></script><script src="js/demo.js?v=6"></script><script src="js/sources.js?v=6"></script><script src="js/model.js?v=6"></script><script src="js/report.js?v=6"></script><script src="js/app.js?v=6"></script>
+<script src="js/tiff.js?v=6"></script><script src="js/layout.js?v=6"></script><script src="js/vision.js?v=6"></script><script src="js/membrane.js?v=6"></script><script src="js/stats.js?v=6"></script><script src="js/single.js?v=6"></script><script src="js/organelle.js?v=6"></script><script src="js/illum.js?v=6"></script><script src="js/brightfield.js?v=6"></script><script src="js/volume.js?v=6"></script><script src="js/measure.js?v=6"></script><script src="js/agent.js?v=6"></script><script src="js/demo.js?v=6"></script><script src="js/sources.js?v=6"></script><script src="js/model.js?v=6"></script><script src="js/report.js?v=6"></script><script src="js/app.js?v=6"></script>
 </body>
 </html>

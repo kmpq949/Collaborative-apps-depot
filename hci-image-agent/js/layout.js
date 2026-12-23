@@ -149,7 +149,9 @@
     if (rows.length < 2) throw new Error('The plate map has no data rows');
     const head = rows[0].map((h) => h.trim().toLowerCase());
     const find = (re) => head.findIndex((h) => re.test(h));
-    const iw = find(/^well/), ic = find(/compound|treatment|drug|sample/), id = find(/conc|dose/), ir = find(/role|control|type/);
+    const all = (re) => head.map((h, i) => (re.test(h) ? i : -1)).filter((i) => i >= 0);
+    const cc = all(/compound|treatment|drug|sample/), dd = all(/conc|dose/), iw = find(/^well/), ic = cc[0] === undefined ? -1 : cc[0], id = dd[0] === undefined ? -1 : dd[0], ir = find(/role|control|type/);
+    const ic2 = cc.length > 1 ? cc[1] : find(/combo|partner/), id2 = dd.length > 1 ? dd[1] : -1, im = find(/moa|mechanism|target|class/);
     if (iw < 0) throw new Error('The plate map needs a "well" column');
     const map = {}, bad = [];
     for (const r of rows.slice(1)) {
@@ -158,10 +160,12 @@
       const role = ir >= 0 ? (r[ir] || '').trim().toLowerCase() : '';
       const cpd = ic >= 0 ? (r[ic] || '').trim() : '';
       const raw = id >= 0 ? (r[id] || '').trim() : '';
+      const raw2 = id2 >= 0 ? (r[id2] || '').trim() : '';
       map[w] = { compound: cpd, conc: raw !== '' && Number.isFinite(+raw) ? +raw : null,
+        compound2: ic2 >= 0 ? (r[ic2] || '').trim() : '', conc2: raw2 !== '' && Number.isFinite(+raw2) ? +raw2 : null, moa: im >= 0 ? (r[im] || '').trim() : '',
         role: /^(neg|dmso|vehicle|untreated)/.test(role) || (!role && /^(dmso|vehicle|untreated)$/i.test(cpd)) ? 'neg' : /^pos/.test(role) ? 'pos' : 'sample' };
     }
-    return { map, bad, concUnit: id >= 0 ? ((/\(([^)]+)\)|_(nm|um|µm|mm)$/i.exec(rows[0][id]) || []).slice(1).find(Boolean) || '') : '' };
+    return { map, bad, hasCombo: ic2 >= 0 && id2 >= 0, hasMoa: im >= 0, concUnit: id >= 0 ? ((/\(([^)]+)\)|_(nm|um|µm|mm)$/i.exec(rows[0][id]) || []).slice(1).find(Boolean) || '') : '' };
   }
 
   /** "A01-H01, C12" -> list of wells */

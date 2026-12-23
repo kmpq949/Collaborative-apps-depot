@@ -43,7 +43,7 @@
   }
   async function start(input, where) {
     setBusy(true); $('trace').textContent = ''; $('lead').textContent = ''; $('sub').textContent = ''; preview = null; view = null; st = null; cur = 0;
-    for (const s of ['sView', 'sCurve', 'sDose', 'sRank', 'sPca', 'sTab', 'sPlate', 'sFind', 'sTalk', 'sOut']) $(s).hidden = true;
+    for (const s of ['sView', 'sCurve', 'sDist', 'sSyn', 'sDose', 'sRank', 'sPca', 'sTab', 'sPlate', 'sFind', 'sTalk', 'sOut']) $(s).hidden = true;
     lastInput = Object.assign({}, input, { location: where });
     const mine = (agent = new H.agent.Agent({
       pool, model: $('useModel').checked && model ? model : null,
@@ -100,7 +100,7 @@
     $('strat').hidden = strata.length < 2; $('strat').innerHTML = strata.map((k) => { const i = k.lastIndexOf('|'); return `<option value="${esc(k)}">${esc(k.slice(0, i).split('/').pop())}${st.times.length > 1 ? ', time ' + esc(k.slice(i + 1)) : ''}</option>`; }).join(''); $('strat').value = stratum;
     $('finds').innerHTML = s.findings.slice(1).map((f) => `<li>${f.tone === 'warn' ? '<span class="tag warn">Check this</span>' : ''}<b>${esc(f.text)}</b><small>${esc(f.evidence)}</small></li>`).join(''); $('sFind').hidden = s.findings.length < 2;
     $('sTalk').hidden = !(model && $('useModel').checked); if (!$('sTalk').hidden) { $('talkT').textContent = 'Interpretation by ' + model.name; $('narr').textContent = st.narrative || ''; }
-    drawPlate(); drawCurve(); drawDose(); drawRank(); drawPca(); drawTable(); show();
+    drawPlate(); drawCurve(); drawDist(); drawSyn(); drawDose(); drawRank(); drawPca(); drawTable(); show();
   }
   const shownKeep = (s) => { const v = $('ro').value; return st.keepRo && s.readouts.some((d) => d.id === v) ? v : s.primary; };
   $('ro').onchange = () => { st.keepRo = true; st.primaryOverride = $('ro').value; H.agent.summarise(st); render(); };
@@ -120,7 +120,7 @@
     $('key').innerHTML = (hasZ ? `z -6 <i></i> +6` : `lowest <i></i> highest`) + (gs.some((g) => g.info.role === 'neg') ? '<span>○ negative</span>' : '') + (gs.some((g) => g.info.role === 'pos') ? '<span>● positive</span>' : '') + (gs.some((g) => !g.used.length) ? '<span>hatched: no usable field</span>' : '');
   }
   $('plate').onclick = (e) => { const b = e.target.closest('[data-w]'); if (b) goto(b.dataset.w); };
-  function goto(w) { const i = st.fields.findIndex((f) => f.well === w && f.plate + '|' + f.t === stratum); if (i >= 0) { cur = i; preview = null; show(); drawPlate(); } }
+  function goto(w) { const i = st.fields.findIndex((f) => f.well === w && f.plate + '|' + f.t === stratum); if (i >= 0) { cur = i; preview = null; show(); drawPlate(); drawDist(); } }
 
   const nice = (lo, hi, n) => { const s0 = (hi - lo) / n || 1, p = Math.pow(10, Math.floor(Math.log10(s0))), k = [1, 2, 5, 10].find((m) => m * p >= s0) * p, out = []; for (let v = Math.ceil(lo / k - 1e-9) * k; v <= hi + 1e-9; v += k) out.push(+v.toPrecision(8)); return out; };
   function frame(W, Ht, x0, x1, y0, y1, xt, yt, xl, yl, fx) {
@@ -145,6 +145,39 @@
     const F = frame(W, 270, x0, x1, y0, y1, nice(x0, x1, 5), nice(y0, y1, 4), three ? 'Distance from the surface, µm' : 'Time' + (st.timeUnit ? ', ' + st.timeUnit : ', time point')), col = { neg: '#000', pos: 'var(--pos)', sample: 'var(--sample)' }, dash = { neg: '6 4', pos: '', sample: '' };
     return { title: three ? `${st.label(R.target)} by depth, % of surface` : `${ro(id).label} over time`, note: three ? 'Average of each group, corrected for light lost with depth.' : 'Average of each group.', ser, body: F.base + ser.map((x) => `<path d="${x.pts.map((p, i) => (i ? 'L' : 'M') + F.X(p[0]).toFixed(1) + ' ' + F.Y(p[1]).toFixed(1)).join('')}" fill="none" stroke="${col[x.role]}" stroke-width="2.5" stroke-dasharray="${dash[x.role]}"/>` + x.pts.map((p) => mark(F.X(p[0]), F.Y(p[1]), x.role, `${x.name}\n${sig(p[0])} ${three ? 'µm' : st.timeUnit}: ${sig(p[1])}${three ? '%' : ''}`)).join('')).join('') };
   }
+  /** Control cells against the selected treatment, with the gate drawn on: the flow-cytometry view of one readout. */
+  function distSvg(W) {
+    const s = st.summary, id = shown(), G = s.gateFor && s.gateFor(id); if (!G) return null;
+    const pick = st.fields[cur] && s.rows.find((g) => g.fields.includes(st.fields[cur].key)), who = pick && pick.info.role !== 'neg' ? pick : s.rows.find((g) => g.key === s.hits[0]) || s.rows.find((g) => g.info.role === 'sample' && g.used.length);
+    if (!who) return null;
+    const c = H.stats.fin(s.pool[id]), v = H.stats.fin(s.pull(who, id)); if (v.length < 15) return null;
+    const lg = Math.min(...c) > 0 && Math.min(...v) > 0, tf = (x) => (lg ? Math.log10(x) : x), all = c.concat(v);
+    const x0 = tf(H.stats.quantile(all, 0.002)), x1 = tf(H.stats.quantile(all, 0.998)), NB = 44, bins = (a) => { const o = new Float64Array(NB); for (const x of a) { const k = Math.floor(((tf(x) - x0) / (x1 - x0 || 1)) * NB); if (k >= 0 && k < NB) o[k]++; } return Array.from(o, (n) => n / a.length); };
+    const A = bins(c), B = bins(v), y1 = Math.max(...A, ...B) * 1.12;
+    const xt = nice(x0, x1, 5), F = frame(W, 250, x0, x1, 0, y1, xt, [], ro(id).label + (ro(id).unit ? ', ' + ro(id).unit : '') + (lg ? ' (log scale)' : ''), '', (t) => sig(lg ? Math.pow(10, t) : t));
+    const bw = (W - 64) / NB, bar = (arr, fill, op) => arr.map((n, k) => `<rect x="${F.X(x0 + ((k + 0.03) * (x1 - x0)) / NB).toFixed(1)}" y="${F.Y(n).toFixed(1)}" width="${(bw * 0.94).toFixed(1)}" height="${Math.max(0, F.Y(0) - F.Y(n)).toFixed(1)}" fill="${fill}" fill-opacity="${op}"/>`).join('');
+    const gx = F.X(Math.max(x0, Math.min(x1, tf(G.level))));
+    return { who, title: `Single cells: ${esc(what(who).trim() || who.well)} against controls`,
+      note: `${v.length.toLocaleString('en-US')} cells in ${esc(who.well)}, ${c.length.toLocaleString('en-US')} control cells. The gate is set so ${sig(100 * G.tail)}% of control cells fall outside it.`,
+      body: F.base + bar(A, 'var(--neg)', 0.35) + bar(B, 'var(--sample)', 0.75) + `<line x1="${gx}" x2="${gx}" y1="${F.Y(y1)}" y2="${F.Y(0)}" stroke="var(--pos)" stroke-width="2.5" stroke-dasharray="5 4"/><text x="${gx + 5}" y="${F.Y(y1) + 12}" fill="var(--ink)">gate</text>` };
+  }
+  function drawDist() {
+    $('sDist').hidden = false; const W = $('dist').clientWidth || 340, d = distSvg(W); $('sDist').hidden = !d; if (!d) return;
+    $('distT').textContent = d.title; $('distN').textContent = d.note; $('dist').setAttribute('viewBox', `0 0 ${W} 250`); $('dist').innerHTML = d.body;
+    $('distK').innerHTML = `<svg width="14" height="14"><rect width="14" height="14" fill="var(--neg)" fill-opacity="0.35"/></svg>controls <svg width="14" height="14"><rect width="14" height="14" fill="var(--sample)" fill-opacity="0.75"/></svg>${esc(d.who.well)}`;
+  }
+  function synHtml() {
+    const s = st.summary; if (!s.combo || !s.combo.length) return '';
+    return s.combo.map((c) => {
+      const A = [...new Set(c.cells.map((r) => r.a))].sort((x, y) => x - y), B = [...new Set(c.cells.map((r) => r.b))].sort((x, y) => y - x), m = new Map(c.cells.map((r) => [r.a + '|' + r.b, r]));
+      const top = Math.max(0.1, ...c.cells.map((r) => Math.abs(r.bliss)));
+      let h = `<h3>${esc(c.name)}</h3><small>Bliss excess: how much more (or less) the pair did than the two alone predict. ${esc(c.readout || '')}</small><div class="mat" style="grid-template-columns:auto repeat(${A.length},minmax(0,1fr))"><span></span>`;
+      for (const a of A) h += `<span>${sig(a)}</span>`;
+      for (const b of B) { h += `<span>${sig(b)}</span>`; for (const a of A) { const r = m.get(a + '|' + b); h += r ? `<b style="background:${mix((6 * r.bliss) / top)};color:${Math.abs(r.bliss) > 0.55 * top ? 'var(--bg)' : 'var(--ink)'}" data-tip="${esc(`${c.a} ${sig(a)}, ${c.b} ${sig(b)}\neffect ${sig(r.e)} vs ${sig(r.e - r.bliss)} expected\nwell ${r.well}`)}">${r.bliss > 0 ? '+' : ''}${(+r.bliss.toFixed(2)).toFixed(2).replace('0.', '.')}</b>` : '<span></span>'; } }
+      return h + `</div><small>Rows: ${esc(c.b)}. Columns: ${esc(c.a)}. Mulberry is more than additive.</small>`;
+    }).join('');
+  }
+  function drawSyn() { const h = synHtml(); $('sSyn').hidden = !h; if (h) $('syn').innerHTML = h; }
   function drawCurve() {
     $('sCurve').hidden = false; const W = $('curve').clientWidth || 340, c = curveSvg(W); $('sCurve').hidden = !c; if (!c) return;
     $('curveT').textContent = c.title; $('curveN').textContent = c.note; $('curve').setAttribute('viewBox', `0 0 ${W} 270`); $('curve').innerHTML = c.body; $('curveK').innerHTML = c.ser.map((x) => `<svg width="14" height="14" aria-hidden="true">${mark(7, 7, x.role, '')}</svg>${esc(x.name)}`).join(' ');
@@ -173,7 +206,7 @@
     $('tab').innerHTML = `<thead><tr><th>Well<th>Treatment<th class="n">${esc(ro(id).label)}<th class="n">z<th class="n">Per field<th class="n">Fields</tr></thead><tbody>${gs.slice(0, all ? 1536 : n).map(row).join('')}</tbody>` + (gs.length > n && !all ? `<tfoot><tr><td colspan="6"><button id="allRows">Show all ${gs.length} wells</button></tfoot>` : '');
     if ($('allRows')) $('allRows').onclick = () => { $('tab').dataset.all = 1; drawTable(); };
   }
-  let rs; new ResizeObserver(() => { clearTimeout(rs); rs = setTimeout(() => { if (st && st.summary) { drawCurve(); drawDose(); drawRank(); drawPca(); } }, 150); }).observe($('steps'));
+  let rs; new ResizeObserver(() => { clearTimeout(rs); rs = setTimeout(() => { if (st && st.summary) { drawCurve(); drawDist(); drawDose(); drawRank(); drawPca(); } }, 150); }).observe($('steps'));
 
   // ---------------------------------------------------------------- viewer
   const HUE = [[70, 130, 255], [255, 70, 170], [120, 230, 90], [255, 170, 40], [60, 220, 220]];
@@ -202,7 +235,7 @@
     if (on.spots && view.spots.length) { g.strokeStyle = '#ffe94a'; g.lineWidth = Math.max(1, w / 900); for (let i = 0; i < view.spots.length; i += 2) { g.beginPath(); g.arc((view.spots[i] + 0.5) / view.k, (view.spots[i + 1] + 0.5) / view.k, Math.max(3, w / 200), 0, 7); g.stroke(); } }
   }
   $('cv').onclick = (e) => { if (!view) return; const b = $('cv').getBoundingClientRect(), x = Math.floor(((e.clientX - b.left) / b.width) * view.w), y = Math.floor(((e.clientY - b.top) / b.height) * view.h), l = view.cell[y * view.w + x], r = view.result; if (!l) { $('read').textContent = 'Nothing outlined there.'; return; } const want = r.cols.map((c, i) => [c, r.data[i][l - 1]]).filter(([c]) => (st.recipe.mode ? !/^(x|y|edge|cut|track|nuc_ecc|nuc_solidity)$/.test(c) : (c !== 'cell_area' || st.recipe.body.channel || st.recipe.membrane) && (st.recipe.membrane ? new RegExp('nuc_area|cell_area|mem_support|spots$|^(?!' + st.recipe.segChannel + '\\|).*mem_(mean|excess)$') : /nuc_area|cell_area|cell_mean|spots$|nc_ratio/).test(c))); $('read').textContent = `${st.recipe.mode === '3d' ? 'Spheroid' : st.recipe.mode === 'bf' ? 'Organoid' : 'Cell'} ${l}${r.data[r.cols.indexOf('edge')][l - 1] ? ' (touches the border, left out of averages)' : ''}. ` + want.map(([c, v]) => `${H.report.colName(st, c).replace('mem_support', 'share of outline with signal').replace('mem_mean', 'at membrane').replace('mem_excess', 'membrane minus cytoplasm').replace('nuc_', 'nucleus ').replace(/_/g, ' ')} ${sig(v)}`).join(', ') + '.'; };
-  const step = (d) => { if (!st) return; cur = (cur + d + st.fields.length) % st.fields.length; preview = null; show(); if (st.summary) drawPlate(); };
+  const step = (d) => { if (!st) return; cur = (cur + d + st.fields.length) % st.fields.length; preview = null; show(); if (st.summary) { drawPlate(); drawDist(); } };
   $('prev').onclick = () => step(-1); $('next').onclick = () => step(1);
   $('zoom').onclick = () => { const z = $('cv').style.width === '300%' ? 1 : $('cv').style.width === '200%' ? 3 : 2; $('cv').style.width = z * 100 + '%'; $('view').style.maxHeight = z > 1 ? '640px' : ''; $('zoom').textContent = z === 3 ? 'Zoom out' : 'Zoom in'; };
   function labelEx() { const f = st.fields[cur]; $('exField').textContent = st.excluded[f.key] ? 'Include this field' : 'Exclude this field'; $('exWell').textContent = st.excluded[f.well] ? 'Include this well' : 'Exclude this well'; }
@@ -223,7 +256,9 @@
   }
   function figures() {
     const inline = (s) => { const cs = getComputedStyle(document.documentElement); const probe = document.createElement('i'); document.body.appendChild(probe); const out = s.replace(/var\((--[\w]+)\)/g, (m, v) => { probe.style.color = `var(${v})`; return getComputedStyle(probe).color; }); probe.remove(); return out.replace(/class="ax"/g, 'stroke="#e4c9d8"').replace(/<text /g, '<text font-size="12" fill="#000" ').replace(/ data-tip="[^"]*"/g, ''); };
-    const F = [], cv = curveSvg(600); if (cv) F.push({ title: cv.title, html: inline(`<svg viewBox="0 0 600 270">${cv.body}</svg>`) + `<p>${cv.ser.map((x) => esc({ neg: 'Hollow points, dashed: ', pos: 'Gold: ', sample: 'Mulberry: ' }[x.role] + x.name)).join('<br>')}</p>` }); if (view && view.key === st.fields[cur].key) F.push({ title: $('vTitle').textContent, html: `<img alt="Example field with outlines" src="${$('cv').toDataURL('image/jpeg', 0.85)}">` });
+    const F = [], dv = distSvg(600), sy = synHtml(), cv = curveSvg(600); if (cv) F.push({ title: cv.title, html: inline(`<svg viewBox="0 0 600 270">${cv.body}</svg>`) + `<p>${cv.ser.map((x) => esc({ neg: 'Hollow points, dashed: ', pos: 'Gold: ', sample: 'Mulberry: ' }[x.role] + x.name)).join('<br>')}</p>` }); if (dv) F.push({ title: dv.title, html: inline(`<svg viewBox="0 0 600 250">${dv.body}</svg>`) + `<p>${esc(dv.note)} Grey: controls. Mulberry: ${esc(dv.who.well)}.</p>` });
+    if (sy) F.push({ title: 'Combination', html: inline(sy) });
+    if (view && view.key === st.fields[cur].key) F.push({ title: $('vTitle').textContent, html: `<img alt="Example field with outlines" src="${$('cv').toDataURL('image/jpeg', 0.85)}">` });
     st.summary.fits.slice(0, 24).forEach((f) => F.push({ title: f.compound, html: inline(doseSvg(f, 600)) })); return F;
   }
   $('sOut').onclick = async (e) => { const x = e.target.dataset.x; if (!x || !st) return; const n = 'hci-' + new Date(st.started).toLocaleDateString('sv'); if (x === 'wells') save(n + '-wells.csv', H.report.wells(st)); if (x === 'cells') save(n + '-cells.csv', H.report.cells(st)); if (x === 'run') save(n + '-run.json', H.report.record(st)); if (x === 'report') { await showing; save(n + '-report.html', H.report.html(st, figures())); } };

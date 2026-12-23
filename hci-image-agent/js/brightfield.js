@@ -105,28 +105,11 @@
     return { cols, data, n, q, sp: p, sharp: null, sat, S, P: { w, h, b } };
   }
 
-  /** Link organoids between consecutive time points by overlap of their equivalent circles. Mutual best match only. */
-  function link(a, b) {
-    const get = (r, k) => r.data[r.cols.indexOf(k)], ax = get(a, 'x'), ay = get(a, 'y'), aa = get(a, 'nuc_area'), bx = get(b, 'x'), by = get(b, 'y'), ba = get(b, 'nuc_area'), out = new Int32Array(b.n).fill(-1);
-    if (!a.n || !b.n) return out;
-    // Remove a common stage shift first
-    const near = []; for (let j = 0; j < b.n; j++) { let m = Infinity, k = 0; for (let i = 0; i < a.n; i++) { const d = Math.hypot(ax[i] - bx[j], ay[i] - by[j]); if (d < m) { m = d; k = i; } } near.push([bx[j] - ax[k], by[j] - ay[k]]); }
-    const sx = V().median(near.map((v) => v[0])), sy = V().median(near.map((v) => v[1]));
-    const cost = (i, j) => { const ra = Math.sqrt(aa[i] / Math.PI), rb = Math.sqrt(ba[j] / Math.PI), d = Math.hypot(ax[i] + sx - bx[j], ay[i] + sy - by[j]) / Math.max(ra, rb), g = Math.abs(Math.log(rb / ra)); return d < 0.9 && g < 0.7 ? d + g : Infinity; };
-    const bestA = new Int32Array(a.n).fill(-1), bestB = new Int32Array(b.n).fill(-1), ca = new Float64Array(a.n).fill(Infinity), cb = new Float64Array(b.n).fill(Infinity);
-    for (let i = 0; i < a.n; i++) for (let j = 0; j < b.n; j++) { const c = cost(i, j); if (c < ca[i]) { ca[i] = c; bestA[i] = j; } if (c < cb[j]) { cb[j] = c; bestB[j] = i; } }
-    for (let j = 0; j < b.n; j++) if (bestB[j] >= 0 && bestA[bestB[j]] === j) out[j] = bestB[j];
-    return out;
-  }
-  /** results in time order -> growth of each organoid relative to its own size at the first time point. A track may miss up to two frames. */
+  const link = (a, b) => HCI.track.link(a, b, { reach: 0.9 });
+  /** Growth of each organoid relative to its own size at the first time point. */
   function track(res) {
-    const get = (r, k) => r.data[r.cols.indexOf(k)], a0 = get(res[0], 'nuc_area'), live = Array.from({ length: res[0].n }, (_, i) => ({ id: i, seen: 0, x: get(res[0], 'x')[i], y: get(res[0], 'y')[i], a: a0[i] }));
-    return res.map((r, t) => {
-      const id = new Int32Array(r.n).fill(-1), a = get(r, 'nuc_area'), x = get(r, 'x'), y = get(r, 'y');
-      if (!t) id.forEach((_, i) => (id[i] = i));
-      else { const L = live.filter((v) => t - v.seen <= 3), prev = { n: L.length, cols: ['x', 'y', 'nuc_area'], data: [L.map((v) => v.x), L.map((v) => v.y), L.map((v) => v.a)] }; link(prev, r).forEach((k, j) => { if (k >= 0) { id[j] = L[k].id; Object.assign(L[k], { seen: t, x: x[j], y: y[j], a: a[j] }); } }); }
-      return { id, growth: Float32Array.from(id, (k, j) => (k < 0 ? NaN : a[j] / a0[k])) };
-    });
+    const f = HCI.track.follow(res, { divide: false, gap: 2, reach: 0.9 }), a0 = HCI.track.col(res[0], 'nuc_area');
+    return f.frames.map((fr, t) => { const a = HCI.track.col(res[t], 'nuc_area'); return { id: fr.root, growth: Float32Array.from(fr.root, (k, j) => (k < res[0].n ? a[j] / a0[k] : NaN)) }; });
   }
   HCI.brightfield = { TUNE, segment, analyse, link, track, flatten };
   if (typeof module !== 'undefined' && module.exports) module.exports = HCI;
