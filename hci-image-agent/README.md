@@ -46,7 +46,7 @@ Some of these are worth spelling out:
 - **Single-cell responders.** Whether a shift is the whole population moving or a subset moving a long way, gated against your own controls on a log scale, with the share of cells that moved and the share spared.
 - **Cell cycle from markers.** EdU and phospho-H3 when they are on the plate, so S and M are called from the markers and not from DNA content alone; subG1 and over-4N are reported separately.
 - **Drug combinations.** Bliss, highest single agent and a Loewe combination index over a dose grid, with the verdict held back unless the mean excess is more than twice its own standard error.
-- **Mitochondria.** The network is skeletonised: pieces per cell, mean piece length, branch points and branch length, plus membrane potential inside the network only. With a lysosome channel it reports mitophagy as overlap above chance, which is what a lysosome dropped at random would give.
+- **Mitochondria.** The network is skeletonised: pieces per cell, mean piece length, branch points and branch length, plus membrane potential inside the network only. Without a cell-body or membrane stain, each cell is taken as the area nearest its nucleus, out to 1.5 nuclear diameters. With a lysosome channel it reports mitophagy as overlap above chance, which is what a lysosome dropped at random would give.
 - **Trafficking.** Cargo is split into a band at the cell surface and everything inside, vesicles inside are counted, and the share of them sitting on a lysosome is reported. Over a time course it fits the rise to a plateau and gives a half-time.
 - **Single-cell fate.** Cells are followed frame to frame, bridging up to two missed frames. A division is one nucleus becoming two of about half the size beside it; a death is a track that ends after the nucleus has shrunk or condensed. Cells that leave the field are counted as lost, not dead, so the rates are a floor.
 - **Cell Painting.** Radial and granularity features per channel, and unknown compounds matched to labelled reference compounds by the correlation of their whole z-profile.
@@ -67,7 +67,7 @@ It reports volume, nuclei detected, core-to-rim ratio, and the depth at which a 
 
 ## Workstation version
 
-The same engine, run from the command line instead of a browser, for whole plates on a lab workstation or a shared server. It is the same JavaScript, so the numbers cannot drift between the two.
+The same engine, run from the command line instead of a browser, for whole plates on a lab workstation or a shared server. It is the same JavaScript, and a test on every commit checks that the command line gives exactly the same well table as the engine called directly.
 
 ```bash
 npm install -g .    # or run it in place with: node bin/hci.mjs
@@ -91,7 +91,8 @@ It writes `report.html`, `wells.csv`, `run.json` and, with `--cells`, one row pe
 - Classical segmentation. See [VALIDATION.md](VALIDATION.md) for accuracy and known failures.
 - Membrane loops need a nucleus to start from and are drawn outward from it, so long, branched or strongly curved cells will be wrong. Support is judged against camera-like noise, not against autofluorescence or debris: always include an unstained control well.
 - 3D nuclei are counted as centres, not outlined, and are undercounted when the z step is more than half a nucleus. Large stacks are reduced to about 540 px across.
-- Other modes flatten z stacks. Only organoids in brightfield are tracked over time.
+- Other modes flatten z stacks. Only organoids in brightfield, and nuclei when you ask about division, death or tracking, are followed over time.
+- No deconvolution and no image enhancement. Blurred light in widefield or thick samples stays in the measurements.
 - Brightfield needs organoids with a rim darker than the gel. Flat cell layers and phase-contrast single cells are not supported. There is no automatic focus check in 3D or brightfield.
 - A multi-page TIFF with no metadata and more than 5 pages is read as a z stack, even if it is a time series.
 - No OME-Zarr, ND2 or CZI.

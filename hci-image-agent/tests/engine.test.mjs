@@ -185,6 +185,8 @@ test('mitochondria plate: fragmentation, membrane potential and mitophagy', { ti
   assert.ok(by('Uncoupler', 'ch3|in_net') / by('DMSO', 'ch3|in_net') < 0.55, 'TMRM not reduced');
   assert.ok(by('Uncoupler', 'net_objlen') < 0.6 * by('DMSO', 'net_objlen'), 'not fragmented');
   assert.ok(by('Mitophagy inducer', 'net_enrich') > 3 * by('DMSO', 'net_enrich'), 'mitophagy missed');
+  assert.ok(by('Fusion promoter', 'net_objlen') > 1.3 * by('DMSO', 'net_objlen'), 'longer networks not told apart from normal ones');
+  assert.ok(Math.abs(by('DMSO', 'net_objlen') - 40) < 8, `piece length ${by('DMSO', 'net_objlen')} vs 40 drawn`);
 });
 test('Cell Painting plate: unknown compounds are matched to the right reference', { timeout: 300000 }, async () => {
   const d = await H.demo.paintDataset(), st = await new H.agent.Agent({ pool }).run({ ...d }), s = st.summary;
@@ -232,6 +234,10 @@ test('workstation version: same answer from the command line', { timeout: 900000
   assert.ok(got.answer.length, 'no answer'); assert.equal(got.wells, Object.keys(d.plateMap).length);
   const ec = got.answer.map((a) => /EC50 ([\d.]+)/.exec(a)).find(Boolean);
   assert.ok(ec && Math.abs(+ec[1] - d.ec50) / d.ec50 < 0.5, `EC50 ${ec && ec[1]} vs planted ${d.ec50}`);
+  // The same files through the engine directly must give the same table, every well and every readout.
+  const entries = d.entries.map((e) => ({ path: e.path, data: e.data })), map = L.parsePlateMap(rows.join('\n'));
+  const st = await new H.agent.Agent({ pool }).run({ entries, goal: d.goal, plateMap: map.map, concUnit: map.unit || '', channelNames: d.channelNames });
+  assert.equal(await fs.readFile(path.join(out, 'wells.csv'), 'utf8'), H.report.wells(st), 'command line and engine disagree');
   for (const f of ['report.html', 'wells.csv', 'run.json']) assert.ok((await fs.stat(path.join(out, f))).size > 500, `${f} missing or tiny`);
   await fs.rm(dir, { recursive: true, force: true });
 });

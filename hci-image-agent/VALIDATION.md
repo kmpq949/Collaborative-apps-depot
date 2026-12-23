@@ -98,28 +98,36 @@ Before using it for decisions, run it beside your current Harmony, MetaXpress or
 
 ## Single cells, organelles, trafficking and fate
 
-Measured against planted truth on synthetic plates, each built from a separate seed per well. Run them yourself: the demo menu in the browser tool, or `npm test`.
+Measured against planted truth on synthetic plates, each built from a separate seed per well. None of this has been checked on real plates yet. Run them yourself: the demo menu in the browser tool, or `npm test`.
 
 | What | Measured | Planted |
 |---|---|---|
 | Responders, uniform shift | 92% of cells moved | 100% |
 | Responders, resistant subset | 71% of cells moved | 65% |
-| Cell cycle from EdU and pH3 | S 43%, M 2.2%, subG1 9%, G2 22%, over-4N 7% | 41 / 2.2 / 9 / 22 / 7 |
+| S phase from EdU, 20 wells | 4-43% of cells, within one cell (2.2 points) in every well | 4-41% |
+| Mitosis from pH3, 20 wells | 0-6.5% of cells, same as planted in every well | 0-6.5% |
 | Bliss excess over a dose grid | 0.087 ± 0.035 | 0.082 |
-| Mitochondrial piece length, four arms | 21 / 4 / 5 / 13 px | filaments drawn at 40 / 10 / 12 / 80 steps |
-| Membrane potential inside the network | 1.00 / 0.35 / 0.57 / 1.11 relative | 1 / 0.33 / 0.6 / 1.1 |
-| Mitophagy, lysosomes on mitochondria above chance | 11.5-14.1x for the inducer, 0-3.5x for the rest | two thirds of lysosomes on mitochondria vs almost none |
+| Mitochondrial piece length, four arms (normal, uncoupler, mitophagy inducer, fusion promoter) | 36-44 / 8-9 / 9-11 / 60-64 px | filaments drawn at 40 / 10 / 12 / 80 steps |
+| Membrane potential inside the network | 1.00 / 0.35 / 0.57 / 1.21 relative | 1 / 0.33 / 0.6 / 1.1 |
+| Mitophagy, lysosomes on mitochondria above chance | 4.5-5.2x for the inducer, 0.6-2.1x for the rest | two thirds of lysosomes on mitochondria vs almost none |
 | Cell Painting mechanism matching | 9 of 10 blinded compounds matched to the right reference | 5 mechanisms, 2 unknowns each |
 | ADC internalization, final share inside | 43% and 62% | 40% and 72% |
 | ADC uptake half-time | 1.4 and 0.8 frames | 2.1 and 1.1 |
-| ADC vesicles reaching the lysosome | 40% and 55% | 50% and 62% |
-| Cells that divided, three arms | 45% / 32% / 4% | 55% / 36% / 4.5% |
-| Cells that died, three arms | 4% / 18% / 59% | 4.5% / 18% / 59% |
+| ADC vesicles reaching the lysosome | 38-44% and 46-57% | rises towards 50% and 62% |
+| Cells that divided, three arms | 41-55% / 5-32% / 0-5% | 41-64% / 9-36% / 0-5% |
+| Cells that died, three arms | 5% / 18-41% / 59-68% | 5% / 18-50% / 59-82% |
 
-Divisions are undercounted by about a fifth: a nucleus that divides while crossing another, or between two frames that are far apart, is read as one cell that moved. Deaths match on these plates, but only because few cells leave the field; where many do, the rate is a floor and the tool says so. The one Cell Painting miss put a proteasome inhibitor with the DNA-damage reference at r = 0.84, which is the kind of error profile matching makes when two mechanisms share a morphology.
+Divisions and deaths are both undercounted: over the nine wells, 42 of 49 planted divisions and 64 of 71 planted deaths were found. A nucleus that divides while crossing another is read as one cell that moved, and a dying cell that leaves the field or is lost between frames is not counted as a death. Treat both rates as a floor.
+
+The mitochondria figures are for plates with no cell-body stain, where each cell is taken as the area nearest its nucleus. Very long filaments are still cut short (about 62 px measured for 80 drawn) because they cross and leave that area.
+
+The one Cell Painting miss put a proteasome inhibitor with the DNA-damage reference at r = 0.84, which is the kind of error profile matching makes when two mechanisms share a morphology.
 
 The planted and measured internalization shares are not the same quantity: the plate plants a fraction of cargo molecules, the tool measures a fraction of signal, and a ring of stain never empties completely. The same compression makes the fitted plateau too low, which in turn makes the half-time read about a third short on this plate: 1.4 and 0.8 frames against 2.1 and 1.1 planted. It ranks doses correctly and the fits are tight (r² 0.99 and 1.00), so treat it as a relative rate for comparing arms on one plate, not as an absolute rate constant.
 
 ## Workstation version
 
-The command-line version runs the same engine over the same dim-membrane plate and returns the same EC50 to three figures, the same Z', the same excluded fields. It is tested that way on every commit, so the two cannot drift apart.
+Two checks, and what each one covers:
+
+- **On every commit:** the dim-membrane plate is run through the command line and through the engine called directly. The two well tables must match exactly, every well and every readout, and the EC50 must be within 50% of the planted value.
+- **By hand, 22 December 2026:** the DNA-damage plate (60 wells) and the mitochondria plate (16 wells) were run in a real Chromium browser and from the command line. The well tables were identical in every value. This is not automated, so repeat it after changing how the browser page or its workers load the engine.

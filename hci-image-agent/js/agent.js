@@ -321,6 +321,10 @@
       if (mitoC && (R.analyses.includes('organelle') || lysoC)) {
         R.organelle = { channel: mitoC, partner: lysoC || null, scale: st.pixelSize ? Math.max(0.9, 0.7 / st.pixelSize) : 1.2, k: 3 };
         if (R.organelle.partner) R.analyses = R.analyses.filter((g) => g !== 'spots');
+        if (!R.membrane && !R.body.channel) { // the default thin ring would miss everything beyond the first few micrometres
+          R.body.reach = 1.5;
+          this.log('plan', 'Each cell is taken as the area nearest its nucleus, out to 1.5 nuclear diameters.', 'There is no cell-body or membrane stain, and organelles reach well beyond the usual thin ring. Where cells touch, some of a neighbour\'s organelles can be counted; a cell-body stain removes that doubt.', 'warn');
+        }
         this.log('plan', `Tracing the ${label(mitoC)} network inside each cell: how much, how many pieces, and how branched.`, `Thin structures are found against their own surroundings and thinned to a skeleton, so branch points and branch length can be counted. ${lysoC ? `Overlap with ${label(lysoC)} is reported as well, which is the mitophagy readout.` : 'No lysosome channel, so engulfment is not measured.'} ${st.pixelSize ? `Structures about ${f1(0.8)} µm wide.` : 'Pixel size unknown, so the width is a guess; enter it in settings.'}`);
       }
       R.traffic = null;
@@ -449,7 +453,7 @@
       if (R.traffic.partner) def(c + '|ves_delivered', o + ' vesicles reaching ' + label(R.traffic.partner), '%', (g) => (100 * tot(g, 'ves_in')) / (tot(g, 'ves_n') || NaN));
     }
     if (st.fate) {
-      const span = Math.max(1e-6, Math.max(...st.times) - Math.min(...st.times)), u = st.timeUnit || 'h';
+      const span = Math.max(1e-6, Math.max(...st.times) - Math.min(...st.times)), u = st.timeUnit || 'frame';
       const fate = (k) => (g) => { const f = st.fate.byWell.get(g.well); return f && f.start ? (100 * f[k]) / f.start / span : NaN; };
       def('divrate', 'Divisions per 100 cells per ' + u, '', fate('div'));
       def('deathrate', 'Deaths per 100 cells per ' + u, '', fate('dead'));
