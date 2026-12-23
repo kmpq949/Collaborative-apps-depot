@@ -110,15 +110,15 @@ Measured against planted truth on synthetic plates, each built from a separate s
 | Membrane potential inside the network | 1.00 / 0.35 / 0.57 / 1.11 relative | 1 / 0.33 / 0.6 / 1.1 |
 | Mitophagy, lysosomes on mitochondria above chance | 11.5-14.1x for the inducer, 0-3.5x for the rest | two thirds of lysosomes on mitochondria vs almost none |
 | Cell Painting mechanism matching | 9 of 10 blinded compounds matched to the right reference | 5 mechanisms, 2 unknowns each |
-| ADC internalization, final share inside | 44% and 65% | 40% and 72% |
-| ADC uptake half-time | 2.3 and 1.3 frames | 2.1 and 1.1 |
+| ADC internalization, final share inside | 43% and 62% | 40% and 72% |
+| ADC uptake half-time | 1.4 and 0.8 frames | 2.1 and 1.1 |
 | ADC vesicles reaching the lysosome | 40% and 55% | 50% and 62% |
 | Cells that divided, three arms | 45% / 32% / 4% | 55% / 36% / 4.5% |
 | Cells that died, three arms | 4% / 18% / 59% | 4.5% / 18% / 59% |
 
 Divisions are undercounted by about a fifth: a nucleus that divides while crossing another, or between two frames that are far apart, is read as one cell that moved. Deaths match on these plates, but only because few cells leave the field; where many do, the rate is a floor and the tool says so. The one Cell Painting miss put a proteasome inhibitor with the DNA-damage reference at r = 0.84, which is the kind of error profile matching makes when two mechanisms share a morphology.
 
-The planted and measured internalization shares are not the same quantity: the plate plants a fraction of cargo molecules, the tool measures a fraction of signal, and a ring of stain never empties completely. The half-time is the number to compare, and it is within 20%.
+The planted and measured internalization shares are not the same quantity: the plate plants a fraction of cargo molecules, the tool measures a fraction of signal, and a ring of stain never empties completely. The same compression makes the fitted plateau too low, which in turn makes the half-time read about a third short on this plate: 1.4 and 0.8 frames against 2.1 and 1.1 planted. It ranks doses correctly and the fits are tight (r² 0.99 and 1.00), so treat it as a relative rate for comparing arms on one plate, not as an absolute rate constant.
 
 ## Workstation version
 
