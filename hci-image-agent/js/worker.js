@@ -1,5 +1,5 @@
 /* eslint-env worker */
-importScripts('tiff.js?v=11', 'track.js?v=11', 'traffic.js?v=11', 'single.js?v=11', 'organelle.js?v=11', 'vision.js?v=11', 'membrane.js?v=11', 'stats.js?v=11', 'illum.js?v=11', 'brightfield.js?v=11', 'volume.js?v=11', 'rl-wasm.js?v=11', 'deconv.js?v=11', 'measure.js?v=11'); // the number keeps browsers from mixing old and new files
+importScripts('tiff.js?v=13', 'track.js?v=13', 'traffic.js?v=13', 'single.js?v=13', 'organelle.js?v=13', 'vision.js?v=13', 'membrane.js?v=13', 'stats.js?v=13', 'illum.js?v=13', 'brightfield.js?v=13', 'volume.js?v=13', 'rl-wasm.js?v=13', 'deconv.js?v=13', 'measure.js?v=13'); // the number keeps browsers from mixing old and new files
 self.onmessage = async (e) => {
   const { id, job } = e.data;
   try {

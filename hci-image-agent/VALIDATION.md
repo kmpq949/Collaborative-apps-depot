@@ -152,6 +152,13 @@ So it helps networks in hazy or finely sampled images, and does not help countin
 
 When a folder was chosen in the browser, files could arrive in a different order for each well, and some values were then read from the wrong channel. Any readout tied to a channel could be affected, in the plate view, the report and both CSV files. Counts and nuclear shape were not. Demos and the command line were not affected, because they list files in order. A test now shuffles the files and checks every value. Results made from a chosen or dropped folder before this date should be run again.
 
+## Input faults found and fixed on 23 December 2026
+
+- A damaged file stopped the whole plate. It is now skipped, and the findings name the wells with no result.
+- With files named like `C05_w1.tif`, the well was read as channel 5. Vendor names (Harmony, ImageXpress, CellInsight, Yokogawa, IN Cell, Incucyte) were not affected.
+- If the question named no channel, foci were counted in the brightest channel. They are now counted in the channel that has the most spots, and the log says so.
+- A completely blank plate was segmented as thousands of cells. It now stops with a message. Empty wells on a normal plate were already correct: 12 wells from 30 cells down to 0 were all counted exactly.
+
 ## Workstation version
 
 Two checks, and what each one covers:

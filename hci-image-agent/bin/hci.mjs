@@ -44,6 +44,8 @@ Examples
 `);
 }
 
+process.on('uncaughtException', (e) => { console.error('\n' + (e && e.message ? e.message : e)); process.exit(1); });
+
 const argv = process.argv.slice(2), opt = { out: 'hci-report', depth: 'auto', jobs: Math.max(1, (os.cpus() || { length: 2 }).length - 1) };
 let loc = null;
 for (let i = 0; i < argv.length; i++) {
@@ -129,7 +131,7 @@ try {
     entries: src.entries, xml: src.xml, location: path.resolve(loc), goal: opt.goal, depth: opt.depth,
     pixelSize: opt.pixelSize, zStep: opt.zStep, deconv: opt.deconv, plateMap: (parsed && parsed.map) || {}, concUnit: (parsed && parsed.concUnit) || '', channelNames: opt.channels || {}
   });
-} finally { await pool.close(); }
+} catch (err) { await pool.close(); console.error('\n' + (err && err.message ? err.message : String(err))); process.exit(1); } finally { await pool.close(); }
 
 const out = path.resolve(opt.out);
 await fs.mkdir(out, { recursive: true });

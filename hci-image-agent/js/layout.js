@@ -39,13 +39,14 @@
         z: +((/ZStep_(\d+)/i.exec(p) || [])[1] || 1), t: +((/TimePoint_(\d+)/i.exec(p) || [])[1] || 1) }) },
     { id: 'generic', name: 'well name found in file name',
       re: /(?:^|[_\-\s/])([A-P](?:0?[1-9]|1\d|2[0-4]))(?=[_\-\s.]|$)/i,
-      map: (m, p, base) => {
+      map: (m, p, full) => {
+        const base = full.slice(0, m.index) + '_' + full.slice(m.index + m[0].length); // without the well, so that C05 is not read as channel 5 or F03 as field 3
         const g = (re, d) => { const k = re.exec(base); return k ? +k[1] : d; };
         const c = /(?:^|[_\-\s])(?:ch?|channel|w)[_\-\s]?0*(\d+)(?=[_\-\s.]|$)/i.exec(base);
         const n = /(dapi|hoechst|gfp|fitc|cy[357]|txred|texasred|tritc|rfp|mcherry|af\d{3}|alexa\d{3}|draq5|brightfield|\bbf\b)/i.exec(base);
         return { well: normWell(m[1]), field: g(/(?:^|[_\-\s])(?:f|s|field|site)[_\-\s]?0*(\d+)(?=[_\-\s.]|$)/i, 1),
           z: g(/(?:^|[_\-\s])z[_\-\s]?0*(\d+)(?=[_\-\s.]|$)/i, 1), t: g(/(?:^|[_\-\s])t[_\-\s]?0*(\d+)(?=[_\-\s.]|$)/i, 1),
-          channel: n ? n[1] : c ? 'ch' + +c[1] : 'ch1' };
+          word: n || c ? null : ((base.replace(/\.\w+$/, '').match(/[a-z][a-z0-9]{2,}/gi) || []).pop() || null), channel: n ? n[1] : c ? 'ch' + +c[1] : 'ch1' };
       } }
   ];
   const IMAGE = /\.(tiff?|png|jpe?g)$/i;
@@ -100,6 +101,8 @@
       // No plate naming: every file is its own "well" so that loose images still work.
       images.forEach((e) => planes.push({ plate: 'images', well: e.path.split('/').pop().replace(IMAGE, ''), field: 1, channel: 'ch1', z: 1, t: 1, src: e, page: null }));
     }
+    // Stains spelled out in the name (B02_gH2AX.tif): use the word as the channel, but only when names really differ between files
+    if (best && best.rule.id === 'generic') { const kinds = new Set(planes.map((p) => p.word || p.channel)); if (kinds.size > 1 && kinds.size <= 8) for (const p of planes) if (p.word) p.channel = p.word; for (const p of planes) delete p.word; }
     hours(planes);
     return { timeUnit: best && best.rule.id === 'incucyte' ? 'h' : '', rule: best ? best.rule.id : 'loose', instrument: best ? best.rule.name : 'loose images, no plate naming', planes, unmatched,
       skipped: entries.length - images.length };

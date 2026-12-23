@@ -81,12 +81,14 @@
       const L = HCI.layout.parse(input.entries);
       if (!L.planes.length) throw new Error('No TIFF, PNG or JPEG images were found at this location.');
       const meta = input.xml ? HCI.layout.parseHarmonyIndex(input.xml) : { names: {}, pixelSize: null };
-      const info = await this.pool.run({ type: 'inspect', src: L.planes[0].src });
+      let info = null, first = null; // the first file may be the damaged one
+      for (const p of L.planes.slice(0, 40)) { try { info = await this.pool.run({ type: 'inspect', src: p.src }); break; } catch (e) { first = first || `${p.src.path}: ${e.message}`; this.check(); } }
+      if (!info) throw new Error(`None of the first ${Math.min(40, L.planes.length)} images could be read. ${first}`);
       this.check();
       const ex = expandStacks(L.planes, info);
       let planes = ex.planes;
       if (!input.zStep && !meta.zStep && !info.zStep && info.zPos !== null && info.zPos !== undefined) { // MetaXpress stores the stage height in each file
-        const f0 = L.planes[0], nx = L.planes.find((p) => p.well === f0.well && p.field === f0.field && p.t === f0.t && p.channel === f0.channel && p.plate === f0.plate && p.z === f0.z + 1); if (nx) { const i2 = await this.pool.run({ type: 'inspect', src: nx.src }); if (i2.zPos !== null) info.zStep = Math.abs(i2.zPos - info.zPos) || null; }
+        const f0 = L.planes[0], nx = L.planes.find((p) => p.well === f0.well && p.field === f0.field && p.t === f0.t && p.channel === f0.channel && p.plate === f0.plate && p.z === f0.z + 1); if (nx) { const i2 = await this.pool.run({ type: 'inspect', src: nx.src }).catch(() => ({})); if (i2.zPos !== null) info.zStep = Math.abs(i2.zPos - info.zPos) || null; }
       }
       const names = Object.assign({}, meta.names, input.channelNames || {});
       let fields = HCI.layout.group(planes);
@@ -113,11 +115,17 @@
       if (zN > 1 && use3d) this.log('survey', `Analysing in true 3D: ${zN} planes${st.zStep ? ', ' + sig(st.zStep) + ' µm apart' : ''}.`, st.zStep ? `z step ${input.zStep ? 'as you entered' : 'read from the files'}; pixel size ${st.pixelSize ? sig(st.pixelSize) + ' µm' : 'not found'}.` : null);
       else if (zN > 1) this.log('survey', `Z planes are combined by maximum projection.`, 'Objects stacked above one another cannot be told apart in a projection.' + (zN >= 5 ? ' For true 3D, mention spheroids, organoids or depth in your question, or choose 3D in settings.' : ''), 'warn');
 
-      const sampleN = Math.min(fields.length, input.sampleSize || 6), sample = pickSample(fields, sampleN, st.plateMap);
-      st.sample = sample.map((f) => f.key);
+      const sampleN = Math.min(fields.length, input.sampleSize || 6);
       this.emit('phase', 'look');
-      const seen = await Promise.all(sample.map((f) => this.pool.run({ type: 'describe', field: f })));
-      this.check();
+      // A damaged file must not stop the plate: note the field and look at another instead.
+      const spare = pickSample(fields, Math.min(fields.length, sampleN * 4), st.plateMap), order = pickSample(fields, sampleN, st.plateMap), sample = [], seen = []; st.unreadable = {};
+      for (const f of spare) if (!order.includes(f)) order.push(f);
+      while (seen.length < sampleN && order.length) {
+        const batch = order.splice(0, sampleN - seen.length), got = await Promise.all(batch.map((f) => this.pool.run({ type: 'describe', field: f }).catch((e) => ({ failed: e.message })))); this.check();
+        got.forEach((r, i) => { if (r.failed) st.unreadable[batch[i].key] = r.failed; else { seen.push(r); sample.push(batch[i]); } });
+      }
+      if (!seen.length) throw new Error(`None of the ${Object.keys(st.unreadable).length} fields tried could be read. First problem: ${Object.values(st.unreadable)[0]}`);
+      st.sample = sample.map((f) => f.key);
       const S = HCI.stats, ch = {};
       for (const c of channels) {
         const g = (k) => seen.map((r) => r.stats[c][k]);
@@ -153,6 +161,7 @@
       const fails = [], t0 = Date.now();
       await Promise.all(fields.map(async (f) => {
         if (this.stopped) return;
+        if (st.unreadable[f.key]) { fails.push([f.key, st.unreadable[f.key]]); this.emit('progress', { done: ++done, total: fields.length, field: f, ms: Date.now() - t0 }); return; }
         try {
           const r = await this.pool.run({ type: 'field', field: f, recipe: R }, () => this.stopped);
           if (r) st.results.set(f.key, r);
@@ -163,7 +172,7 @@
       if (!st.results.size) throw new Error('Every field failed. First error: ' + (fails[0] || ['', 'unknown'])[1]);
       const nCells = [...st.results.values()].reduce((s, r) => s + r.n, 0);
       this.log('measure', `Measured ${plural(nCells, R.mode === '3d' ? 'spheroid' : R.mode === 'bf' ? 'organoid outline' : R.object === 'spheroid' ? 'object' : 'cell')} in ${plural(st.results.size, 'field')}.`, `${[...st.results.values()][0].cols.length} features each, ${f1((Date.now() - t0) / 1000)} s.`);
-      if (fails.length) this.log('measure', `${plural(fails.length, 'field')} could not be read.`, fails.slice(0, 3).map((f) => f.join(': ')).join('\n'), 'warn');
+      if (fails.length) { for (const [k, m] of fails) st.unreadable[k] = m; this.log('measure', `${plural(fails.length, 'field')} could not be read and ${fails.length > 1 ? 'are' : 'is'} left out of every result.`, fails.slice(0, 4).map(([k, m]) => `${k.split('|')[1]}, field ${k.split('|')[2]}: ${m}`).join('\n') + (fails.length > 4 ? `\n...and ${fails.length - 4} more` : ''), 'warn'); }
       st.failed = fails;
       if (R.mode === 'bf' && times.length > 1) this.track();
       if (R.mode !== '3d' && R.mode !== 'bf' && times.length > 1 && R.analyses.includes('tracking')) this.followCells();
@@ -191,7 +200,7 @@
     async evenLight(R, input) {
       const st = this.state, use = st.channels.filter((c) => !st.channelStats[c].gray), fields = st.fields;
       if (input.even === false || R.object === 'spheroid' || fields.length < 12) return;
-      const pick = pickSample(fields, Math.min(60, fields.length)), T = await Promise.all(pick.map((f) => this.pool.run({ type: 'lamp', field: f, only: use, recipe: R }))); this.check();
+      const pick = pickSample(fields.filter((f) => !st.unreadable[f.key]), Math.min(60, fields.length)), T = (await Promise.all(pick.map((f) => this.pool.run({ type: 'lamp', field: f, only: use, recipe: R }).catch((e) => { st.unreadable[f.key] = e.message; return null; })))).filter(Boolean); this.check();
       const flat = {}, say = []; let few = false;
       for (const c of use) { const r = HCI.illum.fit(T.map((t) => t[c])); if (/needs/.test(r.reason) && !r.coef) few = true; if (r.ok) flat[c] = { coef: r.coef, off: R.offsets[c], range: r.range }; say.push(`${st.label(c)}: ${r.ok ? `varies ${f1(100 * r.range, 0)}% across the image, corrected` : r.reason + ', left as is'}`); }
       if (Object.keys(flat).length) R.flat = flat;
@@ -306,6 +315,7 @@
       const best = table[0], parts = ['solidity', 'sizes', 'edges', 'contrast', 'coverage'].map((k) => [k, S.mean(best.all.map((x) => x[k]))]);
       this.log('plan', `Tried ${table.length} ways to segment and kept the best: ${best.method} threshold, ${f1(best.diam, 0)} px objects.`,
         `Self-score ${f1(100 * best.score, 0)} of 100 (first pass ${f1(100 * first, 0)}, worst ${f1(100 * table[table.length - 1].score, 0)}). ` + parts.map(([k, v]) => `${k} ${f1(100 * v, 0)}`).join(', ') + '.');
+      if (best.score < 0.35 && ch[seg].snr < 4) throw new Error(`No nuclei or cells found. ${label(seg)} looks like camera noise in all ${sample.length} fields I sampled. Check that these are the right images and the nuclear channel is included.`);
       if (best.score < 0.55) this.log('plan', 'I am not confident in this segmentation. Check the outlines before using the numbers.', 'Self-score is below 55. Setting the object diameter by hand often fixes this.', 'warn');
 
       const R = { version: VERSION, object, segChannel: seg, diam: best.diam, seg: { method: best.method, smooth: best.smooth, split: best.split, sens: best.sens }, score: best.score, repairBelow: Math.max(0.3, best.score - 0.2),
@@ -335,20 +345,26 @@
         const byName = con.find((x) => BODY.test(label(x.c)) && x.v > 1), notNuc = con.filter((x) => ch[x.c].nucLike < 0.6), pick = byName || (notNuc.length && notNuc[0].v > 3 ? notNuc[0] : null);
         if (pick && !R.membrane && object !== 'spheroid') { R.body.channel = pick.c; R.body.threshold = pick.t; R.body.reach = 1.2; }
         if (!R.membrane) this.log('plan', R.body.channel ? `Cell outlines come from ${label(R.body.channel)}, spreading out from each nucleus.` : 'No clear cell-body stain, so cytoplasm is a ring around each nucleus.', con.map((x) => `${label(x.c)}: signal around nuclei ${f1(x.v)}`).join('\n') + (R.body.channel ? '' : '\nCell area is not meaningful with a ring.'));
-        const free = others.filter((c) => c !== R.body.channel), target = named[0] || (free.length ? free.sort((a, b) => ch[b].snr - ch[a].snr)[0] : others[0]);
-        R.target = target;
+        const free = others.filter((c) => c !== R.body.channel), best1 = named[0] || (free.length ? free.sort((a, b) => ch[b].snr - ch[a].snr)[0] : others[0]); let target = best1;
         if (R.analyses.includes('spots')) {
           const usual = Math.max(0.8, Math.min(2.2, R.diam / 28)), sizes = usual > 1.15 ? [0.8, 1.1, 1.5, 2.1].filter((x) => x < usual * 0.95).concat(usual) : [usual];
-          const cal = (await Promise.all(sample.map((f) => this.pool.run({ type: 'spotNoise', field: f, recipe: R, channel: target, sigmas: sizes })))).filter((c) => c.every(Boolean));
+          const levels = (cal, c) => sizes.map((_, i) => Math.max(5 * S.quantile(cal.map((x) => x[i].mad), 0.25), 3 * ch[c].noise * 0.35)), counts = (cal, thrs) => sizes.map((_, i) => cal.reduce((n, x) => n + x[i].tops.filter((v) => v > thrs[i]).length, 0));
+          const tryOn = async (c) => (await Promise.all(sample.map((f) => this.pool.run({ type: 'spotNoise', field: f, recipe: R, channel: c, sigmas: sizes })))).filter((x) => x.every(Boolean));
+          let cal = await tryOn(target);
+          if (!named.length && free.length > 1) { // no channel named: take the one that actually has spots, not the brightest
+            let most = cal.length ? Math.max(...counts(cal, levels(cal, target))) : 0;
+            for (const c of free.slice(0, 5)) { if (c === target) continue; const k = await tryOn(c), n = k.length ? Math.max(...counts(k, levels(k, c))) : 0; if (n > most) { most = n; target = c; cal = k; } }
+          }
           if (cal.length) {
             // Large nuclei say nothing about spot size, so try several: each is held to 5x its own background, and the largest that still finds nearly all of them wins.
-            const thrs = sizes.map((_, i) => Math.max(5 * S.quantile(cal.map((c) => c[i].mad), 0.25), 3 * ch[target].noise * 0.35)), found = sizes.map((_, i) => (sizes.length > 1 ? cal.reduce((n, c) => n + c[i].tops.filter((v) => v > thrs[i]).length, 0) : 0)), most = Math.max(...found);
+            const thrs = levels(cal, target), found = counts(cal, thrs), most = Math.max(...found);
             let pick = sizes.length - 1; while (pick > 0 && found[pick] < 0.95 * most) pick--;
             const sigma = sizes[pick], thr = thrs[pick], where = /cytoplas|lc3|vesic|granul|lysos|endos|droplet|cell/i.test(st.input.goal) && !/h2ax|53bp1|rad51|nuclear/i.test(st.input.goal) ? 'cell' : 'nucleus';
             R.spots.push({ channel: target, sigma, threshold: thr, where });
-            this.log('plan', `Counting spots in ${label(target)} inside each ${where}, with one threshold for the whole plate.`, `Threshold ${f1(thr)} grey levels = 5x the quietest sample fields' background variation. A fixed threshold keeps wells comparable.${sizes.length > 1 ? ` Spot width ${f1(2.355 * sigma)} px, chosen from ${sizes.length} sizes tried on the sample fields.` : ''}` + (named.length ? '' : ' Channel chosen by me because your question did not name one.'));
+            this.log('plan', `Counting spots in ${label(target)} inside each ${where}, with one threshold for the whole plate.`, `Threshold ${f1(thr)} grey levels = 5x the quietest sample fields' background variation. A fixed threshold keeps wells comparable.${sizes.length > 1 ? ` Spot width ${f1(2.355 * sigma)} px, chosen from ${sizes.length} sizes tried on the sample fields.` : ''}` +(named.length ? '' : ' Your question did not name a channel, so I took the one with the most spots. Name it to change this.'), named.length || free.length < 2 ? 'info' : 'warn');
           }
         } else if (['intensity', 'translocation'].some((g) => R.analyses.includes(g))) this.log('plan', `The marker of interest is taken to be ${label(target)}.`, named.length ? 'Named in your question.' : 'Your question did not name a channel, so I chose the strongest free one. Name it to change this.', named.length ? 'info' : 'warn');
+        R.target = target;
         R.organelle = null;
       const mitoC = others.find((c) => MITO.test(label(c))), lysoC = others.find((c) => LYSO.test(label(c)) && c !== mitoC);
       if (mitoC && (R.analyses.includes('organelle') || lysoC)) {
@@ -661,6 +677,7 @@
     }
     if (cycMark) F(`Cell cycle uses ${Object.values(cycMark).map((u) => label(u.channel)).join(' and ')}, not DNA content alone.`, `${cycMark.edu ? 'EdU marks true S phase. ' : ''}${cycMark.ph3 ? 'Phospho-histone H3 separates mitosis from G2. ' : ''}Cells with S-phase DNA but no EdU are reported separately: that is a stalled fork, not synthesis.`);
     const few = rows.filter((g) => g.used.length && g.cells < 30 && !M3 && !BF && R.object !== 'spheroid');
+    const lost = Object.keys(st.unreadable || {}); if (lost.length) { const have = new Set(rows.map((g) => g.well)), gone = [...new Set(lost.map((k) => k.split('|')[1]))].filter((w) => !have.has(w)); F(`${plural(lost.length, 'field')} could not be read and ${lost.length > 1 ? 'are' : 'is'} missing from these results.`, gone.length ? `No result at all for ${gone.slice(0, 12).join(', ')}${gone.length > 12 ? ` and ${gone.length - 12} more` : ''}. The reasons are in the log.` : 'Other fields in the same wells were used. The reasons are in the log.', 'warn'); }
     if (few.length) F(`${plural(few.length, 'well')} with fewer than 30 cells; averages there are noisy.`, few.slice(0, 8).map((g) => `${nm(g)} (${g.cells})`).join(', '), 'warn');
     const gone = rows.filter((g) => !g.used.length);
     if (gone.length) F(`${plural(gone.length, 'well')} with no usable field; no value reported.`, gone.slice(0, 8).map(nm).join(', '), 'warn');

@@ -294,3 +294,34 @@ test('the order files arrive in does not change any value', { timeout: 300000 },
   const mixed = few.map((e) => [R(), e]).sort((a, b) => a[0] - b[0]).map((x) => x[1]), a = await run(few), b = await run(mixed), lines = async (x) => (typeof x === 'string' ? x : await x.text()).split('\r\n').sort();
   assert.deepEqual(await lines(H.report.wells(b)), await lines(H.report.wells(a))); assert.deepEqual(await lines(H.report.cells(b)), await lines(H.report.cells(a)));
 });
+
+test('damaged files are skipped, not fatal', { timeout: 300000 }, async () => {
+  const d = await H.demo.dataset(), part = d.entries.filter((e) => /r0[2345]c0[2-9]/.test(e.path)), spoil = (re, data) => { const e = part.find((x) => re.test(x.path)); e.data = data; return e.path; };
+  spoil(/r02c02.*ch2/, new Uint8Array(40).buffer); spoil(/r03c03.*ch1/, new Uint8Array(0).buffer); spoil(/r04c04.*ch3/, new TextEncoder().encode('not a tiff file at all').buffer);
+  const st = await new H.agent.Agent({ pool }).run({ ...d, entries: part });
+  assert.ok(st.summary.rows.length === new Set(part.map((e) => /r\d\dc\d\d/.exec(e.path)[0])).size - 3, `only ${st.summary.rows.length} wells survived`);
+  assert.deepEqual(st.excluded, {}, 'damaged fields were recorded as excluded by the user');
+  assert.ok(st.summary.findings.some((f) => /could not be read/.test(f.text) && ['B02', 'C03', 'D04'].every((w) => f.evidence.includes(w))), 'missing wells are not named in the findings');
+  const said = st.trace.filter((t) => /could not be read/.test(t.text));
+  assert.ok(said.length, 'damaged files were not reported');
+  assert.ok(/too small|Not a TIFF/.test(said.map((t) => t.evidence).join(' ')), 'the reason was not given');
+  for (const w of ['B02', 'C03', 'D04']) assert.ok(!st.summary.rows.some((r) => r.well === w && Number.isFinite(r.v[st.summary.primary])), `${w} reported a value from a damaged field`);
+  assert.ok(st.summary.rows.some((r) => Number.isFinite(r.v[st.summary.primary])), 'no well produced a value');
+});
+test('every sampled field damaged gives one clear message', { timeout: 120000 }, async () => {
+  const d = await H.demo.dataset(), part = d.entries.filter((e) => /r02c0[2-5]/.test(e.path)).map((e) => ({ ...e, data: new Uint8Array(40).buffer }));
+  await assert.rejects(new H.agent.Agent({ pool }).run({ ...d, entries: part }), /could be read.*(too small|Not a TIFF)/s);
+});
+
+test('a blank plate says so instead of counting noise', { timeout: 120000 }, async () => {
+  const R = H.demo.rng(4), entries = []; for (const w of ['B02', 'B03', 'B04', 'C02', 'C03', 'C04']) for (const c of [1, 2]) entries.push({ path: `P_${w}_s1_w${c}.tif`, data: H.demo.encode(Float32Array.from({ length: 256 * 256 }, () => Math.round(100 + 8 * R.n())), 256, 256) });
+  await assert.rejects(new H.agent.Agent({ pool }).run({ entries, goal: 'How many cells?' }), /camera noise/);
+});
+test('well names are never read as channels or fields, and stains in names are', () => {
+  const see = (names) => L.parse(names.map((path) => ({ path }))).planes.map((p) => [p.well, p.field, p.channel].join(' '));
+  assert.deepEqual(see(['C05_w1.tif', 'C05_w2.tif', 'F03_w1.tif', 'F03_w2.tif']), ['C05 1 ch1', 'C05 1 ch2', 'F03 1 ch1', 'F03 1 ch2']);
+  assert.deepEqual(see(['C02_dapi.tif', 'C02_gH2AX.tif']), ['C02 1 dapi', 'C02 1 gH2AX']); assert.deepEqual(see(['img_B02.png', 'img_B03.png']), ['B02 1 ch1', 'B03 1 ch1']);
+});
+test('with no channel named, foci are counted where there are foci', { timeout: 300000 }, async () => {
+  const d = await H.demo.dataset(), st = await new H.agent.Agent({ pool }).run({ ...d, channelNames: {}, goal: 'How many foci per nucleus?' }); assert.equal(st.recipe.spots[0].channel, 'ch2');
+});

@@ -12,6 +12,7 @@
     return r.arrayBuffer();
   }
   async function decodeRaster(buf) {
+    if (typeof createImageBitmap !== 'function') throw new Error('PNG and JPEG images can only be read in the browser. Convert them to TIFF for the workstation version.');
     const bmp = await createImageBitmap(new Blob([buf]));
     const cv = new OffscreenCanvas(bmp.width, bmp.height), g = cv.getContext('2d', { willReadFrequently: true });
     g.drawImage(bmp, 0, 0);
@@ -285,7 +286,7 @@
     return sigmas.map((sigma) => {
       const g = dog(im, F.w, F.h, sigma), v = []; for (let y = 0; y < F.h; y++) for (let x = 0; x < F.w; x += st) if (inside[y * F.w + x]) v.push(g[y * F.w + x]);
       if (v.length < 50) return null; const m = V().median(v), mad = V().median(v.map((x) => Math.abs(x - m))) * 1.4826;
-      return { mad, tops: sigmas.length > 1 ? Float32Array.from(V().peaks(g, inside, F.w, F.h, Math.max(1.5, 1.5 * sigma), 3 * mad), (p) => g[p]) : null };
+      return { mad, tops: Float32Array.from(V().peaks(g, inside, F.w, F.h, Math.max(1.5, 1.5 * sigma), 3 * mad), (p) => g[p]) };
     });
   }
 

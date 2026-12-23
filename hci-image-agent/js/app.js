@@ -8,11 +8,13 @@
   class Pool {
     constructor() { this.q = []; this.w = []; this.jobs = new Map(); this.n = 0; this.ok = true; const k = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 1)); try { for (let i = 0; i < k; i++) this.add(); } catch (e) { this.ok = false; } }
     add() {
-      const w = new Worker('js/worker.js?v=11'); w.job = null;
+      const w = new Worker('js/worker.js?v=13'); w.job = null;
       w.onmessage = (e) => { const j = w.job; w.job = null; w.warm = true; if (e.data.error) j.no(new Error(e.data.error)); else j.ok(e.data.result); this.next(); };
       w.onerror = (e) => { e.preventDefault(); const j = w.job; w.job = null; this.w = this.w.filter((x) => x !== w); w.terminate(); if (j) { if (w.warm) { j.no(new Error('A worker ran out of memory or crashed')); try { this.add(); } catch (x) { /* fewer workers */ } } else this.q.unshift(j); } if (!this.w.length) this.ok = false; this.next(); };
       this.w.push(w);
     }
+    /** Drop everything still waiting. Jobs already on a worker finish and are ignored. */
+    clear() { for (const j of this.q.splice(0)) j.no(Object.assign(new Error('Stopped'), { stopped: true })); }
     run(job, skip) { return new Promise((ok, no) => { this.q.push({ job, ok, no, skip }); this.next(); }); }
     next() {
       if (!this.ok) { this.local(); return; }
@@ -26,7 +28,7 @@
   function say(text, err, extra) { const m = $('msg'); m.hidden = !text; m.className = 'msg' + (err ? ' err' : ''); m.textContent = text || ''; if (extra) m.appendChild(extra); }
   const PH = ['survey', 'look', 'plan', 'measure', 'check', 'conclude'];
   function phase(p) { const i = p === 'done' ? 9 : PH.indexOf(p); [...$('steps').children].forEach((li, k) => (li.className = k === i ? 'on' : k < i ? 'did' : '')); if (p === 'done') $('prog').textContent = 'Finished'; else if (i >= 0) $('prog').textContent = ['Reading file names', 'Looking at sample fields', 'Trying ways to find cells', 'Measuring', 'Checking its own work', 'Comparing wells'][i]; }
-  function setBusy(b) { busy = b; $('go').disabled = $('demo').disabled = $('pickDir').disabled = $('pickFiles').disabled = $('aAll').disabled = b; $('stop').hidden = !b; }
+  function setBusy(b) { busy = b; $('go').disabled = $('demo').disabled = $('aAll').disabled = b; $('stop').hidden = !b; }
   function logRow(e) { const li = document.createElement('li'), b = document.createElement('b'); b.textContent = e.text; if (e.tone === 'warn') { const t = document.createElement('span'); t.className = 'tag warn'; t.textContent = 'Check this'; li.appendChild(t); } li.appendChild(b); if (e.evidence) { const s = document.createElement('small'); s.textContent = e.evidence; li.appendChild(s); } $('trace').appendChild(li); }
 
   // ---------------------------------------------------------------- running
@@ -42,8 +44,10 @@
     if (savedRecipe) out.recipe = savedRecipe;
     return out;
   }
+  let turn = 0; // goes up with every new run or stop, so anything older knows to give up
+  function halt() { turn++; if (agent) { agent.stop(); if (agent.release) agent.release(); } agent = null; pool.clear(); $('gate').hidden = true; if (!st || !st.summary) { st = null; $('sView').hidden = true; } setBusy(false); $('prog').textContent = 'Stopped'; }
   async function start(input, where) {
-    setBusy(true); $('trace').textContent = ''; $('lead').textContent = ''; $('sub').textContent = ''; preview = null; view = null; st = null; cur = 0;
+    turn++; setBusy(true); $('trace').textContent = ''; $('lead').textContent = ''; $('sub').textContent = ''; preview = null; view = null; st = null; cur = 0;
     for (const s of ['sView', 'sCurve', 'sDist', 'sSyn', 'sDose', 'sRank', 'sPca', 'sTab', 'sPlate', 'sFind', 'sTalk', 'sOut']) $(s).hidden = true;
     lastInput = Object.assign({}, input, { location: where });
     const mine = (agent = new H.agent.Agent({
@@ -61,9 +65,9 @@
     if (agent === mine) setBusy(false);
   }
   async function begin(getSource, where) {
-    if (busy) return; say(''); demo = null; setBusy(true); phase('survey');
-    try { const src = await getSource(); const input = await settings(src); setBusy(false); await start(input, where); }
-    catch (e) { setBusy(false); $('prog').textContent = 'Could not start'; let x = null; if (e.needsCompanion) { x = document.createElement('div'); x.innerHTML = `<p style="margin-top:8px">Two ways to open it:</p><p><b>Quickest:</b> press Choose folder. Network drives mounted on this computer work too.</p><p><b>For typed paths and private S3:</b> download the repository and run the companion, then use the link it prints.</p><pre>python3 bridge.py --root "/path/to/plates"\npython3 bridge.py --s3 my-bucket/plates</pre>`; } say(e.message, true, x); }
+    if (busy) halt(); const my = ++turn; say(''); demo = null; setBusy(true); phase('survey');
+    try { const src = await getSource(); const input = await settings(src); if (my !== turn) return; await start(input, where); }
+    catch (e) { if (my !== turn) return; setBusy(false); $('prog').textContent = 'Could not start'; let x = null; if (e.needsCompanion) { x = document.createElement('div'); x.innerHTML = `<p style="margin-top:8px">Two ways to open it:</p><p><b>Quickest:</b> press Choose folder. Network drives mounted on this computer work too.</p><p><b>For typed paths and private S3:</b> download the repository and run the companion, then use the link it prints.</p><pre>python3 bridge.py --root "/path/to/plates"\npython3 bridge.py --s3 my-bucket/plates</pre>`; } say(e.message, true, x); }
   }
   $('ask').onsubmit = (e) => { e.preventDefault(); const loc = $('loc').value.trim(); if (!loc) { if (lastInput && !demo) return start(Object.assign({}, lastInput, { goal: $('goal').value.trim() }), lastInput.location); say('Give a location, or choose a folder.', true); return; } begin(() => H.sources.resolve(loc, (t) => say(t)), loc); };
   $('pickDir').onclick = () => $('dir').click(); $('pickFiles').onclick = () => $('files').click();
@@ -71,12 +75,13 @@
   addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('drop'); });
   addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('drop'); });
   addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('drop'); if (e.dataTransfer.items.length) { const p = H.sources.fromDrop(e.dataTransfer.items); p.catch(() => {}); begin(() => p, 'dropped files'); } });
-  $('stop').onclick = () => { if (agent) { agent.stop(); if (agent.release) agent.release(); } };
+  $('stop').onclick = halt;
   $('recipe').onchange = async (e) => { savedRecipe = null; const f = e.target.files[0]; if (!f) return; try { const j = JSON.parse(await f.text()), r = j.recipe; if (!r || !r.segChannel || !r.seg || !(r.diam > 0) || !Array.isArray(r.spots) || !r.offsets || !r.body) throw 0; savedRecipe = r; say('Saved settings loaded. The next run will use them unchanged.'); } catch (x) { say('That file is not a run file from this tool.', true); e.target.value = ''; } };
   async function runDemo(kind = 'dataset') {
-    if (busy) return; setBusy(true); say(''); savedRecipe = null; $('recipe').value = ''; $('trace').textContent = ''; phase('survey');
-    const d = await H.demo[kind]((p) => ($('prog').textContent = `Drawing the synthetic demo plate, ${Math.round(100 * p)}%`));
-    demo = d; $('loc').value = ''; $('goal').value = d.goal; setBusy(false);
+    if (busy) return; const my = ++turn; setBusy(true); say(''); savedRecipe = null; $('recipe').value = ''; $('trace').textContent = ''; phase('survey');
+    const d = await H.demo[kind]((p) => { if (my !== turn) throw new Error('Stopped'); $('prog').textContent = `Drawing the synthetic demo plate, ${Math.round(100 * p)}%`; }).catch((e) => { if (my === turn) throw e; });
+    if (my !== turn) return;
+    demo = d; $('loc').value = ''; $('goal').value = d.goal;
     await start({ entries: d.entries, goal: d.goal, plateMap: d.plateMap, concUnit: d.concUnit, channelNames: d.channelNames, xml: d.xml }, 'Synthetic demo plate');
   }
   $('demo').onchange = () => { const k = $('demo').value; $('demo').value = ''; if (k) runDemo(k); };
