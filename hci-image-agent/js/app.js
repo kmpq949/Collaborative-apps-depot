@@ -8,7 +8,7 @@
   class Pool {
     constructor() { this.q = []; this.w = []; this.jobs = new Map(); this.n = 0; this.ok = true; const k = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 1)); try { for (let i = 0; i < k; i++) this.add(); } catch (e) { this.ok = false; } }
     add() {
-      const w = new Worker('js/worker.js?v=6'); w.job = null;
+      const w = new Worker('js/worker.js?v=7'); w.job = null;
       w.onmessage = (e) => { const j = w.job; w.job = null; w.warm = true; if (e.data.error) j.no(new Error(e.data.error)); else j.ok(e.data.result); this.next(); };
       w.onerror = (e) => { e.preventDefault(); const j = w.job; w.job = null; this.w = this.w.filter((x) => x !== w); w.terminate(); if (j) { if (w.warm) { j.no(new Error('A worker ran out of memory or crashed')); try { this.add(); } catch (x) { /* fewer workers */ } } else this.q.unshift(j); } if (!this.w.length) this.ok = false; this.next(); };
       this.w.push(w);
