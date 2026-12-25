@@ -38,8 +38,25 @@
   }
 
   async function fromFiles(files) {
+    const arr = [...files];
+    // Detect OME-Zarr v0.4 directory dropped or chosen from disk
+    const zattrsFile = arr.find((f) => /(^|\/)\.zattrs$/i.test(f.fullPath || f.webkitRelativePath || f.name));
+    if (zattrsFile && PP.zarr) {
+      const rootPrefix = (zattrsFile.fullPath || zattrsFile.webkitRelativePath || '').replace(/\.zattrs$/i, '').replace(/^\//, '');
+      const map = new Map();
+      for (const f of arr) {
+        const rel = (f.fullPath || f.webkitRelativePath || f.name).replace(/^\//, '');
+        if (rel.startsWith(rootPrefix)) map.set(rel.slice(rootPrefix.length), f);
+      }
+      const store = {
+        async getJSON(k) { const f = map.get(k); return f ? JSON.parse(await f.text()) : null; },
+        async getBytes(k) { const f = map.get(k); return f ? new Uint8Array(await f.arrayBuffer()) : null; }
+      };
+      const z = await PP.zarr.openZarr(store);
+      return { entries: z.entries, xml: null, plateMapText: null, channelNames: z.channelNames, pixelSize: z.pixelSize, zStep: z.zStep, zarrMeta: z };
+    }
     const entries = [], side = [];
-    for (const f of files) {
+    for (const f of arr) {
       const path = (f.fullPath || f.webkitRelativePath || f.name).replace(/^\//, '');
       if (IMG.test(path)) entries.push({ path, file: f });
       else if (SIDE.test(path)) side.push({ path, text: () => f.text() });
@@ -117,8 +134,9 @@
   async function listWeb(loc) {
     let u;
     try { u = new URL(loc); } catch (_) { throw new Error('That web address is not a valid URL.'); }
-    if (/\.zarr\/?$/i.test(u.pathname)) {
-      throw new Error('OME-Zarr directory streaming is queued for the next release. Please export TIFF/OME-TIFF planes or point at a folder.');
+    if (/\.zarr\/?$/i.test(u.pathname) && PP.zarr) {
+      const z = await PP.zarr.openZarr(PP.zarr.httpStore(u.href));
+      return { entries: z.entries, xml: null, plateMapText: null, channelNames: z.channelNames, pixelSize: z.pixelSize, zStep: z.zStep, zarrMeta: z };
     }
     if (IMG.test(u.pathname)) {
       return { entries: [{ path: decodeURIComponent(u.pathname.split('/').pop()), url: u.href }], xml: null, plateMapText: null };

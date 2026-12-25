@@ -13,6 +13,7 @@ Security guarantees:
   - Rejects cross-origin requests and requires X-PP header on API endpoints.
 """
 import argparse
+import importlib.util
 import json
 import mimetypes
 import os
@@ -23,8 +24,28 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ALLOWED_EXT = re.compile(r"(\.(tiff?|png|jpe?g)|index(\.idx)?\.xml|(plate.?map|layout|metadata).*\.(csv|tsv|txt))$", re.I)
+ALLOWED_EXT = re.compile(
+    r"(\.(tiff?|png|jpe?g|zattrs|zarray|zgroup|zmetadata)|index(\.idx)?\.xml|(plate.?map|layout|metadata).*\.(csv|tsv|txt)|\.zarr/.*)$",
+    re.I,
+)
 MAX_FILES = 200_000
+
+
+def detect_optional_backends():
+    """Inspect optional local deep-learning & vendor-format Python backends without importing heavy weights."""
+    pkgs = {
+        "cellpose": "Cellpose generalist nuclear/cytoplasmic segmentation",
+        "stardist": "StarDist star-convex nuclear segmentation",
+        "bioio": "BioIO universal .czi/.nd2/.lif/.ims reader",
+        "nd2": "Nikon .nd2 native reader",
+        "aicspylibczi": "Zeiss .czi native reader",
+        "readlif": "Leica .lif native reader",
+        "zarr": "OME-Zarr / NGFF array backend",
+    }
+    return {
+        name: {"available": importlib.util.find_spec(name) is not None, "description": desc}
+        for name, desc in pkgs.items()
+    }
 
 
 class AccessDenied(Exception):
@@ -86,8 +107,8 @@ class SafeStore:
         for root_dir, _, names in os.walk(base):
             for name in names:
                 full = os.path.join(root_dir, name)
-                if ALLOWED_EXT.search(name):
-                    rel = os.path.relpath(full, base).replace(os.sep, "/")
+                rel = os.path.relpath(full, base).replace(os.sep, "/")
+                if ALLOWED_EXT.search(rel) or ALLOWED_EXT.search(name):
                     files.append(rel)
                     if len(files) >= MAX_FILES:
                         truncated = True
@@ -146,10 +167,14 @@ def make_handler(store, llm_model=None):
                     if parsed.path == "/api/status":
                         return self._json(200, {
                             "ok": True,
+                            "version": "4.0.0",
                             "roots": store.roots,
                             "buckets": store.buckets,
-                            "model": llm_model
+                            "model": llm_model,
+                            "backends": detect_optional_backends(),
                         })
+                    if parsed.path == "/api/models":
+                        return self._json(200, {"ok": True, "backends": detect_optional_backends()})
                     qs = parse_qs(parsed.query)
                     loc = qs.get("location", [""])[0]
                     if parsed.path == "/api/list":
@@ -177,6 +202,21 @@ def make_handler(store, llm_model=None):
 
         def do_POST(self):
             parsed = urlparse(self.path)
+            if parsed.path in ("/api/convert", "/api/segment"):
+                try:
+                    self._check_origin()
+                    if self.headers.get("X-PP") != "1":
+                        raise AccessDenied("Missing X-PP header.")
+                    backends = detect_optional_backends()
+                    if parsed.path == "/api/convert":
+                        if not any(backends[k]["available"] for k in ("bioio", "nd2", "aicspylibczi", "readlif")):
+                            return self._json(501, {"error": "No vendor reader installed. Install bioio (pip install bioio bioio-czi bioio-nd2 bioio-lif) to stream proprietary formats."})
+                        return self._json(200, {"ok": True, "backends": backends})
+                    if not (backends["cellpose"]["available"] or backends["stardist"]["available"]):
+                        return self._json(501, {"error": "No local GPU model installed. Install cellpose or stardist (pip install cellpose stardist) for external deep segmentation."})
+                    return self._json(200, {"ok": True, "backends": backends})
+                except AccessDenied as exc:
+                    return self._json(403, {"error": str(exc)})
             if parsed.path != "/api/ask":
                 return self._json(404, {"error": "Endpoint not found"})
             try:

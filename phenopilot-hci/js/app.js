@@ -1,6 +1,7 @@
-/* PhenoPilot HCI v3.0 — Interactive Workbench Controller
- * Wires all 10 assays, multi-part headlines, z-step prompting, doubtful field review queue,
- * active human-in-the-loop correction learning, domain insights cards, and instant Stop.
+/* PhenoPilot HCI v4.0 — Interactive Workbench Controller
+ * Wires all 14 assays, closed-loop A/B self-critique, brushstroke Random Forest pixel classifier,
+ * SAM-style promptable click segmentation, sandboxed custom metric formulas, Lab Assay Skill memory,
+ * autonomous experimental design advisor, side-by-side vendor concordance, and GraphPad Prism export.
  */
 (function () {
   'use strict';
@@ -27,8 +28,12 @@
     chVis: {},
     zoom: 1,
     splitRaw: false,
-    clickMode: 'inspect', // 'inspect' | 'missed' | 'fp'
+    clickMode: 'inspect', // 'inspect' | 'missed' | 'fp' | 'paintFG' | 'paintBG' | 'prompt'
     corrections: { missed: [], falsePos: [] },
+    rfStrokes: [],
+    rfModel: null,
+    promptMask: null,
+    vendorData: null,
     sortCol: 'z',
     sortDir: -1,
     model: null
@@ -63,7 +68,7 @@
     };
     try {
       for (let i = 0; i < n; i++) {
-        const w = new Worker('js/worker.js?v=3.0');
+        const w = new Worker('js/worker.js?v=4.0');
         w.busy = false;
         w.onmessage = (ev) => {
           const { id, ok, res, error } = ev.data;
@@ -152,10 +157,15 @@
     $('qaLog').innerHTML = '';
     $('learnMsg').textContent = '';
     $('tuneScoreMsg').textContent = '';
+    $('customMsg').textContent = '';
+    $('btnApplyRF').hidden = true;
     setPhase('scout');
-    setProgress(4, 'Initializing 6-agent pipeline…');
+    setProgress(4, 'Initializing 6-agent v4.0 pipeline…');
     app.fieldCache.clear();
     app.corrections = { missed: [], falsePos: [] };
+    app.rfStrokes = [];
+    app.rfModel = null;
+    app.promptMask = null;
     updateLearnCount();
 
     const pool = createPool();
@@ -166,7 +176,7 @@
       model: useModel,
       emit: (ev, payload) => {
         if (ev === 'phase') {
-          const map = { scout: [8, 'Scout: discovering files & instrument layout…'], optics: [20, 'Optics: inspecting SNR, focus & illumination…'], plan: [32, 'Planner: calibrating blueprint & segmentation tournament…'], measure: [40, 'Vision: segmenting & measuring plate…'], critic: [92, 'Critic: running QC, confounders & review queue…'], analyst: [96, 'Analyst: synthesizing multi-part answer, 4PL & PCA…'], done: [100, 'Complete — review executive summary below.'] };
+          const map = { scout: [8, 'Scout: discovering files & OME-Zarr / TIFF layout…'], optics: [20, 'Optics: inspecting SNR, focus, chromatic shift & illumination…'], plan: [32, 'Planner: calibrating blueprint, tournament & A/B critique…'], measure: [40, 'Vision: segmenting & measuring plate…'], critic: [92, 'Critic: running QC, confounders & review queue…'], analyst: [96, 'Analyst: synthesizing multi-part answer, 4PL, PCA & advisor…'], done: [100, 'Complete — review executive summary below.'] };
           const info = map[payload];
           setPhase(payload);
           if (info) setProgress(info[0], info[1]);
@@ -199,6 +209,8 @@
         pixelSize: $('optPixel').value ? Number($('optPixel').value) : null,
         deconv: deconvStrength ? { strength: deconvStrength, spots: $('optDeconvSpots').checked } : null,
         useFlatField: $('optFlatField').checked,
+        denoise: $('optDenoise').checked,
+        unmix: $('optUnmix').checked,
         recipe: app.recipeOverride || null
       });
       app.st = st;
@@ -249,6 +261,7 @@
     renderDomainCard();
     renderQuad();
     renderFindings();
+    renderAdvisor();
     renderReviewLists();
     renderQA();
     renderDose();
@@ -264,6 +277,18 @@
     const prim = s.readouts.find((d) => d.id === s.primary);
     $('execHeadline').textContent = s.headline;
     $('execMeta').textContent = `${st.instrument} · ${st.format.name} · Mode: ${st.recipe.mode.toUpperCase()} · ${st.wells.length} wells, ${st.fields.length} fields · Primary: ${prim.label}`;
+    $('auditBadge').textContent = st.audit ? `FAIR SHA-256: ${st.audit.datasetSha256.slice(0, 12)}` : 'FAIR Audit Ready';
+
+    // Check Lab Assay Skill Memory for matching microscope/channel signature
+    const skill = PP.autonomy ? PP.autonomy.findMatchingSkill(st) : null;
+    if (skill) {
+      $('skillBanner').hidden = false;
+      $('skillBanner').textContent = `Saved Lab Skill matched: ${skill.name}`;
+      $('btnLoadSkill').hidden = false;
+    } else {
+      $('skillBanner').hidden = true;
+      $('btnLoadSkill').hidden = true;
+    }
 
     const sa = $('subAnswers');
     if (s.subAnswers && s.subAnswers.length > 1) {
@@ -279,13 +304,19 @@
     $('kpiStrip').innerHTML = `
       <div class="kpi ${Number.isFinite(zp) && zp < 0.5 ? 'warn' : ''}"><small>Assay Z&prime;</small><strong>${Number.isFinite(zp) ? zp.toFixed(2) : 'N/A'}</strong><span>${zpNote} · SSMD ${Number.isFinite(pm.ssmd) ? pm.ssmd.toFixed(1) : '—'}</span></div>
       <div class="kpi ${s.confoundedHits.length ? 'warn' : ''}"><small>Selective Active Hits</small><strong>${s.hits.length}</strong><span>${s.confoundedHits.length ? `${s.confoundedHits.length} cytotoxic confounder(s) flagged` : 'Zero cytotoxic confounders'}</span></div>
-      <div class="kpi"><small>Top Potency / Key Metric</small><strong>${bestFit ? `${fmt(bestFit.ec50, 2)} ${esc(bestFit.concUnit)}` : s.synergy ? `${s.synergy.meanBliss > 0 ? '+' : ''}${s.synergy.meanBliss}` : s.cellPainting ? `${s.cellPainting.matches.length} matched` : '—'}</strong><span>${bestFit ? `${esc(bestFit.compound)} (CI ${fmt(bestFit.ci[0], 2)}–${fmt(bestFit.ci[1], 2)})` : s.synergy ? `Bliss ${s.synergy.verdict}` : s.cellPainting ? 'Cell Painting MoA' : 'No sigmoidal 4PL fit'}</span></div>
+      <div class="kpi"><small>Top Potency / Key Metric</small><strong>${bestFit ? `${fmt(bestFit.ec50, 2)} ${esc(bestFit.concUnit)}` : s.synergy ? `${s.synergy.meanBliss > 0 ? '+' : ''}${s.synergy.meanBliss}` : s.cellPainting ? `${s.cellPainting.matches.length} matched` : fmt(pm.negMed)}</strong><span>${bestFit ? `${esc(bestFit.compound)} (CI ${fmt(bestFit.ci[0], 2)}–${fmt(bestFit.ci[1], 2)})` : s.synergy ? `Bliss ${s.synergy.verdict}` : s.cellPainting ? 'Cell Painting MoA' : `Baseline median (${esc(prim.unit)})`}</span></div>
       <div class="kpi ${st.qcStats.blurredN || st.reviewQueue.length ? 'warn' : ''}"><small>Fields Passing QC</small><strong>${st.qcStats.passedN} / ${st.fields.length}</strong><span>${st.qcStats.blurredN} blurred · ${st.reviewQueue.length} in review queue</span></div>
     `;
   }
 
+  function renderAdvisor() {
+    const recs = (app.st && app.st.summary && app.st.summary.recommendations) || [];
+    $('advisorCard').hidden = recs.length === 0;
+    $('advisorList').innerHTML = recs.map((r) => `<li><span class="badge info">${esc(r.category)}</span><div><strong>${esc(r.action)}</strong><small>${esc(r.rationale)}</small></div></li>`).join('');
+  }
+
   function renderDomainCard() {
-    const st = app.st, s = st.summary, card = $('domainCard'), body = $('domainCardBody');
+    const st = app.st, s = st.summary, R = st.recipe, card = $('domainCard'), body = $('domainCardBody');
     if (s.synergy) {
       card.hidden = false;
       $('domainCardTitle').textContent = `Drug Combination Synergy — ${s.synergy.drugA} + ${s.synergy.drugB}`;
@@ -296,6 +327,26 @@
       $('domainCardTitle').textContent = 'Cell Painting Mechanism-of-Action Matching';
       $('domainCardSub').textContent = `References: ${s.cellPainting.referenceClasses.join(', ')}`;
       body.innerHTML = `<div class="table-scroll"><table><thead><tr><th>Well</th><th>Blinded Compound</th><th>Matched MoA</th><th class="n">Cosine r</th><th class="n">Margin</th><th>Runner-up</th></tr></thead><tbody>${s.cellPainting.matches.map((m) => `<tr class="clickable" data-well="${esc(m.well)}"><td><strong>${esc(m.well)}</strong></td><td>${esc(m.compound)}</td><td><span class="badge ok">${esc(m.matchedMoa)}</span></td><td class="n">${m.similarity}</td><td class="n">${m.margin}</td><td>${esc(m.runnerUp)}</td></tr>`).join('')}</tbody></table></div>`;
+    } else if (R.neurite) {
+      card.hidden = false;
+      $('domainCardTitle').textContent = 'Neurite Outgrowth, Sholl Branching & Synapses';
+      $('domainCardSub').textContent = `Filament: ${st.label(R.neurite.filChannel)}${R.neurite.synChannel ? ` · Synapses: ${st.label(R.neurite.synChannel)}` : ''}`;
+      body.innerHTML = `<div class="table-scroll"><table><thead><tr><th>Well</th><th>Treatment</th><th class="n">Length / Neuron (µm)</th><th class="n">Sholl Peak</th><th class="n">Synapses / 100 µm</th></tr></thead><tbody>${s.evalRows.filter((g) => g.used.length).map((g) => `<tr class="clickable" data-well="${esc(g.well)}"><td><strong>${esc(g.well)}</strong></td><td>${esc(g.info.compound || g.info.role)}</td><td class="n"><strong>${fmt(g.v['neur|lengthPerNeuronUm'], 1)}</strong></td><td class="n">${fmt(g.v['neur|shollMax'], 0)}</td><td class="n">${fmt(g.v['neur|synPer100Um'], 2)}</td></tr>`).join('')}</tbody></table></div>`;
+    } else if (R.spatial) {
+      card.hidden = false;
+      $('domainCardTitle').textContent = 'Multiplexed Spatial Tissue Microenvironment';
+      $('domainCardSub').textContent = 'Ripley L(r)−r clustering & CD8 Immune→Tumor infiltration';
+      body.innerHTML = `<div class="table-scroll"><table><thead><tr><th>Well</th><th>Arm</th><th class="n">Immune→Tumor (px)</th><th class="n">Ripley L(r)−r</th><th>Pattern</th></tr></thead><tbody>${s.evalRows.filter((g) => g.used.length).map((g) => { const sp = st.results.get(g.used[0].key).spatial || {}; return `<tr class="clickable" data-well="${esc(g.well)}"><td><strong>${esc(g.well)}</strong></td><td>${esc(g.info.compound || g.info.role)}</td><td class="n"><strong>${fmt(g.v['spat|immuneToTumorDistPx'], 1)}</strong></td><td class="n">${fmt(g.v['spat|ripleyLMinusR'], 1)}</td><td><span class="badge neutral">${esc(sp.spatialPattern || '—')}</span></td></tr>`; }).join('')}</tbody></table></div>`;
+    } else if (R.superres) {
+      card.hidden = false;
+      $('domainCardTitle').textContent = 'Super-Resolution FRC Resolution QC & DBSCAN Nanoclusters';
+      $('domainCardSub').textContent = `1/7 FRC threshold · Pixel size ${(R.pixelSize * 1000).toFixed(0)} nm`;
+      body.innerHTML = `<div class="table-scroll"><table><thead><tr><th>Well</th><th>Condition</th><th class="n">FRC Resolution (nm)</th><th class="n">DBSCAN Clusters</th><th class="n">Clustered %</th></tr></thead><tbody>${s.evalRows.filter((g) => g.used.length).map((g) => { const sr = st.results.get(g.used[0].key).superres || {}; return `<tr class="clickable" data-well="${esc(g.well)}"><td><strong>${esc(g.well)}</strong></td><td>${esc(g.info.compound || g.info.role)}</td><td class="n"><strong>${fmt(g.v['sr|resolutionNm'], 0)} nm</strong></td><td class="n">${fmt(g.v['sr|clusterCount'], 0)}</td><td class="n">${sr.clusteredPct ?? '—'}%</td></tr>`; }).join('')}</tbody></table></div>`;
+    } else if (s.functional && s.functional.length) {
+      card.hidden = false;
+      $('domainCardTitle').textContent = 'Functional Microscopy Kinetics (FRAP & Ca²⁺ Oscillations)';
+      $('domainCardSub').textContent = `Tracked across ${st.times.length} frames`;
+      body.innerHTML = `<div class="table-scroll"><table><thead><tr><th>Well</th><th>Condition</th><th class="n">FRAP Mobile Frac</th><th class="n">FRAP t½</th><th class="n">Ca²⁺ Spikes</th><th class="n">Spike Freq</th></tr></thead><tbody>${s.functional.map((fn) => `<tr class="clickable" data-well="${esc(fn.well)}"><td><strong>${esc(fn.well)}</strong></td><td>${esc(fn.info.compound || fn.info.role || '')}</td><td class="n">${fn.frap && fn.frap.ok ? (fn.frap.mobileFraction * 100).toFixed(0) + '%' : '—'}</td><td class="n">${fn.frap && fn.frap.ok ? fn.frap.tHalf : '—'}</td><td class="n"><strong>${fn.spikes.spikeCount}</strong></td><td class="n">${fn.spikes.frequency}</td></tr>`).join('')}</tbody></table></div>`;
     } else if (s.cellCycle) {
       card.hidden = false;
       $('domainCardTitle').textContent = '4-Phase Cell Cycle & Single-Cell Responders';
@@ -308,9 +359,9 @@
       body.innerHTML = `<div class="table-scroll"><table><thead><tr><th>Treatment Arm</th><th>Fit</th><th class="n">t½ (frames)</th><th class="n">Plateau</th><th class="n">R²</th></tr></thead><tbody>${s.uptakeKinetics.map((k) => `<tr><td><strong>${esc(k.arm)}</strong></td><td><span class="badge ${k.ok ? 'ok' : 'neutral'}">${k.ok ? 'Fitted' : esc(k.reason)}</span></td><td class="n">${k.ok ? k.tHalf : '—'}</td><td class="n">${k.ok ? (k.plateau * 100).toFixed(0) + '%' : '—'}</td><td class="n">${Number.isFinite(k.r2) ? k.r2 : '—'}</td></tr>`).join('')}</tbody></table></div>`;
     } else if (s.fate && s.fate.length) {
       card.hidden = false;
-      $('domainCardTitle').textContent = 'Live-Cell Time-Lapse Fate Tracking';
-      $('domainCardSub').textContent = 'Divisions & deaths (floor estimates across frames)';
-      body.innerHTML = `<div class="table-scroll"><table><thead><tr><th>Well</th><th>Compound</th><th class="n">Start→End</th><th class="n">Divided %</th><th class="n">Died %</th><th class="n">Div/Frame</th><th class="n">Death/Frame</th></tr></thead><tbody>${s.fate.map((f) => `<tr class="clickable" data-well="${esc(f.well)}"><td><strong>${esc(f.well)}</strong></td><td>${esc(f.info.compound || f.info.role || '')}</td><td class="n">${f.initialCells}→${f.finalCells}</td><td class="n">${f.divisionPct}%</td><td class="n">${f.deathPct}%</td><td class="n">${f.divPerFramePct}%</td><td class="n">${f.deathPerFramePct}%</td></tr>`).join('')}</tbody></table></div>`;
+      $('domainCardTitle').textContent = '4D Live-Cell Lineage, Divisions & Migration Tracking';
+      $('domainCardSub').textContent = 'LAP linking with 1-frame gap closing, lineage trees, speed & persistence';
+      body.innerHTML = `<div class="table-scroll"><table><thead><tr><th>Well</th><th>Compound</th><th class="n">Start→End</th><th class="n">Divided %</th><th class="n">Died %</th><th class="n">Speed (µm/fr)</th><th class="n">Persistence</th></tr></thead><tbody>${s.fate.map((f) => `<tr class="clickable" data-well="${esc(f.well)}"><td><strong>${esc(f.well)}</strong></td><td>${esc(f.info.compound || f.info.role || '')}</td><td class="n">${f.initialCells}→${f.finalCells}</td><td class="n">${f.divisionPct}%</td><td class="n">${f.deathPct}%</td><td class="n">${f.meanSpeedUmPerFrame ?? '—'}</td><td class="n">${f.meanPersistence ?? '—'}</td></tr>`).join('')}</tbody></table></div>`;
     } else if (s.organoidGrowth && s.organoidGrowth.length) {
       card.hidden = false;
       $('domainCardTitle').textContent = 'Brightfield Organoid Longitudinal Growth';
@@ -469,12 +520,17 @@
     const st = app.st, qs = st.qcStats, edge = st.summary.edgeTest;
     $('tourChart').innerHTML = PP.charts.tournamentSVG(st.tournament);
     $('qcSummaryBox').innerHTML = `<div class="kv-grid" style="grid-template-columns:1fr;gap:6px">
-      <div><span>Analysis Mode</span><strong>${st.recipe.mode.toUpperCase()}${st.recipe.mode === '3d' ? ` (z-step ${st.recipe.zStep} µm)` : ''}</strong></div>
+      <div><span>Analysis Mode</span><strong>${st.recipe.mode.toUpperCase()}${st.recipe.mode === '3d' ? ` (z-step ${st.recipe.zStep} µm)` : ''}${st.recipe.rfModel ? ' · Custom RF Classifier' : ''}</strong></div>
       <div><span>Focus QC Median / Excluded</span><strong>${qs.medFocus.toFixed(3)} (${qs.blurredN} blurred, ${qs.damagedN} damaged)</strong></div>
       <div><span>Adaptive Self-Healing Rescues</span><strong>${qs.rescuedN}</strong></div>
-      <div><span>Illumination Vignetting / Flat-Field</span><strong>${st.vignettingDetected ? 'Vignetting detected' : 'Uniform'} · ${st.recipe.useFlatField ? 'Corrected' : 'Raw intensities'}</strong></div>
+      <div><span>Optics Processing</span><strong>${st.vignettingDetected ? 'Vignetting' : 'Uniform'} · ${st.recipe.useFlatField ? 'Flat-Field' : 'Raw'}${st.recipe.denoise ? ' · Denoised' : ''}${st.recipe.unmixMatrix ? ' · Unmixed' : ''}</strong></div>
       <div><span>Positional Edge Effect Test</span><strong>${edge.tested ? (edge.flagged ? `FLAGGED (p=${edge.pValue})` : `Clean (p=${edge.pValue})`) : 'Too few wells'}</strong></div>
     </div>`;
+    const ab = st.critiqueAB || [];
+    $('critiqueABBox').innerHTML = ab.length
+      ? `<div style="font-weight:800;font-size:12.5px;margin-bottom:6px">Closed-Loop Self-Critique A/B Log</div>` +
+        ab.map((c) => `<div class="ab-item"><strong>${c.adopted ? 'ADOPTED' : 'DIAGNOSED'}:</strong> ${esc(c.diagnosis)}<br>${esc(c.hypothesis)} (${c.beforeScore} → ${c.afterScore})</div>`).join('')
+      : '';
   }
 
   function switchTab(name) {
@@ -502,10 +558,15 @@
     $('modeInspect').classList.toggle('active-tool', mode === 'inspect');
     $('modeMissed').classList.toggle('active-tool', mode === 'missed');
     $('modeFP').classList.toggle('active-tool', mode === 'fp');
+    $('modePaintFG').classList.toggle('active-tool', mode === 'paintFG');
+    $('modePaintBG').classList.toggle('active-tool', mode === 'paintBG');
+    $('modePrompt').classList.toggle('active-tool', mode === 'prompt');
   }
 
   function updateLearnCount() {
-    $('learnCount').textContent = `${app.corrections.missed.length} missed (+), ${app.corrections.falsePos.length} false positives (−)`;
+    const fgN = app.rfStrokes.filter((s) => s.cls === 1).length;
+    const bgN = app.rfStrokes.filter((s) => s.cls === 0).length;
+    $('learnCount').textContent = `${app.corrections.missed.length} missed (+), ${app.corrections.falsePos.length} FP (−) · ${fgN} FG / ${bgN} BG strokes`;
   }
 
   async function ensureFieldLoaded(f, recipeOverride) {
@@ -606,7 +667,10 @@
           px[p * 4 + 1] = Math.min(255, px[p * 4 + 1] * 0.4 + 171 * (1 - val) * 0.5);
           px[p * 4 + 2] = Math.min(255, px[p * 4 + 2] * 0.4 + 130 * val * 0.6);
         }
-        if (showNuc && nid && (res.labels[p - 1] !== nid || res.labels[p + 1] !== nid || res.labels[p - w] !== nid || res.labels[p + w] !== nid)) {
+        if (app.promptMask && app.promptMask.length === w * h && app.promptMask[p] &&
+          (!app.promptMask[p - 1] || !app.promptMask[p + 1] || !app.promptMask[p - w] || !app.promptMask[p + w])) {
+          px[p * 4] = 0; px[p * 4 + 1] = 255; px[p * 4 + 2] = 255;
+        } else if (showNuc && nid && (res.labels[p - 1] !== nid || res.labels[p + 1] !== nid || res.labels[p - w] !== nid || res.labels[p + w] !== nid)) {
           px[p * 4] = 255; px[p * 4 + 1] = 255; px[p * 4 + 2] = 255;
         } else if (showBody && cid && (res.cellLabels[p - 1] !== cid || res.cellLabels[p + 1] !== cid || res.cellLabels[p - w] !== cid || res.cellLabels[p + w] !== cid)) {
           px[p * 4] = 239; px[p * 4 + 1] = 171; px[p * 4 + 2] = 0;
@@ -632,6 +696,11 @@
     for (const pt of app.corrections.falsePos) {
       ctx.strokeStyle = '#ff4d6d'; ctx.lineWidth = 1.6;
       ctx.beginPath(); ctx.moveTo(pt.x - 4, pt.y - 4); ctx.lineTo(pt.x + 4, pt.y + 4); ctx.moveTo(pt.x + 4, pt.y - 4); ctx.lineTo(pt.x - 4, pt.y + 4); ctx.stroke();
+    }
+    // Draw Random Forest brushstrokes (Emerald = Foreground, Magenta = Background)
+    for (const stPt of app.rfStrokes) {
+      ctx.fillStyle = stPt.cls === 1 ? 'rgba(60,235,120,0.75)' : 'rgba(240,100,210,0.75)';
+      ctx.beginPath(); ctx.arc(stPt.x, stPt.y, 3.2, 0, Math.PI * 2); ctx.fill();
     }
     if (splitX >= 0) {
       ctx.strokeStyle = '#efab00'; ctx.lineWidth = 1.5;
@@ -676,6 +745,20 @@
       drawComposite($('viewerCanvas').getContext('2d'), entry);
       return;
     }
+    if (app.clickMode === 'paintFG' || app.clickMode === 'paintBG') {
+      app.rfStrokes.push({ x, y, cls: app.clickMode === 'paintFG' ? 1 : 0, radius: 3 });
+      updateLearnCount();
+      drawComposite($('viewerCanvas').getContext('2d'), entry);
+      return;
+    }
+    if (app.clickMode === 'prompt' && PP.classifier) {
+      const segIm = entry.images[app.st.recipe.segChannel];
+      const pr = PP.classifier.segmentFromPrompts(segIm, w, h, [{ x, y, pos: true }]);
+      app.promptMask = pr.mask;
+      $('learnMsg').textContent = `Promptable Geodesic Mask: segmented object at (${x}, ${y}) — area ${pr.area} px² (outlined in cyan).`;
+      drawComposite($('viewerCanvas').getContext('2d'), entry);
+      return;
+    }
     const id = res.labels[y * w + x];
     if (!id) { $('cellPickLabel').textContent = 'Background pixel — click inside a segmented object'; return; }
     const k = id - 1;
@@ -712,6 +795,7 @@
     else if (kind === 'cells') download('phenopilot-cells.csv', PP.report.cellsBlob(st), 'text/csv;charset=utf-8');
     else if (kind === 'recipe') download('phenopilot-recipe.json', PP.report.recipeJSON(st), 'application/json');
     else if (kind === 'xlsx') download('phenopilot-results.xlsx', PP.report.workbookXLSX(st), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    else if (kind === 'prism' && PP.concordance) download('phenopilot-prism.pzfx', PP.concordance.buildPrismPZFX(st), 'application/xml;charset=utf-8');
     else if (kind === 'report') {
       const svgs = [
         { title: 'Plate Heatmap', html: PP.charts.plateSVG(st, st.summary.primary) },
@@ -726,7 +810,8 @@
   function init() {
     PP.sources.detectCompanion().then(async (comp) => {
       if (comp && comp.ok) {
-        $('whereText').textContent = `Bridge Connected (${comp.roots.length} root, ${comp.buckets.length} S3)`;
+        const availBackends = comp.backends ? Object.entries(comp.backends).filter(([, v]) => v.available).map(([k]) => k) : [];
+        $('whereText').textContent = `Bridge Connected (${comp.roots.length} root, ${comp.buckets.length} S3${availBackends.length ? ' · ' + availBackends.join('/') : ''})`;
         const m = await PP.model.connect();
         if (m) { app.model = m; $('llmRow').hidden = false; $('llmName').textContent = m.name; }
       }
@@ -773,6 +858,7 @@
 
     $('demoSelect').onchange = (e) => { const v = e.target.value; e.target.value = ''; if (v) runDemo(v); };
     $('btnWelcomeDemo').onclick = () => runDemo('ddr');
+    $('btnWelcomeSpatial').onclick = () => runDemo('spatial');
     $('btnWelcomeMembrane').onclick = () => runDemo('membrane');
     $('btnStop').onclick = () => { if (app.orch) app.orch.stop(); };
 
@@ -797,6 +883,96 @@
     $('plateReadout').onchange = renderPlate;
     $('wellFilter').oninput = renderTable;
 
+    // Lab Assay Skill Memory (Save / Apply across plates)
+    $('btnSaveSkill').onclick = () => {
+      if (!app.st || !PP.autonomy) return;
+      const sk = PP.autonomy.saveSkill(app.st, null, { rfModel: app.rfModel || app.st.recipe.rfModel });
+      $('skillBanner').hidden = false;
+      $('skillBanner').textContent = `Saved Lab Skill: ${sk.name}`;
+      $('btnLoadSkill').hidden = false;
+      app.orch.log('Human', `Saved persistent Lab Assay Skill "${sk.name}" (${sk.signature}).`);
+    };
+    $('btnLoadSkill').onclick = async () => {
+      if (!app.st || !PP.autonomy) return;
+      const sk = PP.autonomy.findMatchingSkill(app.st);
+      if (!sk || !sk.recipe) return;
+      const rec = JSON.parse(JSON.stringify(sk.recipe));
+      rec.locked = true;
+      if (sk.rfModel) rec.rfModel = sk.rfModel;
+      app.st.recipe = rec;
+      app.fieldCache.clear();
+      setProgress(15, `Applying saved Lab Skill "${sk.name}" across plate…`);
+      for (let i = 0; i < app.st.fields.length; i++) {
+        const f = app.st.fields[i];
+        const r = await PP.measure.handle({ type: 'measure', field: f, recipe: rec, flatFields: rec.useFlatField ? app.st.flatFields : null });
+        app.st.results.set(f.key, r);
+      }
+      app.orch.conclude(app.st);
+      renderAll();
+      setProgress(100, `Applied saved Lab Skill "${sk.name}" to entire plate.`);
+    };
+
+    // Custom Metric Formula Studio (zero-eval AST)
+    document.querySelectorAll('[data-cmexpr]').forEach((btn) => {
+      btn.onclick = () => {
+        $('customName').value = btn.dataset.cmname;
+        $('customExpr').value = btn.dataset.cmexpr;
+        $('customMetricForm').dispatchEvent(new Event('submit'));
+      };
+    });
+    $('customMetricForm').onsubmit = (e) => {
+      e.preventDefault();
+      if (!app.st || !PP.autonomy) return;
+      const name = $('customName').value.trim(), expr = $('customExpr').value.trim();
+      if (!name || !expr) { $('customMsg').textContent = 'Enter both a readout name and formula.'; return; }
+      try {
+        const res = PP.autonomy.runCustomMetric(app.st, name, expr);
+        app.st.customMetrics = app.st.customMetrics || [];
+        app.st.customMetrics.push(res);
+        renderPlateSelect();
+        $('plateReadout').value = res.id;
+        renderPlate();
+        const zm = app.st.summary.zMetrics[res.id];
+        $('customMsg').textContent = `Added live readout "${res.label}" (${res.unit}) — baseline median ${fmt(zm.negMed)}, Z′ = ${Number.isFinite(zm.zPrime) ? zm.zPrime.toFixed(2) : 'N/A'}. Selected on Plate Heatmap.`;
+        app.orch.log('Human', `Computed custom single-cell readout "${res.label}" = ${expr}.`);
+      } catch (err) {
+        $('customMsg').textContent = `Formula error: ${err.message}`;
+      }
+    };
+
+    // Side-by-Side Vendor Concordance (Harmony / MetaXpress / CellProfiler)
+    $('vendorCsvFile').onchange = async (e) => {
+      const f = e.target.files[0]; if (!f || !PP.concordance) return;
+      try {
+        const parsed = PP.concordance.parseVendorCSV(await f.text());
+        app.vendorData = parsed;
+        $('vendorColSelect').innerHTML = parsed.numericCols.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+        $('vendorColSelect').hidden = false;
+        $('btnRunConcordance').hidden = false;
+        $('concordanceOut').innerHTML = `<small>Loaded ${parsed.rows.length} vendor wells with ${parsed.numericCols.length} numeric column(s). Choose a column and click Compare.</small>`;
+      } catch (err) {
+        $('concordanceOut').innerHTML = `<small style="color:var(--mul)">${esc(err.message)}</small>`;
+      }
+    };
+    $('btnRunConcordance').onclick = () => {
+      if (!app.st || !app.vendorData || !PP.concordance) return;
+      try {
+        const vCol = $('vendorColSelect').value;
+        const ro = $('plateReadout').value || app.st.summary.primary;
+        const conc = PP.concordance.computeConcordance(app.st, ro, app.vendorData.rows, vCol);
+        $('concordanceOut').innerHTML = `
+          <div class="kpi-strip" style="margin:0 0 12px">
+            <div class="kpi"><small>Lin's CCC</small><strong>${conc.linsCCC}</strong><span>n = ${conc.n} matched wells</span></div>
+            <div class="kpi"><small>Pearson r / R²</small><strong>${conc.pearsonR}</strong><span>R² = ${conc.r2} · Spearman ρ = ${conc.spearmanRho}</span></div>
+            <div class="kpi"><small>OLS Slope / RMSE</small><strong>${conc.slope}</strong><span>Intercept ${conc.intercept} · RMSE ${conc.rmse}</span></div>
+            <div class="kpi"><small>Bland–Altman Bias</small><strong>${conc.bias}</strong><span>95% LoA [${conc.loaLow}, ${conc.loaHigh}]</span></div>
+          </div>
+          ${PP.concordance.concordanceSVG(conc)}`;
+      } catch (err) {
+        $('concordanceOut').innerHTML = `<small style="color:var(--mul)">${esc(err.message)}</small>`;
+      }
+    };
+
     $('qaForm').onsubmit = async (e) => {
       e.preventDefault(); if (!app.st) return;
       const q = $('qaInput').value.trim(); if (!q) return;
@@ -810,8 +986,8 @@
       $('qaLog').scrollTop = $('qaLog').scrollHeight;
     };
 
-    $('btnPrevField').onclick = () => { if (!app.st) return; app.fieldIdx = (app.fieldIdx - 1 + app.st.fields.length) % app.st.fields.length; app.corrections = { missed: [], falsePos: [] }; updateLearnCount(); renderViewer(); renderPlate(); };
-    $('btnNextField').onclick = () => { if (!app.st) return; app.fieldIdx = (app.fieldIdx + 1) % app.st.fields.length; app.corrections = { missed: [], falsePos: [] }; updateLearnCount(); renderViewer(); renderPlate(); };
+    $('btnPrevField').onclick = () => { if (!app.st) return; app.fieldIdx = (app.fieldIdx - 1 + app.st.fields.length) % app.st.fields.length; app.corrections = { missed: [], falsePos: [] }; app.rfStrokes = []; app.promptMask = null; updateLearnCount(); renderViewer(); renderPlate(); };
+    $('btnNextField').onclick = () => { if (!app.st) return; app.fieldIdx = (app.fieldIdx + 1) % app.st.fields.length; app.corrections = { missed: [], falsePos: [] }; app.rfStrokes = []; app.promptMask = null; updateLearnCount(); renderViewer(); renderPlate(); };
     $('btnZoom').onclick = () => { app.zoom = app.zoom === 1 ? 2 : 1; $('btnZoom').textContent = app.zoom === 1 ? 'Zoom 2×' : 'Zoom 1×'; renderViewer(); };
     $('btnSplit').onclick = () => { app.splitRaw = !app.splitRaw; $('btnSplit').textContent = app.splitRaw ? 'Full Overlay' : 'Compare Raw'; if (app.currentEntry) drawComposite($('viewerCanvas').getContext('2d'), app.currentEntry); };
     ['ovNuclei', 'ovBodies', 'ovSpots', 'ovHeat'].forEach((id) => { $(id).onchange = () => { if (app.currentEntry) drawComposite($('viewerCanvas').getContext('2d'), app.currentEntry); }; });
@@ -823,15 +999,19 @@
     $('btnExField').onclick = () => { if (!app.st) return; const f = app.st.fields[app.fieldIdx]; app.st.excluded[f.key] = !app.st.excluded[f.key]; app.st.verdicts[f.key] = app.st.excluded[f.key] ? 'excluded' : 'pending'; app.orch.conclude(app.st); renderAll(); };
     $('btnExWell').onclick = () => { if (!app.st) return; const w = app.st.fields[app.fieldIdx].well; app.st.excluded[w] = !app.st.excluded[w]; app.orch.conclude(app.st); renderAll(); };
 
-    // Active Learning controls
+    // Interactive AI Studio controls (Active Learning, Brushstroke RF, Prompt Click)
     $('modeInspect').onclick = () => setClickMode('inspect');
     $('modeMissed').onclick = () => setClickMode('missed');
     $('modeFP').onclick = () => setClickMode('fp');
-    $('btnClearCorr').onclick = () => { app.corrections = { missed: [], falsePos: [] }; updateLearnCount(); $('learnMsg').textContent = ''; if (app.currentEntry) drawComposite($('viewerCanvas').getContext('2d'), app.currentEntry); };
+    $('modePaintFG').onclick = () => setClickMode('paintFG');
+    $('modePaintBG').onclick = () => setClickMode('paintBG');
+    $('modePrompt').onclick = () => setClickMode('prompt');
+    $('btnClearCorr').onclick = () => { app.corrections = { missed: [], falsePos: [] }; app.rfStrokes = []; app.promptMask = null; updateLearnCount(); $('learnMsg').textContent = ''; if (app.currentEntry) drawComposite($('viewerCanvas').getContext('2d'), app.currentEntry); };
+
     $('btnLearn').onclick = async () => {
       if (!app.st || !app.currentEntry) return;
       if (!app.corrections.missed.length && !app.corrections.falsePos.length) {
-        $('learnMsg').textContent = 'Click "+ Mark Missed Cell" or "− Mark False Positive" and click on the image first.';
+        $('learnMsg').textContent = 'Click "+ Missed Cell" or "− False Positive" and click on the image first.';
         return;
       }
       const entry = app.currentEntry;
@@ -852,12 +1032,58 @@
       app.orch.log('Human-Learn', msg);
     };
 
+    $('btnTrainRF').onclick = async () => {
+      if (!app.st || !app.currentEntry || !PP.classifier) return;
+      const fgN = app.rfStrokes.filter((s) => s.cls === 1).length;
+      const bgN = app.rfStrokes.filter((s) => s.cls === 0).length;
+      if (!fgN || !bgN) {
+        $('learnMsg').textContent = 'Paint at least 1 Foreground ("Paint FG (RF)") and 1 Background ("Paint BG (RF)") stroke on the image first.';
+        return;
+      }
+      try {
+        const entry = app.currentEntry;
+        const segIm = entry.images[app.st.recipe.segChannel];
+        const bank = PP.classifier.extractFeatureBank(segIm, entry.width, entry.height);
+        const rf = PP.classifier.trainRandomForest(bank, app.rfStrokes, { nTrees: 12, maxDepth: 5 });
+        app.rfModel = rf;
+        const rec = JSON.parse(JSON.stringify(app.st.recipe));
+        rec.rfModel = rf; rec.locked = true;
+        const updated = await ensureFieldLoaded(app.st.fields[app.fieldIdx], rec);
+        drawComposite($('viewerCanvas').getContext('2d'), updated);
+        $('btnApplyRF').hidden = false;
+        const msg = `Trained 10-feature Random Forest (${rf.nTrees} trees, OOB accuracy ${(rf.oobAccuracy * 100).toFixed(1)}%, ${rf.sampleCount} pixels) → preview detected ${updated.res.n} objects. Click "Apply RF to Plate" to propagate.`;
+        $('learnMsg').textContent = msg;
+        app.orch.log('Human-RF', msg);
+      } catch (err) {
+        $('learnMsg').textContent = `RF training error: ${err.message}`;
+      }
+    };
+
+    $('btnApplyRF').onclick = async () => {
+      if (!app.st || !app.rfModel) return;
+      const rec = JSON.parse(JSON.stringify(app.st.recipe));
+      rec.rfModel = app.rfModel; rec.locked = true;
+      app.st.recipe = rec;
+      app.fieldCache.clear();
+      setProgress(10, 'Applying trained Random Forest pixel classifier to whole plate…');
+      for (let i = 0; i < app.st.fields.length; i++) {
+        const f = app.st.fields[i];
+        const r = await PP.measure.handle({ type: 'measure', field: f, recipe: rec, flatFields: rec.useFlatField ? app.st.flatFields : null });
+        app.st.results.set(f.key, r);
+        setProgress(10 + ((i + 1) / app.st.fields.length) * 85, `RF classifying ${i + 1}/${app.st.fields.length}…`);
+      }
+      app.orch.conclude(app.st);
+      renderAll();
+      setProgress(100, 'Random Forest pixel classifier applied across entire plate.');
+    };
+
     $('tuneDiam').oninput = () => { $('tuneDiamVal').textContent = $('tuneDiam').value; };
     $('tuneScale').oninput = () => { $('tuneScaleVal').textContent = Number($('tuneScale').value).toFixed(2); };
     $('tuneSplit').oninput = () => { $('tuneSplitVal').textContent = Number($('tuneSplit').value).toFixed(2); };
     const getTunedRecipe = () => {
       const rec = JSON.parse(JSON.stringify(app.st.recipe));
       rec.seg = { method: $('tuneMethod').value, diam: Number($('tuneDiam').value), scale: Number($('tuneScale').value), split: Number($('tuneSplit').value) };
+      rec.rfModel = null;
       rec.locked = true;
       return rec;
     };

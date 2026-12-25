@@ -1,5 +1,5 @@
-/* PhenoPilot HCI — Classic Web Worker for parallel plate processing */
-importScripts('tiff.js', 'imgio.js', 'vision.js', 'stats.js', 'membrane.js', 'advanced.js', 'measure.js');
+/* PhenoPilot HCI v4.0 — Classic Web Worker for parallel plate processing */
+importScripts('tiff.js', 'imgio.js', 'zarr.js', 'vision.js', 'stats.js', 'optics.js', 'membrane.js', 'classifier.js', 'advanced.js', 'spatial3d.js', 'measure.js');
 self.onmessage = async (ev) => {
   const { id, job } = ev.data;
   try {

@@ -217,9 +217,12 @@
       ['Selective Active Hits', s.hits.length],
       ['Cytotoxic Confounders', s.confoundedHits.length],
       ['Fields Passing Focus QC', `${st.qcStats.passedN} / ${st.fields.length}`],
+      ['Dataset SHA-256', st.audit ? st.audit.datasetSha256 : ''],
+      ['Recipe SHA-256', st.audit ? st.audit.recipeSha256 : ''],
       [],
       ['Key Findings', 'Evidence'],
-      ...s.findings.map((f) => [f.text, f.evidence])
+      ...s.findings.map((f) => [f.text, f.evidence]),
+      ...((s.recommendations && s.recommendations.length) ? [[], ['Next Experiment Advisor', 'Rationale'], ...s.recommendations.map((r) => [`[${r.category}] ${r.action}`, r.rationale])] : [])
     ];
     const wellRows = [
       ['Plate', 'Well', 'Role', 'Hit Class', 'Compound', 'Conc', 'Unit', 'Edge', 'Cells', ...D.map((d) => d.label), ...D.map((d) => `z: ${d.label}`), ...D.map((d) => `FDR q: ${d.label}`)],
@@ -273,6 +276,7 @@
       version: st.version,
       started: st.started,
       finished: st.finished,
+      audit: st.audit || null,
       planner: st.planner,
       question: st.input.goal,
       location: st.input.location,
@@ -282,6 +286,8 @@
       zStep: st.zStep,
       channels: st.channels.map((c) => ({ id: c, name: st.label(c) })),
       recipe: st.recipe,
+      critiqueAB: st.critiqueAB || [],
+      customMetrics: st.customMetrics || [],
       plateMap: st.plateMap,
       concUnit: st.concUnit,
       verdicts: st.verdicts || {},
@@ -291,8 +297,10 @@
       headline: s.headline,
       subAnswers: s.subAnswers || [],
       findings: s.findings,
+      recommendations: s.recommendations || [],
       synergy: s.synergy || null,
       cellPainting: s.cellPainting || null,
+      functional: s.functional || [],
       doseResponse: s.fits.map((f) => ({
         compound: f.compound, ok: f.ok, reason: f.reason,
         ec50: f.ok ? f.ec50 : undefined, ci95: f.ok ? f.ci : undefined, r2: f.r2, hill: f.hill
@@ -330,7 +338,7 @@ th{background:#fbf4f8;font-weight:700}.n{text-align:right;font-variant-numeric:t
 <div class="hero">
   <h1>${esc(s.headline || (s.findings[0] ? s.findings[0].text : 'PhenoPilot HCI Report'))}</h1>
   <div class="sub"><strong>Question:</strong> ${esc(st.input.goal || 'Multi-parametric profiling')}<br>
-  ${esc(st.instrument)} (${esc(st.format.name)}) &middot; ${st.wells.length} wells &middot; ${st.fields.length} fields &middot; ${esc(st.finished || '')} &middot; PhenoPilot HCI v${esc(st.version)} &middot; Research Use Only</div>
+  ${esc(st.instrument)} (${esc(st.format.name)}) &middot; ${st.wells.length} wells &middot; ${st.fields.length} fields &middot; ${esc(st.finished || '')} &middot; PhenoPilot HCI v${esc(st.version)}${st.audit ? ` &middot; SHA-256: ${esc(st.audit.datasetSha256.slice(0, 12))}` : ''} &middot; Research Use Only</div>
 </div>
 <div class="body">
 <div class="kpis">
@@ -342,6 +350,8 @@ th{background:#fbf4f8;font-weight:700}.n{text-align:right;font-variant-numeric:t
 ${(s.subAnswers && s.subAnswers.length > 1) ? `<h2>Multi-Part Question Breakdown</h2><div class="sub-ans">${s.subAnswers.map((a) => `<div><strong>${esc(a.topic)}:</strong> ${esc(a.text)}</div>`).join('')}</div>` : ''}
 ${st.narrative ? `<h2>Interpretation (${esc(st.planner)})</h2><p>${esc(st.narrative)}</p>` : ''}
 <h2>Critic &amp; Analyst Findings</h2><ul>${s.findings.map((f) => `<li><span class="${f.tone === 'warn' ? 'warn' : f.tone === 'ok' ? 'ok' : ''}">${esc(f.text)}</span> ${esc(f.evidence)}</li>`).join('')}</ul>
+${(s.recommendations && s.recommendations.length) ? `<h2>Autonomous Experimental Design Advisor</h2><div class="sub-ans">${s.recommendations.map((r) => `<div><strong>${esc(r.category)}:</strong> ${esc(r.action)}<br><small>${esc(r.rationale)}</small></div>`).join('')}</div>` : ''}
+${(st.critiqueAB && st.critiqueAB.length) ? `<h2>Closed-Loop Self-Critique A/B Log</h2><ul>${st.critiqueAB.map((c) => `<li><strong>${c.adopted ? 'ADOPTED' : 'LOGGED'}:</strong> ${esc(c.diagnosis)} &mdash; ${esc(c.hypothesis)} (${c.beforeScore} &rarr; ${c.afterScore})</li>`).join('')}</ul>` : ''}
 ${svgs.map((f) => `<div class="fig"><h2 style="margin:0 0 8px;border:0;padding:0">${esc(f.title)}</h2>${f.html}</div>`).join('')}
 <h2>Top Ranked Wells — ${esc(prim.label)}</h2>
 <table><tr><th>Well</th><th>Compound</th><th>Dose</th><th>Class</th><th class="n">Value</th><th class="n">Robust z</th><th class="n">FDR q</th><th class="n">Cells</th></tr>

@@ -1,6 +1,7 @@
-/* PhenoPilot HCI v3.0 — 10-Assay Realistic 16-bit TIFF Synthetic Benchmark Suite
+/* PhenoPilot HCI v4.0 — 14-Assay Realistic 16-bit TIFF Synthetic Benchmark Suite
  * Zero downloads; every demo synthesizes realistic 16-bit TIFF images on the fly:
- *   ddr, membrane, spheroid, organoid, cellcycle, synergy, mito, painting, adc, fate
+ *   ddr, membrane, spheroid, organoid, cellcycle, synergy, mito, painting, adc, fate,
+ *   neurite, spatial, superres, functional
  */
 (function (root) {
   'use strict';
@@ -94,7 +95,11 @@
     { id: 'mito', name: 'Mitochondrial network & mitophagy (12w, 2D)' },
     { id: 'painting', name: 'Cell Painting mechanism matching (12w, 2D)' },
     { id: 'adc', name: 'ADC uptake kinetics & lysosomes (12w × 4T)' },
-    { id: 'fate', name: 'Live-cell divisions & deaths (9w × 5T)' }
+    { id: 'fate', name: '4D live-cell lineage, divisions & deaths (9w × 5T)' },
+    { id: 'neurite', name: 'Neurite outgrowth, Sholl & synapses (8w, 2D)' },
+    { id: 'spatial', name: 'Multiplexed tissue spatial biology (8w, 2D)' },
+    { id: 'superres', name: 'Super-res FRC resolution & DBSCAN (6w, 2D)' },
+    { id: 'functional', name: 'Functional FRAP & Ca²⁺ oscillations (6w × 10T)' }
   ];
 
   async function dataset(id = 'ddr', onProgress) {
@@ -436,6 +441,169 @@
       return { id, title: 'ADC Uptake Kinetics & Lysosomes (12w × 4T)', entries, truth, plateMap, concUnit: 'nM', channelNames: { ch1: 'Hoechst 33342', ch2: 'ADC-AF488', ch3: 'LAMP1-AF647' }, goal: 'Quantify ADC internalization uptake half-time AND lysosomal colocalization over time.' };
     }
 
+    // 11. NEURITE OUTGROWTH, SHOLL BRANCHING & SYNAPTIC PUNCTA (8w)
+    if (id === 'neurite') {
+      const arms = [
+        { well: 'A01', role: 'neg', compound: 'Vehicle', conc: null, branches: 3, steps: 22, syn: 4 },
+        { well: 'A02', role: 'neg', compound: 'Vehicle', conc: null, branches: 3, steps: 20, syn: 4 },
+        { well: 'A03', role: 'neg', compound: 'Vehicle', conc: null, branches: 3, steps: 21, syn: 3 },
+        { well: 'A04', role: 'sample', compound: 'Rotenone (Neurotox)', conc: 1, branches: 1, steps: 8, syn: 1 },
+        { well: 'B01', role: 'sample', compound: 'Rotenone (Neurotox)', conc: 5, branches: 1, steps: 6, syn: 1 },
+        { well: 'B02', role: 'pos', compound: 'BDNF (Neurotrophin)', conc: 50, branches: 6, steps: 42, syn: 12 },
+        { well: 'B03', role: 'pos', compound: 'BDNF (Neurotrophin)', conc: 50, branches: 6, steps: 44, syn: 11 },
+        { well: 'B04', role: 'pos', compound: 'BDNF (Neurotrophin)', conc: 50, branches: 5, steps: 40, syn: 10 }
+      ];
+      for (let i = 0; i < arms.length; i++) {
+        const a = arms[i], r = rng(13001 + i * 29);
+        const dna = new Float32Array(W * W), tuj = new Float32Array(W * W), syn = new Float32Array(W * W);
+        const cells = placeCells(7, 8.8, r);
+        for (const c of cells) {
+          addBlob(dna, W, c.x, c.y, c.rad, c.rad, 3500, 3.2);
+          addBlob(tuj, W, c.x, c.y, c.rad * 1.15, c.rad * 1.15, 2200, 2.5);
+          for (let b = 0; b < a.branches; b++) {
+            const ang = (b / Math.max(1, a.branches)) * Math.PI * 2 + r() * 0.6;
+            const sx = c.x + Math.cos(ang) * (c.rad + 1), sy = c.y + Math.sin(ang) * (c.rad + 1);
+            addFilament(tuj, W, sx, sy, a.steps, ang, 2600, r);
+            for (let k = 0; k < Math.ceil(a.syn / Math.max(1, a.branches)); k++) {
+              const frac = 0.25 + (k + 0.5) * (0.65 / Math.max(1, Math.ceil(a.syn / Math.max(1, a.branches))));
+              const px = sx + Math.cos(ang) * a.steps * 1.05 * frac;
+              const py = sy + Math.sin(ang) * a.steps * 1.05 * frac;
+              if (px > 6 && py > 6 && px < W - 7 && py < W - 7) addBlob(syn, W, px, py, 1.3, 1.3, 4600, 2.2);
+            }
+          }
+        }
+        const rr = String(Math.floor(i / 4) + 1).padStart(2, '0'), cc = String((i % 4) + 1).padStart(2, '0');
+        [finish(dna, W, 220, 32, r), finish(tuj, W, 200, 34, r), finish(syn, W, 190, 30, r)].forEach((im, k) => {
+          entries.push({ path: `Demo_Neurite/r${rr}c${cc}f01p01-ch${k + 1}sk1.tiff`, data: PP.tiff.encode16(im, W, W) });
+        });
+        plateMap[a.well] = { role: a.role, compound: a.compound, conc: a.conc };
+        await stepProg(i, arms.length);
+      }
+      return { id, title: 'Neurite Outgrowth & Sholl (8w)', entries, truth, plateMap, concUnit: 'ng/mL', channelNames: { ch1: 'Hoechst 33342', ch2: 'Tuj1-Neurite', ch3: 'Synapsin-1' }, goal: 'Trace neurite outgrowth length, Sholl branching complexity, AND synaptic puncta density along neurites.' };
+    }
+
+    // 12. MULTIPLEXED TISSUE SPATIAL BIOLOGY — TUMOR / IMMUNE / STROMA (8w)
+    if (id === 'spatial') {
+      const arms = [
+        { well: 'A01', role: 'neg', compound: 'Immune-Excluded', conc: null, infiltrate: false },
+        { well: 'A02', role: 'neg', compound: 'Immune-Excluded', conc: null, infiltrate: false },
+        { well: 'A03', role: 'neg', compound: 'Immune-Excluded', conc: null, infiltrate: false },
+        { well: 'A04', role: 'sample', compound: 'Anti-PD1 (Partial)', conc: 1, infiltrate: true, mix: 0.55 },
+        { well: 'B01', role: 'sample', compound: 'Anti-PD1 (Partial)', conc: 3, infiltrate: true, mix: 0.7 },
+        { well: 'B02', role: 'pos', compound: 'Bispecific-TCE', conc: 10, infiltrate: true, mix: 0.95 },
+        { well: 'B03', role: 'pos', compound: 'Bispecific-TCE', conc: 10, infiltrate: true, mix: 0.95 },
+        { well: 'B04', role: 'pos', compound: 'Bispecific-TCE', conc: 10, infiltrate: true, mix: 0.95 }
+      ];
+      for (let i = 0; i < arms.length; i++) {
+        const a = arms[i], r = rng(14001 + i * 31);
+        const dapi = new Float32Array(W * W), panck = new Float32Array(W * W), cd8 = new Float32Array(W * W);
+        const cells = [];
+        const addTyped = (n, xMin, xMax, yMin, yMax, type) => {
+          for (let k = 0; k < n; k++) {
+            for (let t = 0; t < 24; t++) {
+              const cx = xMin + r() * (xMax - xMin), cy = yMin + r() * (yMax - yMin);
+              if (cells.every((c) => Math.hypot(c.x - cx, c.y - cy) > 13.5)) { cells.push({ x: cx, y: cy, rad: 6.2, type }); break; }
+            }
+          }
+        };
+        // Tumor core in left/center region; Immune cells either excluded to right border or infiltrating tumor nest
+        addTyped(14, 24, 96, 26, 166, 'Tumor');
+        if (a.infiltrate) {
+          const nIn = Math.round(11 * (a.mix || 0.8));
+          addTyped(nIn, 26, 108, 26, 166, 'Immune');
+          addTyped(11 - nIn, 126, 174, 26, 166, 'Immune');
+        } else {
+          addTyped(11, 134, 176, 24, 168, 'Immune');
+        }
+        addTyped(9, 20, 174, 20, 174, 'Stroma');
+        for (const c of cells) {
+          addBlob(dapi, W, c.x, c.y, c.rad, c.rad, 3400, 3.2);
+          addBlob(panck, W, c.x, c.y, c.rad * 1.15, c.rad * 1.15, c.type === 'Tumor' ? 4200 : 280, 2.6);
+          addBlob(cd8, W, c.x, c.y, c.rad * 1.05, c.rad * 1.05, c.type === 'Immune' ? 4600 : 240, 2.6);
+        }
+        const rr = String(Math.floor(i / 4) + 1).padStart(2, '0'), cc = String((i % 4) + 1).padStart(2, '0');
+        [finish(dapi, W, 220, 32, r), finish(panck, W, 200, 30, r), finish(cd8, W, 200, 30, r)].forEach((im, k) => {
+          entries.push({ path: `Demo_Spatial/r${rr}c${cc}f01p01-ch${k + 1}sk1.tiff`, data: PP.tiff.encode16(im, W, W) });
+        });
+        plateMap[a.well] = { role: a.role, compound: a.compound, conc: a.conc };
+        await stepProg(i, arms.length);
+      }
+      return { id, title: 'Multiplexed Tissue Spatial Biology (8w)', entries, truth, plateMap, concUnit: 'nM', channelNames: { ch1: 'DAPI', ch2: 'PanCK-Tumor', ch3: 'CD8-Immune' }, goal: 'Analyze multiplexed spatial tissue microenvironment: Ripley clustering and CD8 immune-to-tumor infiltration distance.' };
+    }
+
+    // 13. SUPER-RESOLUTION FRC RESOLUTION QC, CHROMATIC SHIFT & DBSCAN NANOCLUSTERS (6w)
+    if (id === 'superres') {
+      const arms = [
+        { well: 'A01', role: 'neg', compound: 'Widefield (Blurred)', conc: null, blur: 1.9, clusters: 2, shiftX: 1.4, shiftY: -0.9 },
+        { well: 'A02', role: 'neg', compound: 'Widefield (Blurred)', conc: null, blur: 2.0, clusters: 2, shiftX: 1.4, shiftY: -0.9 },
+        { well: 'A03', role: 'neg', compound: 'Widefield (Blurred)', conc: null, blur: 1.8, clusters: 3, shiftX: 1.3, shiftY: -0.8 },
+        { well: 'B01', role: 'pos', compound: 'SIM / STORM Sharp', conc: 1, blur: 0.0, clusters: 9, shiftX: 1.4, shiftY: -0.9 },
+        { well: 'B02', role: 'pos', compound: 'SIM / STORM Sharp', conc: 1, blur: 0.0, clusters: 10, shiftX: 1.4, shiftY: -0.9 },
+        { well: 'B03', role: 'pos', compound: 'SIM / STORM Sharp', conc: 1, blur: 0.0, clusters: 11, shiftX: 1.4, shiftY: -0.9 }
+      ];
+      const omeDesc = '<OME><Image><Pixels SizeC="1" SizeZ="1" SizeT="1" DimensionOrder="XYZCT" PhysicalSizeX="0.065" PhysicalSizeXUnit="µm"/></Image></OME>';
+      for (let i = 0; i < arms.length; i++) {
+        const a = arms[i], r = rng(15001 + i * 37);
+        const ref = new Float32Array(W * W), sr = new Float32Array(W * W);
+        const cells = placeCells(12, 8.0, r);
+        for (const c of cells) {
+          addBlob(ref, W, c.x, c.y, c.rad, c.rad, 3400, 3.2);
+          // Slight chromatic shift in second channel for Optics self-critique A/B registration
+          addBlob(sr, W, c.x + a.shiftX, c.y + a.shiftY, c.rad * 0.9, c.rad * 0.9, 650, 2.8);
+        }
+        // Place tight DBSCAN nanoclusters of localization puncta
+        for (let cl = 0; cl < a.clusters; cl++) {
+          const cx = 24 + r() * (W - 48), cy = 24 + r() * (W - 48);
+          for (let k = 0; k < 5; k++) {
+            const px = cx + (r() - 0.5) * 6.5, py = cy + (r() - 0.5) * 6.5;
+            addBlob(sr, W, px, py, 1.0, 1.0, 5600 + r() * 800, 2.4);
+          }
+        }
+        const rr = String(Math.floor(i / 3) + 1).padStart(2, '0'), cc = String((i % 3) + 1).padStart(2, '0');
+        entries.push({ path: `Demo_SuperRes/r${rr}c${cc}f01p01-ch1sk1.tiff`, data: PP.tiff.encode16(finish(ref, W, 200, 28, r, 0, a.blur * 0.3), W, W, omeDesc) });
+        entries.push({ path: `Demo_SuperRes/r${rr}c${cc}f01p01-ch2sk1.tiff`, data: PP.tiff.encode16(finish(sr, W, 180, 24, r, 0, a.blur), W, W, omeDesc) });
+        plateMap[a.well] = { role: a.role, compound: a.compound, conc: a.conc };
+        await stepProg(i, arms.length);
+      }
+      return { id, title: 'Super-Res FRC QC & DBSCAN (6w)', entries, truth, plateMap, concUnit: 'µM', channelNames: { ch1: 'DAPI-Ref', ch2: 'STORM-Puncta' }, goal: 'Compute super-resolution Fourier Ring Correlation (FRC) resolution QC, chromatic shift alignment, AND DBSCAN nanoclustering.' };
+    }
+
+    // 14. FUNCTIONAL MICROSCOPY — FRAP RECOVERY & Ca2+ OSCILLATION SPIKES (6w × 10T)
+    if (id === 'functional') {
+      const arms = [
+        { well: 'A01', role: 'neg', compound: 'FRAP-Immobilized', mode: 'frap', mobile: 0.18, k: 0.25 },
+        { well: 'A02', role: 'neg', compound: 'FRAP-Immobilized', mode: 'frap', mobile: 0.22, k: 0.22 },
+        { well: 'A03', role: 'neg', compound: 'FRAP-Immobilized', mode: 'frap', mobile: 0.20, k: 0.24 },
+        { well: 'B01', role: 'pos', compound: 'FRAP-Mobile', mode: 'frap', mobile: 0.86, k: 0.55 },
+        { well: 'B02', role: 'sample', compound: 'Ca2+ Bursting-A', mode: 'ca2', peaks: [2, 5, 8] },
+        { well: 'B03', role: 'pos', compound: 'Ca2+ Bursting-B', mode: 'ca2', peaks: [1, 4, 6, 8] }
+      ];
+      for (let i = 0; i < arms.length; i++) {
+        const a = arms[i], r = rng(16001 + i * 23);
+        const cells = placeCells(12, 8.2, r);
+        for (let t = 0; t < 10; t++) {
+          const dna = new Float32Array(W * W), sig = new Float32Array(W * W);
+          let amp = 3200;
+          if (a.mode === 'frap') {
+            amp = t === 0 ? 4800 : 4800 * (0.14 + a.mobile * (1 - 0.14) * (1 - Math.exp(-a.k * (t - 1))));
+          } else {
+            const isSpike = a.peaks.includes(t);
+            amp = isSpike ? 5200 : 1250;
+          }
+          for (const c of cells) {
+            addBlob(dna, W, c.x, c.y, c.rad, c.rad, 3400, 3.2);
+            addBlob(sig, W, c.x, c.y, c.rad * 1.25, c.rad * 1.25, amp, 2.4);
+          }
+          const rr = String(Math.floor(i / 3) + 1).padStart(2, '0'), cc = String((i % 3) + 1).padStart(2, '0');
+          entries.push({ path: `Demo_Functional/r${rr}c${cc}f01p01-ch1sk${t + 1}.tiff`, data: PP.tiff.encode16(finish(dna, W, 200, 30, r), W, W) });
+          entries.push({ path: `Demo_Functional/r${rr}c${cc}f01p01-ch2sk${t + 1}.tiff`, data: PP.tiff.encode16(finish(sig, W, 190, 28, r), W, W) });
+        }
+        plateMap[a.well] = { role: a.role, compound: a.compound, conc: a.role === 'neg' ? null : 1 };
+        await stepProg(i, arms.length);
+      }
+      return { id, title: 'Functional FRAP & Ca²⁺ Oscillations (6w × 10T)', entries, truth, plateMap, concUnit: 'µM', channelNames: { ch1: 'H2B-Ref', ch2: 'GCaMP-FRAP' }, goal: 'Quantify FRAP recovery mobile fraction and Ca2+ calcium oscillation spike kinetics across time.' };
+    }
+
     // 10. LIVE-CELL FATE TIME-LAPSE: DIVISIONS & DEATHS (9w × 5 frames)
     const arms = [
       { role: 'neg', compound: 'Vehicle', divProb: 0.14, deathProb: 0.02 },
@@ -470,7 +638,7 @@
       plateMap[well] = { role: a.role, compound: a.compound, conc: a.role === 'neg' ? null : 5 };
       await stepProg(i, 9);
     }
-    return { id: 'fate', title: 'Live-Cell Divisions & Deaths (9w × 5T)', entries, truth, plateMap, concUnit: 'µM', channelNames: { ch1: 'H2B-mCherry' }, goal: 'Track live-cell divisions and cell deaths over time across treatments.' };
+    return { id: 'fate', title: '4D Live-Cell Lineage & Fate (9w × 5T)', entries, truth, plateMap, concUnit: 'µM', channelNames: { ch1: 'H2B-mCherry' }, goal: 'Track 4D live-cell lineages, divisions, migration speed, and cell deaths over time.' };
   }
 
   PP.demo = { CATALOG, dataset, rng };

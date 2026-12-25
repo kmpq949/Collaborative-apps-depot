@@ -1,29 +1,30 @@
-/* PhenoPilot HCI v3.0 — 6-Agent Autonomous Closed-Loop Orchestrator
- * Upgrades based on real-world scientist & leadership needs:
- *   - Multi-part / two-part question decomposition with unified multi-part executive headline & clause answers
- *   - 11 biological assay domains: Foci/Spots (auto spot-size), Dim Closed-Loop Membranes, 3D Spheroids
- *     (reads z-step or prompts user), Brightfield Organoid Growth, Mitochondrial Networks & Mitophagy,
- *     ADC Internalization & Uptake Kinetics, Live-Cell Division/Death Fate Tracking, Single-Cell Responders
- *     & 4-Phase EdU/pH3 Cell Cycle, Bliss/HSA Drug Synergy, Cell Painting MoA Matching, Translocation & Coloc
- *   - Doubtful Field Review Queue ranked by Critic uncertainty + persistent scientist verdicts
- *   - Bulletproof input reliability: canonical channel order (shuffled-file safe), damaged-file skip,
- *     smart spot-channel auto-detection, blank-plate rejection, usable EC50 CI refusal, instant Stop
+/* PhenoPilot HCI v4.0 — 6-Agent Autonomous Closed-Loop Orchestrator
+ *   - 15 biological & optical assay domains: Foci/Spots, Closed-Loop Membranes, True 3D Spheroids & Volumetric
+ *     Morphometry, Brightfield Organoids, Mitochondrial Networks & Mitophagy, ADC Trafficking, 4D Lineage Tracking,
+ *     Single-Cell Responders & 4-Phase Cell Cycle, Bliss/HSA Drug Synergy, Cell Painting MoA, Translocation & Coloc,
+ *     Neurite Outgrowth & Sholl, Multiplexed Spatial Microenvironment, Super-Resolution FRC/DBSCAN, FRAP & Ca2+ Spikes
+ *   - Closed-Loop Self-Critique A/B Experimentation, Sandboxed Custom Metrics, Autonomous Experimental Design Advisor
+ *   - Cryptographic SHA-256 FAIR Provenance Audit, Doubtful Field Review Queue, Multi-Part Question Decomposition
  */
 (function (root) {
   'use strict';
   const PP = (root.PP = root.PP || {});
-  const VERSION = '3.0.0';
+  const VERSION = '4.0.0';
 
   const plural = (n, s, p) => `${n} ${n === 1 ? s : p || s + 's'}`;
   const fmt = (v, d = 2) => (!Number.isFinite(v) ? '—' : Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toPrecision(d + 1));
 
   const GOAL_RULES = [
-    { id: 'spheroid', label: '3D Spheroid Penetration', re: /3d|spheroid|penetrat|depth|z.?stack|attenuat|core.*rim/i },
+    { id: 'spheroid', label: '3D Spheroid Penetration & Morphometry', re: /3d|spheroid|penetrat|depth|z.?stack|attenuat|core.*rim|sphericit|lumen/i },
     { id: 'organoid', label: 'Brightfield Organoid Growth', re: /organoid|brightfield|label.?free|phase.?contrast|transmitted/i },
+    { id: 'neurite', label: 'Neurite Outgrowth & Sholl', re: /neurit|axon|dendrit|sholl|synap|vascul|sprout/i },
+    { id: 'spatial', label: 'Spatial Tissue Microenvironment', re: /spatial|microenv|infiltrat|ripley|neighbor|codex|cycif|tumor.*immune|stroma/i },
+    { id: 'superres', label: 'Super-Resolution FRC & Clustering', re: /super.?res|frc|fourier.?ring|resolution.?qc|smlm|storm|dbscan|chromatic/i },
+    { id: 'functional', label: 'Functional Kinetics (FRAP / Ca²⁺)', re: /frap|recover|bleach|calcium|ca2|spike|oscillat|voltage/i },
     { id: 'membrane', label: 'Closed-Loop Membrane Tracing', re: /membrane|cellbrite|cellmask|plasma.?mem|surface.?stain|cy7/i },
     { id: 'organelle', label: 'Organelle Network & Mitophagy', re: /mitochond|mitophag|network|filament|fragment|tmre|uncoupl|fusion|organelle/i },
     { id: 'adc', label: 'ADC Uptake & Trafficking', re: /\badc\b|internaliz|uptake|kinetics|half.?time|t1\/2|traffick|endosom|lysosom/i },
-    { id: 'fate', label: 'Live-Cell Fate (Divisions & Deaths)', re: /divis|live.?cell|time.?lapse|fate|track|died|death.?rate|apoptos.*time/i },
+    { id: 'fate', label: '4D Live-Cell Lineage & Fate', re: /divis|live.?cell|time.?lapse|fate|track|lineage|migrat|died|death.?rate|apoptos.*time/i },
     { id: 'synergy', label: 'Drug Combination Synergy', re: /synerg|combinat|bliss|\bhsa\b|drug.?grid|pair/i },
     { id: 'painting', label: 'Cell Painting Mechanism Matching', re: /cell.?paint|mechanism|\bmoa\b|reference.?match|blinded/i },
     { id: 'spots', label: 'Puncta / Foci Induction', re: /foci|focus|spot|puncta|dot|γh2ax|yh2ax|gh2ax|53bp1|rad51|lc3|granule|vesicl/i },
@@ -277,6 +278,26 @@
       this.check();
       st.recipe = recipe;
       st.goals = goals;
+      st.critiqueAB = [];
+
+      // Closed-Loop Visual Self-Critique & A/B Hypothesis Testing
+      if (!recipe.locked && PP.autonomy) {
+        st.critiqueAB = PP.autonomy.runSelfCritiqueAB(st, seen);
+        for (const cr of st.critiqueAB) {
+          this.log(
+            'Critic',
+            `Self-Critique A/B: ${cr.diagnosis}`,
+            `${cr.hypothesis} → ${cr.adopted ? 'ADOPTED' : 'Recorded (opt-in)'} (score ${cr.beforeScore} → ${cr.afterScore})`,
+            cr.adopted ? 'info' : 'warn'
+          );
+        }
+      }
+      if (input.unmix && PP.optics && channels.length >= 2) {
+        const M = st.spilloverMatrix || PP.optics.estimateBleedThrough(seen[0].images, channels);
+        st.spilloverMatrix = M;
+        recipe.unmixMatrix = M;
+        this.log('Optics', 'Spectral unmixing enabled (NNLS inverse spillover matrix applied prior to quantification).');
+      }
 
       if (this.approve) {
         const ok = await this.approve(recipe, st);
@@ -323,6 +344,21 @@
 
       // ===================== 5 & 6. CRITIC & ANALYST AGENTS =====================
       this.conclude(st);
+
+      // Optional CLI / programmatic custom single-cell metrics
+      if (Array.isArray(input.customMetrics) && PP.autonomy) {
+        st.customMetrics = [];
+        for (const cm of input.customMetrics) {
+          if (!cm || !cm.name || !cm.expr) continue;
+          const res = PP.autonomy.runCustomMetric(st, cm.name, cm.expr);
+          st.customMetrics.push(res);
+          this.log('Analyst', `Evaluated custom metric "${res.label}" (${res.expr}) across plate.`);
+        }
+      }
+
+      if (PP.concordance) {
+        st.audit = await PP.concordance.buildAuditManifest(st);
+      }
       st.finished = new Date().toISOString();
       this.emit('phase', 'done');
       return st;
@@ -347,7 +383,11 @@
       const lysoRe = /lamp1|lyso|eea1|endosom/i;
       const adcRe = /\badc\b|cargo|antibody|her2|trastuz/i;
       const transRe = /nf.?k?b|p65|foxo|yap|taz|stat|transloc/i;
-      const spotRe = /h2ax|53bp1|rad51|foci|spot|lc3|puncta/i;
+      const spotRe = /h2ax|53bp1|rad51|foci|spot|lc3|puncta|smlm|storm/i;
+      const filRe = /tuj1|map2|beta.?iii|tubulin|neurit|filament|cd31|vascul/i;
+      const synRe = /synap|psd95|vglut|bassoon/i;
+      const tumRe = /panck|epcam|tumor|her2|ck\b|ki67/i;
+      const immRe = /cd3|cd8|cd45|cd68|immune|tcell|macroph/i;
 
       const isBrightfield = goals.some((g) => g.id === 'organoid') || (channels.length === 1 && (bfRe.test(label(channels[0])) || chStats[channels[0]].bright));
       const mode = isBrightfield ? 'brightfield' : want3D ? '3d' : '2d';
@@ -364,19 +404,25 @@
       const mitoChannel = other.find((c) => mitoRe.test(label(c))) || (goals.some((g) => g.id === 'organelle') ? other[0] : null);
       const lysoChannel = other.find((c) => lysoRe.test(label(c))) || null;
       const adcChannel = other.find((c) => adcRe.test(label(c))) || (goals.some((g) => g.id === 'adc') ? other[0] : null);
+      const filChannel = other.find((c) => filRe.test(label(c))) || (goals.some((g) => g.id === 'neurite') ? other[0] : null);
+      const synChannel = other.find((c) => synRe.test(label(c))) || (goals.some((g) => g.id === 'neurite') && other.length > 1 ? other[1] : null);
+      const tumorChannel = other.find((c) => tumRe.test(label(c))) || (goals.some((g) => g.id === 'spatial') ? other[0] : null);
+      const immuneChannel = other.find((c) => immRe.test(label(c))) || (goals.some((g) => g.id === 'spatial') && other.length > 1 ? other[1] : null);
 
       // Smart target channel selection: when asking about foci/spots with no named channel, pick the channel with the most spots!
       let targetChannel = null;
       if (llmPlan && other.includes(llmPlan.targetChannel)) targetChannel = llmPlan.targetChannel;
+      else if (goals.some((g) => g.id === 'neurite') && filChannel) targetChannel = filChannel;
+      else if (goals.some((g) => g.id === 'spatial') && immuneChannel) targetChannel = immuneChannel;
       else if (goals.some((g) => g.id === 'adc') && adcChannel) targetChannel = adcChannel;
       else if (goals.some((g) => g.id === 'organelle') && mitoChannel) targetChannel = mitoChannel;
       else if (goals.some((g) => g.id === 'membrane') && membraneChannel) targetChannel = membraneChannel;
       else if (goals.some((g) => g.id === 'translocation')) targetChannel = other.find((c) => transRe.test(label(c))) || other[0] || null;
-      else if (goals.some((g) => g.id === 'spots')) {
+      else if (goals.some((g) => g.id === 'spots' || g.id === 'superres')) {
         const namedSpot = other.find((c) => spotRe.test(label(c)));
         targetChannel = namedSpot || other.slice().sort((a, b) => (chStats[b].spotEnrich || 0) - (chStats[a].spotEnrich || 0))[0] || null;
         if (!namedSpot && targetChannel) {
-          this.log('Planner', `Question named no channel for foci; auto-selected ${label(targetChannel)} (highest puncta enrichment: ${chStats[targetChannel].spotEnrich}).`);
+          this.log('Planner', `Question named no channel for puncta; auto-selected ${label(targetChannel)} (highest puncta enrichment: ${chStats[targetChannel].spotEnrich}).`);
         }
       } else {
         targetChannel = other.find((c) => spotRe.test(label(c))) || other.find((c) => c !== bodyChannel) || other[0] || null;
@@ -386,7 +432,7 @@
 
       // Spot detection with auto spot-size calibration across 10x-63x objectives
       const spots = [];
-      if (mode === '2d' && targetChannel && goals.some((g) => ['spots', 'coloc', 'adc', 'phenotype'].includes(g.id))) {
+      if (mode === '2d' && targetChannel && goals.some((g) => ['spots', 'coloc', 'adc', 'superres', 'phenotype'].includes(g.id))) {
         const spCal = PP.vision.calibrateSpotScale(seen.map((sf) => sf.images[targetChannel]), seen[0].width, seen[0].height, baseDiam, chStats[targetChannel].spotNoise || 80);
         spots.push({ channel: targetChannel, thresh: spCal.thresh, s1: spCal.s1, s2: spCal.s2, reason: spCal.reason });
       }
@@ -448,16 +494,23 @@
       const adc = mode === '2d' && adcChannel && goals.some((g) => g.id === 'adc')
         ? { adcChannel, lysoChannel }
         : null;
+      const neurite = mode === '2d' && filChannel && goals.some((g) => g.id === 'neurite')
+        ? { filChannel, synChannel }
+        : null;
+      const spatial = mode === '2d' && (tumorChannel || immuneChannel) && goals.some((g) => g.id === 'spatial')
+        ? { tumorChannel, immuneChannel }
+        : null;
+      const superres = mode === '2d' && goals.some((g) => g.id === 'superres');
 
       let deconv = null;
       if (input.deconv && input.deconv.strength) {
         deconv = { strength: input.deconv.strength, spots: !!input.deconv.spots, pixelSize: pixelSize || 0.325, na: na || 0.75, scope: scope || 'widefield' };
-        this.log('Planner', `Optional Richardson–Lucy deconvolution enabled (${deconv.strength}; ${deconv.spots ? 'networks + spots' : 'organelle networks only'}).`);
+        this.log('Planner', `Optional Richardson–Lucy deconvolution enabled (${deconv.strength}; ${mode === '3d' ? 'true 3D anisotropic PSF' : deconv.spots ? 'networks + spots' : 'organelle networks only'}).`);
       }
 
       this.log(
         'Planner',
-        `Blueprint (${mode.toUpperCase()}): ${goals.map((g) => g.label).join(' + ')}. Seg=${label(segChannel)}${targetChannel ? `, Target=${label(targetChannel)}` : ''}${useMembrane ? `, Closed-Loop Membrane=${label(membraneChannel)}` : ''}.`,
+        `Blueprint (${mode.toUpperCase()}): ${goals.map((g) => g.label).join(' + ')}. Seg=${label(segChannel)}${targetChannel ? `, Target=${label(targetChannel)}` : ''}${useMembrane ? `, Closed-Loop Membrane=${label(membraneChannel)}` : ''}${neurite ? `, Neurites=${label(filChannel)}` : ''}${spatial ? `, Spatial=${label(tumorChannel || '')}/${label(immuneChannel || '')}` : ''}.`,
         mode === '2d' && this.state.tournament.length >= 2
           ? `Tournament winner: ${win.cfg.method} (scale ${win.cfg.scale}, diam ${win.cfg.diam} px) — score ${win.score.total.toFixed(3)} vs runner-up ${this.state.tournament[1].score.total.toFixed(3)}.`
           : `Specialized ${mode} pipeline configured${zStep ? ` (z-step ${zStep} µm)` : ''}.`
@@ -465,7 +518,11 @@
 
       return {
         mode, segChannel, bodyChannel, membraneChannel, targetChannel,
-        useMembrane, organelle, adc, deconv,
+        useMembrane, organelle, adc, neurite, spatial, superres, deconv,
+        denoise: !!input.denoise,
+        rfModel: input.rfModel || null,
+        channelShifts: input.channelShifts || null,
+        unmixMatrix: input.unmixMatrix || null,
         pixelSize: pixelSize || 1.0, zStep: zStep || 5.0,
         seg: Object.assign({}, win.cfg),
         offsets, spots, colocPairs,
@@ -544,6 +601,8 @@
           { id: 'sph|halfPenDepthUm', label: 'Drug Half-Penetration Depth (z½)', unit: 'µm' },
           { id: 'sph|coreToRimRatio', label: 'Core : Rim Drug Ratio', unit: 'ratio' },
           { id: 'sph|volumeUm3', label: '3D Spheroid Volume', unit: 'µm³' },
+          { id: 'sph|sphericity3D', label: '3D Sphericity (Ψ)', unit: '0–1' },
+          { id: 'sph|lumenFrac', label: 'Equatorial Lumen Fraction', unit: 'frac' },
           { id: 'sph|attenLengthUm', label: 'Optical Attenuation Length', unit: 'µm' },
           { id: 'count', label: '3D Nuclei Count (est.)', unit: 'cells' }
         );
@@ -572,6 +631,30 @@
             { id: 'adc|lysoDelivery', label: 'ADC in Lysosomes', unit: 'frac' }
           );
         }
+        if (R.neurite) {
+          readouts.push(
+            { id: 'neur|lengthPerNeuronUm', label: 'Neurite Length / Neuron', unit: 'µm' },
+            { id: 'neur|shollMax', label: 'Sholl Peak Intersections', unit: 'crossings' }
+          );
+          if (R.neurite.synChannel) {
+            readouts.push({ id: 'neur|synPer100Um', label: 'Synaptic Puncta / 100 µm', unit: 'puncta' });
+          }
+        }
+        if (R.spatial) {
+          readouts.push(
+            { id: 'spat|ripleyLMinusR', label: 'Ripley L(r)−r Clustering', unit: 'px' },
+            { id: 'spat|immuneToTumorDistPx', label: 'Immune→Tumor Distance', unit: 'px' }
+          );
+        }
+        if (R.superres) {
+          readouts.push(
+            { id: 'sr|resolutionNm', label: 'FRC Effective Resolution', unit: 'nm' },
+            { id: 'sr|clusterCount', label: 'DBSCAN Nanoclusters', unit: 'clusters' }
+          );
+        }
+        if (R.allGoals.includes('functional')) {
+          readouts.push({ id: 'fieldMean', label: 'Functional Channel Signal', unit: 'AU' });
+        }
         if (R.targetChannel) {
           if ((R.spots || []).some((s) => s.channel === R.targetChannel)) {
             readouts.push({ id: `${R.targetChannel}|spots`, label: `${L(R.targetChannel)} Foci / Cell`, unit: 'spots' });
@@ -596,6 +679,10 @@
       const pickReadoutForGoal = (gid) => {
         if (gid === 'spheroid' && readouts.some((d) => d.id === 'sph|halfPenDepthUm')) return 'sph|halfPenDepthUm';
         if (gid === 'organoid' && readouts.some((d) => d.id === 'org|meanArea')) return 'org|meanArea';
+        if (gid === 'neurite' && readouts.some((d) => d.id === 'neur|lengthPerNeuronUm')) return 'neur|lengthPerNeuronUm';
+        if (gid === 'spatial' && readouts.some((d) => d.id === 'spat|immuneToTumorDistPx')) return 'spat|immuneToTumorDistPx';
+        if (gid === 'superres' && readouts.some((d) => d.id === 'sr|resolutionNm')) return 'sr|resolutionNm';
+        if (gid === 'functional' && readouts.some((d) => d.id === 'fieldMean')) return 'fieldMean';
         if (gid === 'membrane' && readouts.some((d) => d.id === 'mem|ratio')) return 'mem|ratio';
         if (gid === 'organelle' && readouts.some((d) => d.id === 'orgNet|meanLength')) return 'orgNet|meanLength';
         if (gid === 'adc' && readouts.some((d) => d.id === 'adc|internalShare')) return 'adc|internalShare';
@@ -640,7 +727,9 @@
         };
         for (const d of readouts) {
           if (d.id === 'count' || d.id === 'focus') continue;
-          if (d.id.startsWith('coloc|')) {
+          if (d.id === 'fieldMean') {
+            g.v[d.id] = S.mean(g.used.map((f) => st.results.get(f.key).fieldMean));
+          } else if (d.id.startsWith('coloc|')) {
             const [, key, metric] = d.id.split('|');
             g.v[d.id] = S.mean(g.used.map((f) => (st.results.get(f.key).coloc[key] || {})[metric]));
           } else if (d.id.startsWith('sph|')) {
@@ -655,6 +744,15 @@
           } else if (d.id.startsWith('adc|')) {
             const k = d.id.split('|')[1];
             g.v[d.id] = S.mean(g.used.map((f) => (st.results.get(f.key).adc || {})[k]));
+          } else if (d.id.startsWith('neur|')) {
+            const k = d.id.split('|')[1];
+            g.v[d.id] = S.mean(g.used.map((f) => (st.results.get(f.key).neurite || {})[k]));
+          } else if (d.id.startsWith('spat|')) {
+            const k = d.id.split('|')[1];
+            g.v[d.id] = S.mean(g.used.map((f) => (st.results.get(f.key).spatial || {})[k]));
+          } else if (d.id.startsWith('sr|')) {
+            const k = d.id.split('|')[1];
+            g.v[d.id] = S.mean(g.used.map((f) => (st.results.get(f.key).superres || {})[k]));
           } else {
             g.v[d.id] = colAvg(d.id);
           }
@@ -718,10 +816,10 @@
         return Object.assign({ compound, n: sub.length, concUnit: st.concUnit }, f);
       });
 
-      // 8. Specialized Post-Plate Modules (Responders, 4-Phase Cell Cycle, Synergy, Cell Painting MoA, Kinetics, Fate)
+      // 8. Specialized Post-Plate Modules (Responders, 4-Phase Cell Cycle, Synergy, Cell Painting MoA, Kinetics, 4D Lineage, Functional)
       st.summary = { readouts, primary, rows, evalRows, exploratory, zMetrics, hits, hitClasses, confoundedHits: confoundedHits.map((g) => g.key), edgeTest, fits, negCountMed };
 
-      let responders = null, cellCycle = null, synergy = null, cellPainting = null, uptakeKinetics = [], fate = [], organoidGrowth = [];
+      let responders = null, cellCycle = null, synergy = null, cellPainting = null, uptakeKinetics = [], fate = [], organoidGrowth = [], functional = [];
       if (R.mode === '2d' && PP.single) {
         if (R.targetChannel && (R.allGoals.includes('cellcycle') || R.allGoals.includes('spots') || R.allGoals.includes('translocation') || R.allGoals.includes('intensity'))) {
           responders = PP.single.gateResponders(st, primary);
@@ -760,15 +858,32 @@
         }
       }
 
-      // Live-cell time-lapse fate tracking (divisions & deaths)
-      if (R.mode === '2d' && st.times.length >= 3 && PP.advanced && (R.allGoals.includes('fate') || st.times.length >= 4)) {
+      // 4D Live-cell lineage & fate tracking (divisions, deaths, migration speed & persistence)
+      if (R.mode === '2d' && st.times.length >= 3 && (PP.spatial3d || PP.advanced) && (R.allGoals.includes('fate') || st.times.length >= 4)) {
         for (const w of st.wells) {
           const frames = st.times.map((t) => {
             const f = st.fields.find((ff) => ff.well === w && ff.t === t);
             return f ? st.results.get(f.key) : null;
           }).filter((r) => r && !r.damaged);
-          const tr = PP.advanced.trackCellFate(frames);
+          const tr = PP.spatial3d
+            ? PP.spatial3d.trackLineages4D(frames, { pixelSize: R.pixelSize || 1.0 })
+            : PP.advanced.trackCellFate(frames);
           if (tr) fate.push(Object.assign({ well: w, info: st.plateMap[w] || {} }, tr));
+        }
+      }
+
+      // Functional FRAP recovery & Ca2+ spike oscillation kinetics across timepoints per well
+      if (R.allGoals.includes('functional') && st.times.length >= 4 && PP.spatial3d) {
+        for (const w of st.wells) {
+          const sub = rows.filter((g) => g.well === w && g.used.length).sort((a, b) => a.t - b.t);
+          if (sub.length < 4) continue;
+          const ts = sub.map((g) => g.t), ys = sub.map((g) => g.v.fieldMean);
+          const preVal = ys[0] > ys[1] * 1.25 ? ys[0] : Math.max(...ys);
+          const frapTs = ys[0] > ys[1] * 1.25 ? ts.slice(1) : ts;
+          const frapYs = ys[0] > ys[1] * 1.25 ? ys.slice(1) : ys;
+          const frap = PP.spatial3d.fitFRAP(frapTs, frapYs, preVal);
+          const spikes = PP.spatial3d.detectSpikes(ts, ys);
+          functional.push({ well: w, info: st.plateMap[w] || {}, frap, spikes, trace: ys });
         }
       }
 
@@ -784,7 +899,7 @@
         validRows.forEach((g, i) => { g.pc = pcaRes.coords[i]; g.cluster = clusters[i]; });
       }
 
-      // 10. Multi-Part Executive Headline & Clause-by-Clause Sub-Answers (Solves Claude's 2-part question gap!)
+      // 10. Multi-Part Executive Headline & Clause-by-Clause Sub-Answers
       const primObj = readouts.find((d) => d.id === primary);
       const pm = zMetrics[primary];
       const activeFit = fits.filter((f) => f.ok).sort((a, b) => a.ec50 - b.ec50)[0];
@@ -800,12 +915,36 @@
         }
         if (gid === 'spheroid') {
           const vals = evalRows.filter((g) => g.used.length).map((g) => g.v['sph|halfPenDepthUm']).filter(Number.isFinite);
-          return { topic: '3D Spheroid Depth', text: `Half-penetration depth ranges ${fmt(Math.min(...vals), 1)}–${fmt(Math.max(...vals), 1)} µm (z-step ${R.zStep} µm)` };
+          const sphs = evalRows.filter((g) => g.used.length).map((g) => g.v['sph|sphericity3D']).filter(Number.isFinite);
+          return { topic: '3D Spheroid Depth & Morphometry', text: `Half-penetration depth ranges ${fmt(Math.min(...vals), 1)}–${fmt(Math.max(...vals), 1)} µm (z-step ${R.zStep} µm${sphs.length ? `, mean 3D sphericity Ψ=${S.mean(sphs).toFixed(2)}` : ''})` };
         }
         if (gid === 'organoid' && organoidGrowth.length) {
           const fastest = organoidGrowth.slice().sort((a, b) => b.fold - a.fold)[0];
           const slowest = organoidGrowth.slice().sort((a, b) => a.fold - b.fold)[0];
           return { topic: 'Organoid Growth', text: `Growth ranges from ${slowest.fold}× (${slowest.compound || slowest.well}) to ${fastest.fold}× (${fastest.compound || fastest.well}) over ${st.times.length} frames` };
+        }
+        if (gid === 'neurite') {
+          const lens = evalRows.filter((g) => g.used.length).map((g) => g.v['neur|lengthPerNeuronUm']).filter(Number.isFinite);
+          const shs = evalRows.filter((g) => g.used.length).map((g) => g.v['neur|shollMax']).filter(Number.isFinite);
+          return { topic: 'Neurite Outgrowth & Sholl', text: `Neurite length/neuron spans ${fmt(Math.min(...lens), 1)}–${fmt(Math.max(...lens), 1)} µm (Sholl peak up to ${Math.max(0, ...shs).toFixed(0)} crossings)` };
+        }
+        if (gid === 'spatial') {
+          const dists = evalRows.filter((g) => g.used.length).map((g) => g.v['spat|immuneToTumorDistPx']).filter(Number.isFinite);
+          const rips = evalRows.filter((g) => g.used.length).map((g) => g.v['spat|ripleyLMinusR']).filter(Number.isFinite);
+          return { topic: 'Spatial Microenvironment', text: `Immune→Tumor distance spans ${dists.length ? `${fmt(Math.min(...dists), 1)}–${fmt(Math.max(...dists), 1)} px` : 'N/A'}; Ripley L(r)−r ranges ${rips.length ? `${fmt(Math.min(...rips), 1)} to ${fmt(Math.max(...rips), 1)} px` : 'N/A'}` };
+        }
+        if (gid === 'superres') {
+          const ress = evalRows.filter((g) => g.used.length).map((g) => g.v['sr|resolutionNm']).filter(Number.isFinite);
+          const cls = evalRows.filter((g) => g.used.length).map((g) => g.v['sr|clusterCount']).filter(Number.isFinite);
+          return { topic: 'Super-Resolution QC & Clustering', text: `FRC effective resolution ${ress.length ? `${fmt(Math.min(...ress), 0)}–${fmt(Math.max(...ress), 0)} nm` : 'N/A'}; up to ${Math.max(0, ...cls).toFixed(0)} DBSCAN nanoclusters/field` };
+        }
+        if (gid === 'functional' && functional.length) {
+          const frapOk = functional.filter((x) => x.frap && x.frap.ok && x.frap.mobileFraction > 0.05);
+          const topSpk = functional.slice().sort((a, b) => (b.spikes.spikeCount || 0) - (a.spikes.spikeCount || 0))[0];
+          const parts = [];
+          if (frapOk.length) parts.push(`FRAP mobile fraction ${Math.round(Math.min(...frapOk.map((x) => x.frap.mobileFraction)) * 100)}–${Math.round(Math.max(...frapOk.map((x) => x.frap.mobileFraction)) * 100)}% (t½ ${fmt(frapOk[0].frap.tHalf, 1)} frames)`);
+          if (topSpk && topSpk.spikes.spikeCount > 0) parts.push(`Ca²⁺ oscillations up to ${topSpk.spikes.spikeCount} spikes (${topSpk.info.compound || topSpk.well})`);
+          return { topic: 'Functional Kinetics', text: parts.join('; ') || `Evaluated ${functional.length} longitudinal wells across ${st.times.length} frames` };
         }
         if (gid === 'membrane') {
           const comps = validFields.map((f) => st.results.get(f.key).membraneCompleteness).filter(Number.isFinite);
@@ -824,7 +963,8 @@
         if (gid === 'fate' && fate.length) {
           const maxDiv = fate.slice().sort((a, b) => b.divisionPct - a.divisionPct)[0];
           const maxDeath = fate.slice().sort((a, b) => b.deathPct - a.deathPct)[0];
-          return { topic: 'Live-Cell Fate', text: `Divisions up to ${maxDiv.divisionPct}% (${maxDiv.info.compound || maxDiv.well}); deaths up to ${maxDeath.deathPct}% (${maxDeath.info.compound || maxDeath.well})` };
+          const spd = Number.isFinite(maxDiv.meanSpeedUmPerFrame) ? `; speed ${maxDiv.meanSpeedUmPerFrame} µm/fr` : '';
+          return { topic: '4D Live-Cell Lineage', text: `Divisions up to ${maxDiv.divisionPct}% (${maxDiv.info.compound || maxDiv.well}); deaths up to ${maxDeath.deathPct}% (${maxDeath.info.compound || maxDeath.well})${spd}` };
         }
         if (gid === 'cellcycle' && cellCycle) {
           const topS = Object.entries(cellCycle.byWell).sort((a, b) => b[1].s - a[1].s)[0];
@@ -860,7 +1000,7 @@
       }
       const headline = subAnswers.slice(0, 3).map((a) => a.text).join(' — ') + '.';
 
-      // 11. Critic & Analyst Findings
+      // 11. Critic & Analyst Findings + Experimental Design Advisor
       const zpStr = Number.isFinite(pm.zPrime) ? pm.zPrime.toFixed(2) : 'N/A';
       const findings = [{
         tone: hits.length || activeFit || (synergy && synergy.verdict === 'Synergistic') ? 'ok' : 'info',
@@ -900,8 +1040,11 @@
 
       Object.assign(st.summary, {
         headline, subAnswers, responders, cellCycle, synergy, cellPainting,
-        uptakeKinetics, fate, organoidGrowth, pca: pcaRes, findings
+        uptakeKinetics, fate, organoidGrowth, functional, pca: pcaRes, findings
       });
+
+      const recommendations = PP.autonomy ? PP.autonomy.recommendNextExperiment(st) : [];
+      st.summary.recommendations = recommendations;
 
       this.log('Critic', `QC Audit: ${st.qcStats.passedN}/${st.fields.length} passed, ${st.reviewQueue.length} queued for human review, ${confoundedHits.length} cytotoxic confounder(s).`, null, st.reviewQueue.length || confoundedHits.length ? 'warn' : 'info');
       this.log('Analyst', headline, findings[0].evidence);
@@ -931,11 +1074,18 @@
       if (/moa|paint|mechan/.test(q) && s.cellPainting) {
         return s.cellPainting.matches.map((m) => `${m.well} (${m.compound}) → ${m.matchedMoa} (r=${m.similarity}, margin ${m.margin})`).join('\n');
       }
+      if (/audit|sha|hash|provenance/.test(q) && st.audit) {
+        return `FAIR Audit Manifest (${st.audit.schema}): Dataset SHA-256 = ${st.audit.datasetSha256.slice(0, 16)}…, Recipe SHA-256 = ${st.audit.recipeSha256.slice(0, 16)}…, ${st.audit.wellsCount} wells / ${st.audit.fieldsCount} fields.`;
+      }
+      if (/recommend|next|power|design/.test(q) && s.recommendations && s.recommendations.length) {
+        return s.recommendations.map((r) => `• [${r.category}] ${r.action} (${r.rationale})`).join('\n');
+      }
       if (/review|doubt|qc|focus|blur|edge|z'/.test(q)) {
         return `Assay Z′ = ${Number.isFinite(pm.zPrime) ? pm.zPrime.toFixed(2) : 'N/A'}, SSMD = ${Number.isFinite(pm.ssmd) ? pm.ssmd.toFixed(2) : 'N/A'}. ${st.qcStats.blurredN} blurred, ${st.qcStats.damagedN} damaged, ${st.reviewQueue.length} fields in review queue. Edge effect: ${s.edgeTest.flagged ? `FLAGGED (p=${s.edgeTest.pValue})` : 'clean'}.`;
       }
-      if (/leader|summary|exec|next/.test(q)) {
-        return `Executive Brief: ${s.headline}\n${s.findings[0].evidence}\nRecommended next step: inspect the ${st.reviewQueue.length} queued field(s), save the locked Recipe JSON, and confirm top hits on a biological replicate plate.`;
+      if (/leader|summary|exec/.test(q)) {
+        const rec = s.recommendations && s.recommendations[0] ? s.recommendations[0].action : 'Confirm top hits on a biological replicate plate.';
+        return `Executive Brief: ${s.headline}\n${s.findings[0].evidence}\nTop Next Experiment: ${rec}`;
       }
       if (topSelective.length) {
         return `${s.headline}\nTop selective hits: ${topSelective.slice(0, 5).map((g) => `${g.well} (${g.info.compound || 'sample'}${g.info.conc !== null ? ' ' + g.info.conc + st.concUnit : ''}): ${fmt(g.v[s.primary])} (z=${g.z[s.primary].toFixed(1)})`).join('; ')}.`;

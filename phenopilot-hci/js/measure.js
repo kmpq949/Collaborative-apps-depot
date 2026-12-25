@@ -93,10 +93,27 @@
     const V = PP.vision;
     const useFF = !!(recipe.useFlatField && flatFields);
     const chList = Object.keys(images).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+
+    // Optional optics pre-processing (raw intensities preserved unless explicitly enabled or chromatic shift adopted)
+    let workImgs = images;
+    if (recipe.channelShifts && PP.optics) {
+      workImgs = Object.assign({}, workImgs);
+      for (const [ch, sh] of Object.entries(recipe.channelShifts)) {
+        if (workImgs[ch] && sh && (Math.abs(sh.dx) >= 0.3 || Math.abs(sh.dy) >= 0.3)) {
+          workImgs[ch] = PP.optics.shiftImage(workImgs[ch], w, h, sh.dx, sh.dy);
+        }
+      }
+    }
+    if (recipe.unmixMatrix && PP.optics && chList.length >= 2) {
+      workImgs = PP.optics.unmixChannels(workImgs, chList, recipe.unmixMatrix);
+    }
+
     const getImg = (ch) => {
-      const raw = images[ch];
+      let raw = workImgs[ch];
       if (!raw) return null;
-      return useFF && flatFields[ch] ? V.applyFlatField(raw, w, h, flatFields[ch]) : raw;
+      if (useFF && flatFields[ch]) raw = V.applyFlatField(raw, w, h, flatFields[ch]);
+      if (recipe.denoise && PP.classifier) raw = PP.classifier.denoiseLowPhoton(raw, w, h).data;
+      return raw;
     };
 
     // === MODE A: BRIGHTFIELD LABEL-FREE ORGANOIDS ===
@@ -128,14 +145,24 @@
       };
     }
 
-    // === MODE B: TRUE 3D SPHEROID PENETRATION ===
+    // === MODE B: TRUE 3D SPHEROID PENETRATION + VOLUMETRIC MORPHOMETRY ===
     if (recipe.mode === '3d' && zStacks && PP.advanced) {
-      const sph = PP.advanced.analyze3DSpheroid(zStacks, w, h, {
+      let stacksUse = zStacks;
+      if (recipe.deconv && PP.optics && zStacks[recipe.segChannel]) {
+        stacksUse = Object.assign({}, zStacks);
+        stacksUse[recipe.segChannel] = PP.optics.deconvolve3DRL(zStacks[recipe.segChannel], w, h, {
+          strength: recipe.deconv.strength, pixelSize: recipe.pixelSize || 1, zStep: recipe.zStep || 5
+        }).slices;
+      }
+      const sph = PP.advanced.analyze3DSpheroid(stacksUse, w, h, {
         segChannel: recipe.segChannel,
         targetChannel: recipe.targetChannel,
         zStep: recipe.zStep || 5,
         pixelSize: recipe.pixelSize || 1
       });
+      const vol3D = PP.spatial3d ? PP.spatial3d.segment3DVolumetric(stacksUse[recipe.segChannel], w, h, {
+        pixelSize: recipe.pixelSize || 1, zStep: recipe.zStep || 5
+      }) : null;
       const focus = V.focusScore(getImg(recipe.segChannel), w, h);
       const maskLbl = new Int32Array(w * h);
       if (sph && sph.equatorialMask) {
@@ -149,7 +176,7 @@
         score: { total: sph && sph.volumeUm3 > 0 ? 0.88 : 0.2, solidity: 0.9, count: sph ? sph.nuc3D : 0 },
         focus: focus.score,
         tenengrad: focus.tenengrad,
-        cellMode: '3d-spheroid',
+        cellMode: '3d-volumetric-spheroid',
         coloc: {},
         spheroid: sph ? {
           volumeUm3: sph.volumeUm3,
@@ -159,6 +186,8 @@
           coreToRimRatio: sph.coreToRimRatio,
           nuc3D: sph.nuc3D,
           zStep: sph.zStep,
+          sphericity3D: vol3D ? vol3D.meanSphericity : 0,
+          lumenFrac: vol3D ? vol3D.lumenFrac : 0,
           radialBins: sph.radialBins
         } : null,
         labels: maskLbl,
@@ -167,11 +196,18 @@
       };
     }
 
-    // === MODE C: STANDARD 2D FLUORESCENCE / MEMBRANE / ORGANELLE / ADC / CELL CYCLE ===
+    // === MODE C: STANDARD 2D FLUORESCENCE / RF CLASSIFIER / MEMBRANE / ORGANELLE / NEURITE / SPATIAL / SUPERRES ===
     const segRaw = getImg(recipe.segChannel);
     const bodyRaw = recipe.bodyChannel ? getImg(recipe.bodyChannel) : null;
     const memRaw = recipe.membraneChannel ? getImg(recipe.membraneChannel) : null;
-    const seg = V.segmentNuclei(segRaw, w, h, recipe.seg);
+    let seg;
+    if (recipe.rfModel && PP.classifier) {
+      const bank = PP.classifier.extractFeatureBank(segRaw, w, h);
+      const pred = PP.classifier.predictRandomForest(bank, recipe.rfModel, 1, 0.5);
+      seg = { labels: pred.labels, count: pred.count };
+    } else {
+      seg = V.segmentNuclei(segRaw, w, h, recipe.seg);
+    }
 
     let cells, memInfo = null;
     if (recipe.useMembrane && memRaw && PP.membrane && seg.count > 0) {
@@ -307,12 +343,60 @@
       );
     }
 
+    // Optional Neurite / Filament Sholl Analysis
+    let neurite = null;
+    if (recipe.neurite && recipe.neurite.filChannel && images[recipe.neurite.filChannel] && PP.spatial3d) {
+      neurite = PP.spatial3d.analyzeFilaments(
+        getImg(recipe.neurite.filChannel),
+        seg.labels,
+        seg.count,
+        recipe.neurite.synChannel ? getImg(recipe.neurite.synChannel) : null,
+        w, h,
+        { pixelSize: recipe.pixelSize || 1.0 }
+      );
+    }
+
+    // Optional Multiplexed Tissue Spatial Biology (Tumor / Immune / Stroma phenotyping + Ripley L(r)-r)
+    let spatial = null;
+    if (recipe.spatial && PP.spatial3d && n >= 6) {
+      const tumCol = recipe.spatial.tumorChannel ? cols.indexOf(recipe.spatial.tumorChannel + '|nucMean') : -1;
+      const immCol = recipe.spatial.immuneChannel ? cols.indexOf(recipe.spatial.immuneChannel + '|nucMean') : -1;
+      const tumGate = tumCol >= 0 ? PP.stats.quantile(Array.from(data[tumCol]), 0.55) : Infinity;
+      const immGate = immCol >= 0 ? PP.stats.quantile(Array.from(data[immCol]), 0.65) : Infinity;
+      const cellObjs = [];
+      for (let i = 0; i < n; i++) {
+        const isImm = immCol >= 0 && data[immCol][i] > immGate;
+        const isTum = !isImm && tumCol >= 0 && data[tumCol][i] > tumGate;
+        cellObjs.push({ x: sh.cx[i + 1], y: sh.cy[i + 1], type: isImm ? 'Immune' : isTum ? 'Tumor' : 'Stroma' });
+      }
+      spatial = PP.spatial3d.analyzeSpatialMicroenvironment(cellObjs, w, h);
+    }
+
+    // Optional Super-Resolution FRC Resolution QC + DBSCAN Cluster Analysis
+    let superres = null;
+    if (recipe.superres && PP.spatial3d) {
+      const srCh = recipe.targetChannel || recipe.segChannel;
+      const srIm = getImg(srCh);
+      const frc = PP.spatial3d.computeFRC(srIm, w, h, (recipe.pixelSize || 0.1) * 1000);
+      const spPts = (spotCoords[srCh] || []).map(([x, y]) => ({ x, y }));
+      const db = spPts.length >= 3 ? PP.spatial3d.clusterDBSCAN(spPts, 8, 3) : { clusterCount: 0, clusteredPct: 0, meanClusterSize: 0 };
+      superres = { resolutionPx: frc.resolutionPx, resolutionNm: frc.resolutionNm, clusterCount: db.clusterCount, clusteredPct: db.clusteredPct, meanClusterSize: db.meanClusterSize };
+    }
+
+    // Mean field intensity of target/seg channel (for FRAP recovery & Ca2+ functional spike kinetics)
+    const funcCh = recipe.targetChannel || recipe.segChannel;
+    const funcIm = getImg(funcCh);
+    const funcOff = (recipe.offsets && recipe.offsets[funcCh]) || 0;
+    let fSum = 0;
+    for (let i = 0; i < funcIm.length; i++) fSum += Math.max(0, funcIm[i] - funcOff);
+    const fieldMean = +(fSum / (funcIm.length || 1)).toFixed(2);
+
     return {
       n, width: w, height: h, cols, data,
       score, focus: focus.score, tenengrad: focus.tenengrad,
       cellMode: cells.mode, coloc,
       membraneCompleteness: memInfo ? memInfo.meanCompleteness : null,
-      organelle, adc,
+      organelle, adc, neurite, spatial, superres, fieldMean,
       spotCountTotal: Object.values(spotCoords).reduce((s, a) => s + a.length, 0),
       labels: seg.labels,
       cellLabels: cells.labels,
@@ -333,7 +417,6 @@
         if (job.keepZ && job.field.channels[c].length > 1) {
           const st = await loadChannelStack(job.field.channels[c]);
           zStacks[c] = st.slices;
-          // Also build MIP for display/focus
           const mip = Float32Array.from(st.slices[0]);
           for (let k = 1; k < st.slices.length; k++) {
             for (let i = 0; i < mip.length; i++) if (st.slices[k][i] > mip[i]) mip[i] = st.slices[k][i];
@@ -366,7 +449,7 @@
           : await handle({ type: 'load', field: job.field, keepZ });
         let res = extractField(loaded.images, loaded.width, loaded.height, job.recipe, job.flatFields, loaded.zStacks);
         let rescued = false;
-        if (job.recipe.mode === '2d' && job.baselineScore && job.baselineScore > 0.35 && res.score.total < job.baselineScore * 0.72 && !job.recipe.locked) {
+        if (job.recipe.mode === '2d' && !job.recipe.rfModel && job.baselineScore && job.baselineScore > 0.35 && res.score.total < job.baselineScore * 0.72 && !job.recipe.locked) {
           const altRecipe = JSON.parse(JSON.stringify(job.recipe));
           altRecipe.seg.method = altRecipe.seg.method === 'local' ? 'li' : 'local';
           altRecipe.seg.scale = altRecipe.seg.method === 'local' ? 0.9 : 0.85;
@@ -385,6 +468,8 @@
           cellMode: res.cellMode, coloc: res.coloc,
           membraneCompleteness: res.membraneCompleteness,
           organelle: res.organelle, adc: res.adc,
+          neurite: res.neurite || null, spatial: res.spatial || null, superres: res.superres || null,
+          fieldMean: res.fieldMean ?? 0,
           spheroid: res.spheroid || null, organoid: res.organoid || null,
           rescued, rescueNote: res.rescueNote || null,
           spotCoords: job.keepMasks ? res.spotCoords : undefined,
