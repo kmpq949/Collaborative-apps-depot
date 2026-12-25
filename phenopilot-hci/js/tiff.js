@@ -1,7 +1,7 @@
 /* PhenoPilot HCI — Pure-JS TIFF / OME-TIFF / BigTIFF Decoder
  * Supports 8/16/32-bit int & float, strips or tiles, multi-page stacks,
  * uncompressed / LZW / Deflate / PackBits, horizontal & floating-point predictors,
- * and OME-XML metadata parsing (channel names, fluorophores, pixel size, Z/C/T order).
+ * and OME-XML metadata parsing (channel names, fluorophores, pixelSize, zStep, NA, Z/C/T order).
  * Preserves native raw pixel values without silent rescaling.
  */
 (function (root) {
@@ -67,7 +67,7 @@
         const at = base + i * step;
         if (at + step > buf.byteLength) break;
         const code = dv.getUint16(at, le);
-        try { tags[code] = readTag(dv, at, le, big); } catch (_) { /* skip malformed non-critical tag */ }
+        try { tags[code] = readTag(dv, at, le, big); } catch (_) {}
       }
       ifds.push(tags);
       const np = base + n * step;
@@ -94,7 +94,6 @@
   }
 
   function decodeLZW(src, expected) {
-    // TIFF LZW (MSB-first, early change)
     let pos = 0, bitBuf = 0, bitLen = 0;
     const readCode = (width) => {
       while (bitLen < width && pos < src.length) { bitBuf = (bitBuf << 8) | src[pos++]; bitLen += 8; }
@@ -158,7 +157,7 @@
       const zlib = require('zlib');
       return new Uint8Array(zlib.inflateSync(src));
     }
-    throw new Error('Deflate-compressed TIFF requires DecompressionStream (modern browser) or Node zlib.');
+    throw new Error('Deflate-compressed TIFF requires DecompressionStream or Node zlib.');
   }
 
   function applyPredictor(bytes, w, h, spp, bps, predictor) {
@@ -180,7 +179,6 @@
       return bytes;
     }
     if (predictor === 3) {
-      // Floating point horizontal predictor
       const out = new Uint8Array(bytes.length);
       for (let y = 0; y < h; y++) {
         const off = y * rowBytes;
@@ -196,9 +194,24 @@
     return bytes;
   }
 
+  function toMicrons(val, unit) {
+    if (!Number.isFinite(val) || val <= 0) return null;
+    const u = String(unit || 'µm').toLowerCase();
+    if (u === 'nm') return val / 1000;
+    if (u === 'mm') return val * 1000;
+    if (u === 'm') return val * 1e6;
+    return val;
+  }
+
   function parseOMEXML(desc) {
-    const out = { names: {}, fluorophores: {}, pixelSize: null, sizeC: 1, sizeZ: 1, sizeT: 1, order: 'XYZCT', exposure: {} };
-    if (!desc || !/ome|DimensionOrder|Pixels/i.test(desc)) return null;
+    const out = { names: {}, fluorophores: {}, pixelSize: null, zStep: null, na: null, scope: null, sizeC: 1, sizeZ: 1, sizeT: 1, order: 'XYZCT' };
+    if (!desc) return null;
+    // Also support ImageJ spacing= metadata in ImageDescription
+    if (!/ome|DimensionOrder|Pixels/i.test(desc)) {
+      const sp = /spacing\s*=\s*([0-9.eE+-]+)/i.exec(desc);
+      if (sp) { out.zStep = parseFloat(sp[1]); return out; }
+      return null;
+    }
     const pix = /<Pixels\b([^>]+)>/i.exec(desc);
     if (pix) {
       const a = pix[1];
@@ -209,12 +222,16 @@
       out.sizeT = Math.max(1, num('SizeT') || 1);
       const ord = str('DimensionOrder');
       if (ord) out.order = ord.toUpperCase();
-      const px = num('PhysicalSizeX');
-      const unit = str('PhysicalSizeXUnit') || 'µm';
-      if (px && Number.isFinite(px) && px > 0) {
-        out.pixelSize = unit === 'nm' ? px / 1000 : unit === 'mm' ? px * 1000 : unit === 'm' ? px * 1e6 : px;
-      }
+      out.pixelSize = toMicrons(num('PhysicalSizeX'), str('PhysicalSizeXUnit'));
+      out.zStep = toMicrons(num('PhysicalSizeZ'), str('PhysicalSizeZUnit'));
     }
+    const obj = /<Objective\b([^>]+)>/i.exec(desc);
+    if (obj) {
+      const naM = /LensNA\s*=\s*"([^"]+)"/i.exec(obj[1]);
+      if (naM && Number.isFinite(parseFloat(naM[1]))) out.na = parseFloat(naM[1]);
+    }
+    if (/confocal|spinning\s*disk/i.test(desc)) out.scope = 'confocal';
+    else if (/widefield/i.test(desc)) out.scope = 'widefield';
     const chRe = /<Channel\b([^>]*?)\/?>/gi;
     let cm, ci = 0;
     while ((cm = chRe.exec(desc))) {
@@ -232,8 +249,8 @@
     const xRes = tags[282];
     const unit = tags[296] || 2;
     if (typeof xRes === 'number' && xRes > 0) {
-      if (unit === 3) return 10000 / xRes; // cm -> µm/px
-      if (unit === 2 && xRes > 1000) return 25400 / xRes; // inch -> µm/px (skip default 72dpi)
+      if (unit === 3) return 10000 / xRes;
+      if (unit === 2 && xRes > 1000) return 25400 / xRes;
     }
     return null;
   }
@@ -247,9 +264,7 @@
     const bps = Array.isArray(t[258]) ? t[258][0] : (t[258] || 8);
     const spp = t[277] || 1;
     let order = 'CZT';
-    if (ome && ome.order) {
-      order = ome.order.replace(/[^CZT]/g, '') || 'CZT';
-    }
+    if (ome && ome.order) order = ome.order.replace(/[^CZT]/g, '') || 'CZT';
     return {
       width: t[256],
       height: t[257],
@@ -263,7 +278,10 @@
       names: ome ? ome.names : null,
       fluorophores: ome ? ome.fluorophores : null,
       pixelSize: (ome && ome.pixelSize) || extractPixelSizeFromTags(t) || null,
-      isOME: !!ome
+      zStep: (ome && ome.zStep) || null,
+      na: (ome && ome.na) || null,
+      scope: (ome && ome.scope) || null,
+      isOME: !!(ome && /ome|Pixels/i.test(desc))
     };
   }
 
@@ -359,7 +377,6 @@
     }
 
     if (photo === 0) {
-      // WhiteIsZero: invert cleanly within native range
       let mx = 0;
       for (let i = 0; i < out.length; i++) if (out[i] > mx) mx = out[i];
       const top = bps === 8 ? 255 : bps === 16 ? Math.max(65535, mx) : mx;
@@ -369,14 +386,17 @@
     return { width: w, height: h, data: out, bits: bps, bands: spp, pixelSize: extractPixelSizeFromTags(t) };
   }
 
-  /** Encode a Float32Array as an uncompressed 16-bit little-endian TIFF (used by synthetic benchmark suite). */
-  function encode16(data, w, h) {
+  /** Encode a Float32Array as an uncompressed 16-bit little-endian TIFF with optional description tag. */
+  function encode16(data, w, h, desc = '') {
     const pxBytes = w * h * 2;
-    const nTags = 9;
+    const descBytes = desc ? new Uint8Array([...desc].map((c) => c.charCodeAt(0)).concat(0)) : null;
+    const nTags = descBytes ? 10 : 9;
     const headerSize = 8 + 2 + nTags * 12 + 4;
-    const buf = new ArrayBuffer(headerSize + pxBytes);
+    const descOff = headerSize;
+    const dataOff = descBytes ? headerSize + descBytes.length + (descBytes.length % 2) : headerSize;
+    const buf = new ArrayBuffer(dataOff + pxBytes);
     const dv = new DataView(buf);
-    dv.setUint16(0, 0x4949, false); // II
+    dv.setUint16(0, 0x4949, false);
     dv.setUint16(2, 42, true);
     dv.setUint32(4, 8, true);
     dv.setUint16(8, nTags, true);
@@ -388,20 +408,21 @@
       dv.setUint32(at + 8, val, true);
       at += 12;
     };
-    tag(256, 4, 1, w);         // ImageWidth
-    tag(257, 4, 1, h);         // ImageLength
-    tag(258, 3, 1, 16);        // BitsPerSample
-    tag(259, 3, 1, 1);         // Compression (none)
-    tag(262, 3, 1, 1);         // PhotometricInterpretation (BlackIsZero)
-    tag(273, 4, 1, headerSize);// StripOffsets
-    tag(277, 3, 1, 1);         // SamplesPerPixel
-    tag(278, 4, 1, h);         // RowsPerStrip
-    tag(279, 4, 1, pxBytes);   // StripByteCounts
+    tag(256, 4, 1, w);
+    tag(257, 4, 1, h);
+    tag(258, 3, 1, 16);
+    tag(259, 3, 1, 1);
+    tag(262, 3, 1, 1);
+    if (descBytes) tag(270, 2, descBytes.length, descOff);
+    tag(273, 4, 1, dataOff);
+    tag(277, 3, 1, 1);
+    tag(278, 4, 1, h);
+    tag(279, 4, 1, pxBytes);
     dv.setUint32(at, 0, true);
-    const off = headerSize;
+    if (descBytes) new Uint8Array(buf, descOff, descBytes.length).set(descBytes);
     for (let i = 0; i < data.length; i++) {
       const v = data[i];
-      dv.setUint16(off + i * 2, v <= 0 ? 0 : v >= 65535 ? 65535 : Math.round(v), true);
+      dv.setUint16(dataOff + i * 2, v <= 0 ? 0 : v >= 65535 ? 65535 : Math.round(v), true);
     }
     return new Uint8Array(buf);
   }

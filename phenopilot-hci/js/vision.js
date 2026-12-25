@@ -743,7 +743,7 @@
 
   /** Quick channel survey metrics for the Optics & Planner agents. */
   function describeChannel(raw, w, h, bits) {
-    const p05 = percentile(raw, 0.05), p50 = percentile(raw, 0.50), p99 = percentile(raw, 0.99);
+    const p01 = percentile(raw, 0.01), p05 = percentile(raw, 0.05), p50 = percentile(raw, 0.50), p99 = percentile(raw, 0.99);
     const maxPos = bits === 8 ? 255 : bits === 16 ? 65535 : Math.max(p99, 1);
     let sat = 0;
     for (let i = 0; i < raw.length; i++) if (raw[i] >= maxPos * 0.992) sat++;
@@ -756,7 +756,8 @@
     }
     diffs.sort((a, b) => a - b);
     const noise = (diffs.length ? diffs[Math.floor(diffs.length / 2)] : 1) / (0.6745 * Math.SQRT2) || 1;
-    const snr = Math.max(0, (p99 - p50) / noise);
+    const dynSpan = Math.max(p99 - p50, p50 - p01);
+    const snr = Math.max(0, dynSpan / noise);
     const bg = subtractTileBg(raw, w, h, Math.min(w, h) / 3);
     const sm = gaussian(bg, w, h, 1.4);
     const thr = Math.max(noise * 3, thresholdOtsu(sm));
@@ -781,10 +782,13 @@
     const illum = illuminationProfile(raw, w, h);
     const dog = detectSpots(sm, w, h, Math.max(noise * 4, (p99 - p50) * 0.2));
     const medDiam = diams.length ? percentile(diams, 0.5, 1) : 16;
+    const spotEnrich = +(dog.xs.length / Math.max(1, valid)).toFixed(2);
     return {
       offset: +p05.toFixed(1),
       median: +p50.toFixed(1),
+      p01: +p01.toFixed(1),
       p99: +p99.toFixed(1),
+      dynSpan: +dynSpan.toFixed(1),
       noise: +noise.toFixed(2),
       snr: +snr.toFixed(1),
       saturated: +(sat / (raw.length || 1)).toFixed(4),
@@ -797,7 +801,113 @@
       objCount: valid,
       diam: +Math.max(8, Math.min(80, medDiam)).toFixed(1),
       spotNoise: +Math.max(noise * 4.5, (p99 - p50) * 0.14).toFixed(1),
-      sampleSpots: dog.xs.length
+      sampleSpots: dog.xs.length,
+      spotEnrich
+    };
+  }
+
+  /** Detect whether an entire image has no real biological signal above camera background noise. */
+  function isBlankChannel(st) {
+    if (!st) return true;
+    const span = st.dynSpan !== undefined ? st.dynSpan : Math.max(st.p99 - st.median, st.median - (st.p01 ?? st.median));
+    return st.snr < 2.2 && span < Math.max(25, st.noise * 3.5);
+  }
+
+  /** Auto-calibrate DoG spot scale across low-mag (10x/20x) and high-mag (40x/63x) objectives. */
+  function calibrateSpotScale(sampleImages, w, h, nucDiam, spotNoise) {
+    // Images with nuclei under ~30 px use diffraction-limited scale; larger nuclei test multiple spot radii
+    if (!nucDiam || nucDiam < 30 || !sampleImages || !sampleImages.length) {
+      return { s1: 0.65, s2: 1.65, thresh: +(spotNoise * 0.85).toFixed(1), reason: 'standard 10x-20x diffraction scale' };
+    }
+    const candidates = [
+      { s1: 0.65, s2: 1.65 },
+      { s1: 1.0, s2: 2.4 },
+      { s1: 1.4, s2: 3.4 },
+      { s1: 2.0, s2: 4.5 }
+    ];
+    let best = candidates[0], bestScore = -1;
+    const thr = Math.max(spotNoise * 0.75, 25);
+    for (const c of candidates) {
+      let score = 0;
+      for (const im of sampleImages.slice(0, 2)) {
+        const bg = subtractTileBg(im, w, h, Math.max(40, nucDiam * 3));
+        const sp = detectSpots(bg, w, h, thr, c.s1, c.s2);
+        const meanV = sp.vals.length ? sp.vals.reduce((a, b) => a + b, 0) / sp.vals.length : 0;
+        // Prefer scales yielding strong peak response with reasonable spot density (avoid noise explosion)
+        const densityPenalty = sp.xs.length > 600 ? 0.3 : 1;
+        score += Math.log1p(sp.xs.length) * meanV * densityPenalty;
+      }
+      if (score > bestScore) { bestScore = score; best = c; }
+    }
+    return { s1: best.s1, s2: best.s2, thresh: +(spotNoise * 0.82).toFixed(1), reason: `auto-tuned for ${Math.round(nucDiam)}px nuclei (s1=${best.s1}, s2=${best.s2})` };
+  }
+
+  /** Active Human-in-the-Loop Learner: optimizes segmentation parameters against user-marked
+   *  missed cells (+) and false positives (-) directly in the browser. */
+  function learnFromCorrections(raw, w, h, baseSeg, corrections) {
+    const missed = (corrections && corrections.missed) || [];
+    const falsePos = (corrections && corrections.falsePos) || [];
+    if (!missed.length && !falsePos.length) return null;
+
+    const baseDiam = baseSeg.diam || 18;
+    const methods = ['otsu', 'li', 'triangle', 'local'];
+    const scales = [0.65, 0.8, 0.95, 1.1, 1.3];
+    const splits = [0.7, 1.0, 1.3];
+    const diams = [Math.max(8, Math.round(baseDiam * 0.8)), baseDiam, Math.min(70, Math.round(baseDiam * 1.2))];
+
+    const evalCfg = (cfg) => {
+      const seg = segmentNuclei(raw, w, h, cfg);
+      const sc = scoreMask(seg.labels, seg.count, raw, w, h, cfg.diam);
+      let hitMissed = 0;
+      const seenLabels = new Set();
+      for (const pt of missed) {
+        const x = Math.max(0, Math.min(w - 1, Math.round(pt.x)));
+        const y = Math.max(0, Math.min(h - 1, Math.round(pt.y)));
+        // Check a 3px radius around clicked point
+        let found = 0;
+        for (let dy = -3; dy <= 3 && !found; dy++) {
+          for (let dx = -3; dx <= 3 && !found; dx++) {
+            const yy = y + dy, xx = x + dx;
+            if (yy >= 0 && yy < h && xx >= 0 && xx < w && seg.labels[yy * w + xx]) found = seg.labels[yy * w + xx];
+          }
+        }
+        if (found) { hitMissed++; seenLabels.add(found); }
+      }
+      let rejectedFP = 0;
+      for (const pt of falsePos) {
+        const x = Math.max(0, Math.min(w - 1, Math.round(pt.x)));
+        const y = Math.max(0, Math.min(h - 1, Math.round(pt.y)));
+        if (!seg.labels[y * w + x]) rejectedFP++;
+      }
+      const recallM = missed.length ? hitMissed / missed.length : 1;
+      const specFP = falsePos.length ? rejectedFP / falsePos.length : 1;
+      // Distinct labels reward splitting merged cells when user clicks multiple nearby missed centers
+      const splitBonus = missed.length >= 2 ? (seenLabels.size / missed.length) * 0.12 : 0;
+      const objective = 0.45 * recallM + 0.35 * specFP + 0.20 * sc.total + splitBonus;
+      return { cfg, segCount: seg.count, selfScore: sc.total, hitMissed, rejectedFP, objective: +objective.toFixed(4) };
+    };
+
+    const before = evalCfg(baseSeg);
+    let best = before;
+    // Focused grid search around base parameters (fast <250ms on typical FOV)
+    for (const method of methods) {
+      for (const scale of scales) {
+        const r = evalCfg({ method, scale, split: baseSeg.split || 1.0, diam: baseDiam });
+        if (r.objective > best.objective) best = r;
+      }
+    }
+    for (const diam of diams) {
+      for (const split of splits) {
+        const r = evalCfg({ method: best.cfg.method, scale: best.cfg.scale, split, diam });
+        if (r.objective > best.objective) best = r;
+      }
+    }
+    return {
+      before,
+      after: best,
+      improved: best.objective > before.objective + 0.005,
+      missedTotal: missed.length,
+      fpTotal: falsePos.length
     };
   }
 
@@ -806,7 +916,7 @@
     thresholdOtsu, thresholdLi, thresholdTriangle, maskLocalAdaptive,
     labelCC, fillHoles, edt, watershed, gradMag, focusScore,
     shapes, filterCompact, segmentNuclei, segmentCells, expandRings,
-    scoreMask, detectSpots, describeChannel
+    scoreMask, detectSpots, describeChannel, isBlankChannel, calibrateSpotScale, learnFromCorrections
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = PP;
 })(typeof self !== 'undefined' ? self : globalThis);

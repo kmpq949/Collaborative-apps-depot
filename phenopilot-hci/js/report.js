@@ -278,13 +278,21 @@
       location: st.input.location,
       instrument: st.instrument,
       format: st.format.name,
+      pixelSize: st.pixelSize,
+      zStep: st.zStep,
       channels: st.channels.map((c) => ({ id: c, name: st.label(c) })),
       recipe: st.recipe,
       plateMap: st.plateMap,
       concUnit: st.concUnit,
+      verdicts: st.verdicts || {},
+      reviewQueue: st.reviewQueue || [],
       qcSummary: st.qcStats,
       primaryReadout: s.primary,
+      headline: s.headline,
+      subAnswers: s.subAnswers || [],
       findings: s.findings,
+      synergy: s.synergy || null,
+      cellPainting: s.cellPainting || null,
       doseResponse: s.fits.map((f) => ({
         compound: f.compound, ok: f.ok, reason: f.reason,
         ec50: f.ok ? f.ec50 : undefined, ci95: f.ok ? f.ci : undefined, r2: f.r2, hill: f.hill
@@ -298,40 +306,49 @@
     const prim = s.readouts.find((d) => d.id === s.primary);
     const pm = s.zMetrics[s.primary];
     const A = PP.agents.fmt;
-    const top = s.rows.filter((g) => g.used.length).slice().sort((a, b) => Math.abs(b.z[s.primary] || 0) - Math.abs(a.z[s.primary] || 0)).slice(0, 25);
+    const top = (s.evalRows || s.rows).filter((g) => g.used.length).slice().sort((a, b) => Math.abs(b.z[s.primary] || 0) - Math.abs(a.z[s.primary] || 0)).slice(0, 25);
     return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PhenoPilot HCI — Executive Scientific Report</title>
 <style>
-body{font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#0f172a;max-width:980px;margin:28px auto;padding:0 20px;background:#fff}
-h1{font-size:26px;letter-spacing:-.02em;margin:0 0 6px}h2{font-size:17px;margin:28px 0 10px;border-bottom:1px solid #e2e8f0;padding-bottom:6px}
-.sub{color:#475569;font-size:13px;margin-bottom:20px}
-.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0}
-.kpi{border:1px solid #e2e8f0;border-radius:8px;padding:12px}.kpi small{color:#64748b;display:block;font-size:11px;text-transform:uppercase;letter-spacing:.04em}
-.kpi strong{font-size:22px;font-variant-numeric:tabular-nums}
-table{width:100%;border-collapse:collapse;font-size:12.5px}th,td{padding:6px 8px;border-bottom:1px solid #e2e8f0;text-align:left}
-th{background:#f8fafc;font-weight:600}.n{text-align:right;font-variant-numeric:tabular-nums}
-.warn{color:#b45309;font-weight:600}.ok{color:#0f766e;font-weight:600}.fig{margin:14px 0;padding:12px;border:1px solid #e2e8f0;border-radius:8px;background:#fff}
+body{font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#000;max-width:980px;margin:0 auto 32px;padding:0;background:#fff}
+.hero{background:#8a0051;color:#fff;padding:24px 28px;border-bottom:8px solid #efab00}
+.hero h1{font-size:24px;letter-spacing:-.02em;margin:0 0 6px;color:#fff}.hero .sub{color:#fff;font-size:13px;opacity:.95}
+.body{padding:20px 28px}
+h2{font-size:17px;margin:26px 0 10px;border-bottom:2px solid #8a0051;padding-bottom:5px;color:#000}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:16px 0}
+.kpi{border:1px solid #e4c9d8;border-top:4px solid #8a0051;border-radius:6px;padding:10px 12px;background:#fff}
+.kpi small{color:#000;display:block;font-size:11px;font-weight:700;text-transform:uppercase}
+.kpi strong{font-size:22px;color:#000;font-variant-numeric:tabular-nums}
+.sub-ans{display:grid;gap:8px;margin:12px 0}.sub-ans div{padding:9px 12px;border-left:4px solid #efab00;background:#fbf4f8}
+table{width:100%;border-collapse:collapse;font-size:12.5px}th,td{padding:6px 8px;border-bottom:1px solid #e4c9d8;text-align:left;color:#000}
+th{background:#fbf4f8;font-weight:700}.n{text-align:right;font-variant-numeric:tabular-nums}
+.warn{background:#efab00;color:#000;font-weight:700;padding:1px 6px;border-radius:3px}.ok{color:#8a0051;font-weight:700}
+.fig{margin:14px 0;padding:12px;border:1px solid #e4c9d8;border-radius:6px;background:#fff}
 .fig svg{max-width:100%;height:auto;display:block}
-@media print{body{margin:0;max-width:none}.fig{break-inside:avoid}}
+@media print{body{max-width:none}.fig{break-inside:avoid}}
 </style></head><body>
-<h1>${esc(s.findings[0] ? s.findings[0].text : 'PhenoPilot HCI Report')}</h1>
-<div class="sub"><strong>Question:</strong> ${esc(st.input.goal || 'Multi-parametric profiling')}<br>
-Dataset: ${esc(st.instrument)} (${esc(st.format.name)}) &middot; ${st.wells.length} wells &middot; ${st.fields.length} fields &middot; ${esc(st.finished || '')} &middot; PhenoPilot HCI v${esc(st.version)} &middot; Research Use Only</div>
+<div class="hero">
+  <h1>${esc(s.headline || (s.findings[0] ? s.findings[0].text : 'PhenoPilot HCI Report'))}</h1>
+  <div class="sub"><strong>Question:</strong> ${esc(st.input.goal || 'Multi-parametric profiling')}<br>
+  ${esc(st.instrument)} (${esc(st.format.name)}) &middot; ${st.wells.length} wells &middot; ${st.fields.length} fields &middot; ${esc(st.finished || '')} &middot; PhenoPilot HCI v${esc(st.version)} &middot; Research Use Only</div>
+</div>
+<div class="body">
 <div class="kpis">
   <div class="kpi"><small>Assay Z&prime;</small><strong>${Number.isFinite(pm.zPrime) ? pm.zPrime.toFixed(2) : 'N/A'}</strong></div>
   <div class="kpi"><small>Selective Hits</small><strong>${s.hits.length}</strong></div>
   <div class="kpi"><small>Toxic Confounders</small><strong>${s.confoundedHits.length}</strong></div>
   <div class="kpi"><small>Focus QC Pass</small><strong>${st.qcStats.passedN}/${st.fields.length}</strong></div>
 </div>
-${st.narrative ? `<h2>AI-Assisted Scientific Interpretation (${esc(st.planner)})</h2><p>${esc(st.narrative)}</p>` : ''}
-<h2>Critic &amp; Analyst Findings</h2><ul>${s.findings.map((f) => `<li><span class="${f.tone === 'warn' ? 'warn' : f.tone === 'ok' ? 'ok' : ''}">${esc(f.text)}</span> <span style="color:#475569">${esc(f.evidence)}</span></li>`).join('')}</ul>
+${(s.subAnswers && s.subAnswers.length > 1) ? `<h2>Multi-Part Question Breakdown</h2><div class="sub-ans">${s.subAnswers.map((a) => `<div><strong>${esc(a.topic)}:</strong> ${esc(a.text)}</div>`).join('')}</div>` : ''}
+${st.narrative ? `<h2>Interpretation (${esc(st.planner)})</h2><p>${esc(st.narrative)}</p>` : ''}
+<h2>Critic &amp; Analyst Findings</h2><ul>${s.findings.map((f) => `<li><span class="${f.tone === 'warn' ? 'warn' : f.tone === 'ok' ? 'ok' : ''}">${esc(f.text)}</span> ${esc(f.evidence)}</li>`).join('')}</ul>
 ${svgs.map((f) => `<div class="fig"><h2 style="margin:0 0 8px;border:0;padding:0">${esc(f.title)}</h2>${f.html}</div>`).join('')}
 <h2>Top Ranked Wells — ${esc(prim.label)}</h2>
 <table><tr><th>Well</th><th>Compound</th><th>Dose</th><th>Class</th><th class="n">Value</th><th class="n">Robust z</th><th class="n">FDR q</th><th class="n">Cells</th></tr>
-${top.map((g) => `<tr><td>${esc(g.well)}</td><td>${esc(g.info.compound || g.info.role)}</td><td>${g.info.conc !== null ? esc(g.info.conc + ' ' + st.concUnit) : ''}</td><td>${esc(s.hitClasses[g.key])}</td><td class="n">${A(g.v[s.primary])}</td><td class="n">${A(g.z[s.primary])}</td><td class="n">${Number.isFinite(g.q[s.primary]) ? g.q[s.primary].toExponential(1) : '—'}</td><td class="n">${Math.round(g.v.count)}</td></tr>`).join('')}
+${top.map((g) => `<tr><td>${esc(g.well)}</td><td>${esc(g.info.compound || g.info.role)}</td><td>${g.info.conc !== null ? esc(g.info.conc + ' ' + st.concUnit) : ''}</td><td>${esc(s.hitClasses[g.key])}</td><td class="n">${A(g.v[s.primary])}</td><td class="n">${A(g.z[s.primary])}</td><td class="n">${Number.isFinite(g.q[s.primary]) ? g.q[s.primary].toExponential(1) : '—'}</td><td class="n">${Math.round(g.v.count || 0)}</td></tr>`).join('')}
 </table>
-<h2>Agent Provenance Trace</h2><ol>${st.trace.map((t) => `<li><strong>[${esc(t.agent)}]</strong> ${esc(t.text)}${t.evidence ? `<br><small style="color:#64748b">${esc(t.evidence).replace(/\n/g, '<br>')}</small>` : ''}</li>`).join('')}</ol>
-</body></html>`;
+<h2>Agent Provenance Trace</h2><ol>${st.trace.map((t) => `<li><strong>[${esc(t.agent)}]</strong> ${esc(t.text)}${t.evidence ? `<br><small>${esc(t.evidence).replace(/\n/g, '<br>')}</small>` : ''}</li>`).join('')}</ol>
+</div></body></html>`;
   }
 
   PP.report = { esc, csvCell, toCSV, crc32, makeZip, buildXLSX, wellsCSV, cellsBlob, workbookXLSX, recipeJSON, htmlReport, formatCol };

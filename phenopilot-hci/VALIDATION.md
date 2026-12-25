@@ -1,36 +1,30 @@
-# Validation & Limitations
+# Validation & Honest Limitations (PhenoPilot HCI v3.0)
 
-This document reports **only what has actually been measured** in automated tests and benchmarks, and explicitly states what has not yet been validated on real wet-lab plates.
+This document records **only what has actually been measured** in automated tests (`npm test` and `python3 -m unittest discover -s tests`) and explicitly states what has not yet been tested on real wet-lab plates.
 
-## 1. Synthetic 60-Well γH2AX DNA Damage Screen (16-bit TIFF, Harmony Naming)
+## 1. Automated Multi-Domain & Reliability Test Suite (9/9 Node + 6/6 Python)
 
-Executed end-to-end by `npm test` (`tests/engine.test.mjs`) with zero user-supplied segmentation parameters. The plate includes optical vignetting, a planted selective active compound (`PP-104`, EC50 = 0.25 µM), a planted inactive control (`PP-208`), a planted cytotoxic confounder (`Stauro-X`, causing severe cell loss and nuclear condensation at ≥1 µM), and one deliberately defocused well (`F06`).
-
-| Metric | Planted / Expected | Recovered by PhenoPilot HCI |
+| Suite / Domain | What Was Tested | Observed Outcome |
 | --- | --- | --- |
-| Assay Z&prime; | High separation | **0.904** (SSMD 37.22, S/B 10.65) |
-| Foci / cell correlation vs. ground truth | — | **r = 0.9999** |
-| Max well cell-count error | Low | **7.14%** |
-| Active compound (`PP-104`) EC50 | 0.25 µM | **0.239 µM** (95% CI 0.224–0.249 µM, R&sup2; = 0.9988) |
-| Inactive compound (`PP-208`) | No curve fit | **Refused** (`ok: false`) |
-| Cytotoxic confounder (`Stauro-X`) | Flagged as toxic confounder | **3 wells flagged** |
-| Out-of-focus well (`F06`) | Auto-excluded | **Excluded** by robust MAD focus QC |
-| Locked Recipe JSON round-trip | Exact reproducibility | **Identical** cell counts across all wells |
-| Privacy digest check | No local paths leaked | **Verified** (`Demo_DDR_Plate` stripped) |
+| **γH2AX DNA Damage + Viability (60w, 16-bit TIFF)** | Two-part question headline, blurred well `F06`, toxic confounder `Stauro-X`, active `PP-104` (EC50 = 0.25 µM), inactive `PP-208` | Multi-part headline & ≥2 sub-clauses generated; `Z′ > 0.70`; `F06` auto-excluded & queued in Review List; `PP-104` EC50 within 25% of 0.25 µM; `Stauro-X` toxic confounder flagged |
+| **Dim CellBrite Plasma Membranes (12w)** | Multi-scale 2D Hessian ridge + closed-loop priority-queue watershed | Closed-loop mode auto-activated (`mem|ratio` primary); ~81% mean ridge completeness |
+| **3D Spheroid Drug Penetration (8w × 7Z)** | Reads `PhysicalSizeZ` (6.0 µm) from OME-XML; 3D volume, attenuation, radial depth $z_{1/2}$ | Exact `zStep = 6.0 µm` read; deep-penetrating compound recovered strictly higher $z_{1/2}$ than poor-penetrating control |
+| **Brightfield Organoid Growth (8w × 4T)** | Bidirectional SNR & label-free rim/absorption segmentation across 4 timepoints | Vehicle fold-growth > drug-inhibited fold-growth across all 8 wells |
+| **4-Phase Cell Cycle & Responders (16w)** | DNA 2N/4N + EdU (S) + pH3 (M) + single-cell responder gating | G1/S/G2/M & `% Responders` tables computed cleanly |
+| **Drug Combination Grid (16w)** | 4×4 `PARPi × ATRi` Bliss Independence & HSA excess | Positive Bliss excess (`> +0.05`) recovered cleanly |
+| **Mitochondrial Network & Mitophagy (12w)** | Optional RL deconvolution (`light`), skeleton length, no body stain, lysosome-on-mito enrichment | Mitophagy inducer enrichment strictly above normal control |
+| **Cell Painting Mechanism Matching (12w)** | Blinded compounds matched against plate-embedded `moa` reference centroids | All 3 blinded wells scored with cosine similarity & margin |
+| **ADC Uptake Kinetics (12w × 4T)** | Intracellular vs membrane share + lysosomal delivery + exponential $t_{1/2}$ fit | Exponential uptake kinetics fitted (`ok: true`) |
+| **Live-Cell Fate Tracking (9w × 5T)** | Frame-to-frame nucleus linking for divisions & cell deaths | Per-frame & cumulative floor rates computed across all 9 wells |
+| **Active Learning From Corrections** | User-marked missed dim cells (`+`) & false positives (`−`) | Re-optimized config captured 2/2 missed cells and improved objective score |
+| **Input Reliability Hardening** | Shuffled file order, corrupt TIFF file, completely blank noise plate, plain well name `C05_w1.tif` | Shuffled files matched bit-for-bit; corrupt file skipped cleanly with remaining 11/12 wells measured; blank plate rejected; `C05_w1.tif` parsed as well `C05`, channel `w1` |
+| **Workstation CLI (`bin/phenopilot.mjs`)** | Native 8-bit PNG plate ingestion + `--recipe` JSON reload + `.xlsx` export | Exact CSV reproduction between initial PNG run and locked `--recipe` re-run; valid ZIP/OOXML `.xlsx` written |
+| **Companion Bridge Security (`bridge.py`)** | Path traversal, outside-root denial, extension filter, S3 allowlist | 6/6 Python security tests pass |
 
-*Caveat:* Synthetic cells are cleaner than real biological tissue or tightly overlapping cancer cell lines. These numbers prove algorithmic correctness, end-to-end pipeline wiring, and statistical calibration—not guaranteed real-plate accuracy.
+## 2. Not Yet Validated (Important Before Screening Decisions)
 
-## 2. Additional Multi-Assay End-to-End Tests
-
-- **NF-κB p65 Translocation (24 wells, ImageXpress `w1/w2/w3`):** Correctly identified `w2|ncRatio` as primary readout and fitted a valid 4PL dose-response curve (`ok: true`).
-- **ADC Trafficking & LAMP1 Colocalization (16 wells, Yokogawa `C01/C02/C03`):** Correctly parsed vendor channel names and computed cross-channel Pearson `r` and Manders `M1` colocalization readouts.
-- **16-bit TIFF Round-Trip:** Exact pixel-by-pixel fidelity preserved.
-- **Companion Bridge Security (`tests/test_bridge.py`):** 6/6 tests pass (path traversal defense, allowlist enforcement for roots & S3, extension filtering, read-only access).
-
-## 3. Known Limitations & Not Yet Validated
-
-- **Classical Segmentation Only:** Dense overlapping nuclei, irregular mesenchymal cytoplasms, or 3D organoids/spheroids may merge or under-segment compared to trained deep learning models (Cellpose, StarDist). Always inspect segmentation outlines on a representative field before acting on hits.
-- **2D Maximum Intensity Projection (MIP):** Multi-plane Z-stacks are projected to 2D rather than segmented volumetrically in 3D.
-- **Not Yet Benchmarked on Real Multi-Instrument Plates:** Filename parsers follow published vendor conventions (Harmony, ImageXpress, CellInsight, Yokogawa, EVOS, IN Cell) and pass unit tests, but have not yet been run against real archived customer plates from each vendor.
-- **No OME-Zarr Streaming Yet:** OME-Zarr directories display a clear message requesting TIFF/OME-TIFF export or folder intake.
-- **Single-Plate Inference:** Always confirm nominated hits on an independent biological replicate plate (export the **Recipe JSON** to lock identical segmentation parameters across replicates).
+- **Real wet-lab plates from your own microscopes**, including your real **CellBrite** dim-membrane dataset, real 3D spheroid stacks, and real multi-channel Harmony/ImageXpress/EVOS plates.
+- **Classical segmentation limits**: Dense overlapping cancer nuclei, irregular mesenchymal cytoplasms, or tightly packed 3D tissue may merge or under-segment compared to trained deep-learning models (Cellpose / StarDist). Use the **Review Queue** and **Active Learning** correction tools on representative fields before nominating hits.
+- **Format conversions**: Proprietary `.czi`, `.nd2`, and `.lif` files still need exporting to TIFF/OME-TIFF (e.g., via Bio-Formats/Fiji) before intake.
+- **Time-lapse divisions & deaths**: Nearest-neighbor tracking treats divisions crossing another cell or dying cells exiting the border conservatively — treat rates as a floor.
+- **Confirm on a biological replicate**: Export the **Recipe JSON** and apply it identically to a replicate plate (in browser or via `phenopilot --recipe`) before making lead-selection decisions.

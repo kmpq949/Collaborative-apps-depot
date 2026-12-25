@@ -1,68 +1,61 @@
-# PhenoPilot HCI
+# PhenoPilot HCI v3.0
 
-**Autonomous 6-agent high-content imaging analysis workbench** — zero-install, 100% client-side in your browser. Point it at any high-content microscopy dataset location and ask a scientific question.
+**Autonomous 6-agent high-content imaging workbench** — zero-install browser tool + matching workstation command-line engine (`phenopilot`). Point it at a plate and ask a single- or two-part question in plain English.
 
-**Live browser app:** https://kmpq949.github.io/Collaborative-apps-depot/phenopilot-hci/  
+**Live app:** https://kmpq949.github.io/Collaborative-apps-depot/phenopilot-hci/  
 **Lab Apps Hub:** https://kmpq949.github.io/Collaborative-apps-depot/
 
-All microscopy images are decoded and analyzed locally inside browser memory and are **never uploaded** to external servers. *Research Use Only.*
+Images stay strictly on your computer in both the browser and workstation versions. *Research Use Only.*
 
 ---
 
-## Why Leaders & Scientists Adopt PhenoPilot HCI
+## Key Capabilities
 
-1. **Universal Dataset Intake** — Accepts local folders / mapped network drives (**Choose Folder**, drag & drop), CORS-enabled `https://` directories or direct image URLs, public `s3://bucket/prefix` buckets, and (via optional read-only `bridge.py`) typed local/UNC/NFS paths and private S3 buckets.
-2. **Native Multi-Vendor TIFF / OME-TIFF Engine** — Pure-JS decoder for 8/16/32-bit unsigned/signed/float TIFF, BigTIFF, striped & tiled, uncompressed/LZW/Deflate/PackBits with horizontal & float predictors, plus **OME-XML** & **Harmony `Index.xml`** metadata parsing.
-3. **Six Auditable, Closed-Loop Agents**
-   - **Scout**: Discovers files, parses vendor naming (**Operetta/Opera Phenix**, **ImageXpress**, **CellInsight**, **EVOS M7000**, **Yokogawa CellVoyager**, **IN Cell**, generic well patterns), validates completeness & bit depth.
-   - **Optics**: Measures SNR, MAD noise floor, saturation %, focus sharpness (Tenengrad + Laplacian), and corner-to-center **illumination vignetting** (with optional retrospective flat-field correction).
-   - **Planner**: Maps your natural-language goal to an editable **Assay Blueprint** and runs a **12-config Self-Tuning Segmentation Tournament** scored on 6 morphological criteria. Supports a **Human-in-the-Loop checkpoint** before full plate execution.
-   - **Vision**: Parallel Web Worker segmentation & multi-compartment feature extraction (28+ features: morphology, intensity, N/C ratio, DoG foci/spots, Pearson/Manders M1-M2/Li ICQ colocalization, DNA content, nearest-neighbor distance) with **adaptive self-healing rescue retries** for difficult fields.
-   - **Critic**: Auto-excludes out-of-focus fields, flags positional **edge effects**, separates **selective active hits** from **cytotoxic confounders**, computes `Z′`, `SSMD`, `S/B`, and **Benjamini-Hochberg FDR q-values**.
-   - **Analyst**: Fits multi-start **4PL EC50/IC50 curves** with residual bootstrap **95% CIs** (honestly refusing flat/underpowered/extrapolated curves), performs **PCA + K-Means MoA clustering** with biological loadings, and powers a **grounded Q&A console**.
-4. **Leadership-Ready Offline Exports**
-   - **Executive HTML Report** (printable to PDF with embedded SVGs)
-   - **6-Sheet Excel `.xlsx`** (zero-dependency pure-JS OOXML generator)
-   - **Wells CSV** & streaming **Single-Cell CSV** (formula-injection safe)
-   - **Locked Recipe `.json`** for reproducible Plate 2..N analysis
+- **Cells & Single-Cell Analysis**: Counts, auto-scaled foci/puncta (adapts across 10×–63×), marker intensity, **4-phase cell cycle** (DNA + EdU + pH3), **single-cell responder gating** (resistant subsets), and **Cell Painting MoA matching**.
+- **Closed-Loop Dim Membranes**: Multi-scale 2D Hessian ridge enhancement + noise-calibrated priority-queue watershed (inspired by `MembraneColoc Studio`) for dim CellBrite stains, with membrane completeness QC.
+- **3D Spheroids & Brightfield Organoids**: Reads `z-step` from OME-XML / Harmony `Index.xml` or prompts you before running; computes 3D volume, optical depth attenuation, and half-penetration depth ($z_{1/2}$). Label-free brightfield organoid segmentation & longitudinal growth tracking.
+- **Inside the Cell**: Mitochondrial network skeletonization & fragmentation (works with or without a cell-body stain), membrane potential inside network, **mitophagy enrichment**, and **ADC internalization + exponential uptake kinetics ($t_{1/2}$)**.
+- **Time-Lapse & Combinations**: Live-cell division and death fate tracking with per-frame rates; **Bliss Independence & HSA drug synergy** for 2-drug combination grids.
+- **Two-Part Question Headlines**: Compound questions produce a unified multi-part executive headline plus clause-by-clause breakdowns for every biological question asked.
+- **Human-in-the-Loop Control & Active Learning**:
+  - Pause before measuring the full plate; inspect a ranked **Review Queue of Doubtful Fields** and record Approve / Exclude verdicts.
+  - **Learn From Your Corrections**: Mark missed cells (`+`) or false positives (`−`) directly on any microscopy field and let PhenoPilot re-optimize segmentation parameters against your marks.
+- **Optional 2D RL Deconvolution**: Off by default (best suited for hazy/dim organelle networks; opt-in for spots).
 
 ---
 
-## Instant Built-In Benchmark Demos
+## Workstation Command-Line Engine (`bin/phenopilot.mjs`)
 
-Launch any of three realistic synthetic **16-bit TIFF** plates with one click (zero downloads):
-- **γH2AX DNA Damage Screen (60 wells)** — Selective active compound (planted EC50 = 0.25 µM), cytotoxic confounder (`Stauro-X`), inactive control, deliberate out-of-focus well (`F06`), and optical vignetting.
-- **NF-κB p65 Translocation (24 wells)** — Dose-dependent cytoplasm-to-nucleus shuttling (`Nuc:Cyto` ratio).
-- **ADC Trafficking & Colocalization (16 wells)** — Puncta internalization + cross-channel LAMP1 overlap.
-
----
-
-## Usage Modes
-
-### 1. Live Browser (GitHub Pages) or Offline Lab Workstation (`file://`)
-Open the live URL above, or download this folder and double-click `index.html` directly — **zero external CDN dependencies**, works air-gapped.
-
-### 2. Optional Local / Private S3 Companion Bridge (`bridge.py`)
-```bash
-# Allow read-only browsing of local or mapped network plate folders:
-python3 bridge.py --root /data/plates
-
-# Optional private S3 via your own AWS credentials (requires boto3):
-pip install boto3
-python3 bridge.py --s3 my-bucket/hci-plates
-```
-Binds to `127.0.0.1` by default, enforces realpath allowlists, rejects cross-origin requests, and exposes **no write/delete endpoints**. Optional LLM planning/interpretation (`ANTHROPIC_API_KEY`, configurable via `PHENOPILOT_MODEL` and `PHENOPILOT_LLM_URL`) transmits **only metadata and summary numbers — never raw images or file paths**.
-
-### 3. Domino Data Lab
-Publish this repository using the root `app.sh` (shared Hub) or set `APP_SUBDIR=phenopilot-hci` for a standalone App. Optionally set `PHENOPILOT_ROOTS` (colon-separated paths) or `PHENOPILOT_S3` (comma-separated prefixes) to enable server-side read-only browsing.
-
----
-
-## Development & Automated Tests
+Runs the exact same engine offline on your workstation — natively reading **TIFF, OME-TIFF, PNG, and JPEG** and loading **saved Recipe JSON** files:
 
 ```bash
-npm test                                  # Zero-dependency Node unit + 3-assay end-to-end tests
-python3 -m unittest discover -s tests     # Security & access-control tests for bridge.py
+node bin/phenopilot.mjs ./Plate07/Images \
+  --ask "Which compounds raise γH2AX foci AND preserve viability?" \
+  --map platemap.csv \
+  --out ./plate07-report --cells
+
+# Reuse saved settings identically on Plate 2..N:
+node bin/phenopilot.mjs ./Plate08/Images --recipe ./plate07-report/phenopilot-recipe.json --out ./plate08-report
 ```
 
-See [`VALIDATION.md`](./VALIDATION.md) for current validation scope and limitations.
+Exports from `.czi`, `.nd2`, and `.lif` should be converted to TIFF/OME-TIFF first.
+
+---
+
+## Optional Local / Private S3 Bridge (`bridge.py`) & Domino Data Lab
+
+```bash
+python3 bridge.py --root /data/plates                # local/network shares (127.0.0.1 read-only)
+pip install boto3 && python3 bridge.py --s3 bucket/prefix
+```
+
+On **Domino Data Lab**, publish the root `app.sh` (shared Lab Apps Hub) or set `APP_SUBDIR=phenopilot-hci` for a standalone App (with optional `PHENOPILOT_ROOTS` and `PHENOPILOT_S3`).
+
+## Automated Tests
+
+```bash
+npm test                                  # Unit, reliability, 10-assay & CLI tests
+python3 -m unittest discover -s tests     # Companion bridge security tests
+```
+
+See [`VALIDATION.md`](./VALIDATION.md) for measured results and honest limitations.

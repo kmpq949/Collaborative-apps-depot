@@ -37,8 +37,10 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
 
-      - name: Syntax check JS modules
-        run: for f in js/*.js; do node --check "$f"; done
+      - name: Syntax check JS modules & CLI
+        run: |
+          for f in js/*.js; do node --check "$f"; done
+          node --check bin/phenopilot.mjs
 
       - name: Check Domino app.sh syntax
         run: bash -n app.sh
