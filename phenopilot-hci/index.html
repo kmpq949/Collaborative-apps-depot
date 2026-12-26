@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>PhenoPilot HCI v4.0 — Autonomous Conventional-to-Advanced Microscopy Platform</title>
-  <meta name="description" content="Point PhenoPilot HCI v4.0 at any microscopy dataset (TIFF, OME-TIFF, OME-Zarr NGFF v0.4, PNG, JPEG) and ask single- or multi-part questions. Spans cells, foci, dim CellBrite membranes, true 3D spheroids & volumetric morphometry, brightfield organoids, organelle networks, ADC trafficking, 4D lineages, neurites & Sholl, multiplexed spatial tissue biology, super-res FRC/DBSCAN, FRAP & Ca2+ spikes, brushstroke Random Forest pixel classification, sandboxed custom metrics, vendor concordance, and GraphPad Prism export — 100% local.">
+  <title>PhenoPilot HCI v5.0 — Autonomous Conventional-to-Advanced Microscopy Platform</title>
+  <meta name="description" content="PhenoPilot HCI v5.0: zero-install browser workbench + workstation CLI spanning conventional HCI through 3D/4D, spatial biology, neurite Sholl, FRET, wound-healing, super-res FRC/DBSCAN, multi-class RF, object phenotype classifier, single-cell lasso gating, locked-LUT publication figures, multi-plate campaigns, GR50, B-score, Loewe/ZIP synergy, Grit scores, and ground-truth IoU/F1/PQ benchmarking.">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28' fill='%238a0051' stroke='%23efab00' stroke-width='2.2'%3E%3Crect x='2' y='2' width='24' height='24' rx='6'/%3E%3Ccircle cx='14' cy='14' r='5' fill='none'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/styles.css?v=4.0">
+  <link rel="stylesheet" href="css/styles.css?v=5.0">
 </head>
 <body>
   <header class="dock" aria-label="Dataset location and scientific question">
@@ -20,8 +20,8 @@
             <line x1="6" y1="14" x2="9" y2="14"/><line x1="19" y1="14" x2="22" y2="14"/>
           </svg>
           <div>
-            <h1>PhenoPilot HCI <span class="ver-pill">v4.0</span></h1>
-            <span>Autonomous 6-Agent Conventional-to-Advanced Microscopy Workbench &middot; Browser + Workstation CLI</span>
+            <h1>PhenoPilot HCI <span class="ver-pill">v5.0</span></h1>
+            <span>Autonomous 6-Agent Core-Facility &amp; Discovery Microscopy Platform &middot; Browser + Workstation CLI</span>
           </div>
         </div>
         <span class="privacy-note" id="whereBadge"><i class="privacy-dot"></i><span id="whereText">Images stay on your computer (100% local)</span></span>
@@ -42,21 +42,23 @@
           <button type="button" id="btnPickDir">Choose Folder / .zarr</button>
           <button type="button" id="btnPickFiles">Choose Files</button>
           <select id="demoSelect" aria-label="Run a built-in synthetic benchmark plate">
-            <option value="">Try any of the 14 built-in 16-bit demo plates…</option>
+            <option value="">Try any of the 16 built-in 16-bit demo plates…</option>
             <option value="ddr">1. DNA damage foci + viability (60w, 2D)</option>
             <option value="membrane">2. Dim CellBrite plasma membranes (12w, 2D)</option>
-            <option value="spheroid">3. True 3D spheroid depth &amp; morphometry (8w × 7Z)</option>
+            <option value="spheroid">3. True 3D spheroid depth, morphometry &amp; 3D WS (8w × 7Z)</option>
             <option value="organoid">4. Brightfield organoid growth (8w × 4T)</option>
             <option value="cellcycle">5. Resistant subset &amp; EdU/pH3 cell cycle (16w)</option>
-            <option value="synergy">6. Drug combination grid — Bliss &amp; HSA (16w)</option>
+            <option value="synergy">6. Drug combination grid — Bliss, HSA, Loewe &amp; ZIP (16w)</option>
             <option value="mito">7. Mitochondrial network &amp; mitophagy (12w)</option>
-            <option value="painting">8. Cell Painting mechanism matching (12w)</option>
+            <option value="painting">8. Cell Painting MoA &amp; Grit score (12w)</option>
             <option value="adc">9. ADC uptake kinetics &amp; lysosomes (12w × 4T)</option>
-            <option value="fate">10. 4D live-cell lineage, divisions &amp; deaths (9w × 5T)</option>
+            <option value="fate">10. 4D live-cell lineage, tracks, divisions &amp; deaths (9w × 5T)</option>
             <option value="neurite">11. Neurite outgrowth, Sholl &amp; synapses (8w, 2D)</option>
             <option value="spatial">12. Multiplexed tissue spatial biology (8w, 2D)</option>
             <option value="superres">13. Super-res FRC resolution &amp; DBSCAN (6w, 2D)</option>
             <option value="functional">14. Functional FRAP &amp; Ca²⁺ oscillations (6w × 10T)</option>
+            <option value="wound">15. Brightfield scratch wound-healing &amp; confluency (6w × 5T)</option>
+            <option value="fret">16. Sensitized FRET &amp; ratiometric kinase biosensor (8w, 2D)</option>
           </select>
           <button type="button" class="gold sm" id="btnStop" hidden>Stop Now</button>
           <input id="inputDir" type="file" webkitdirectory multiple hidden>
@@ -67,10 +69,10 @@
           <span class="chip-label">Quick Assays:</span>
           <button type="button" class="chip" data-goal="Which compounds raise γH2AX foci AND preserve viability, and what is the EC50?">Foci + Viability + EC50</button>
           <button type="button" class="chip" data-goal="Trace dim CellBrite plasma membranes and quantify membrane-to-cytoplasm enrichment.">Dim CellBrite Membranes</button>
-          <button type="button" class="chip" data-goal="How deep does the drug penetrate into 3D spheroids, and what is the 3D volume and sphericity?">3D Spheroid + Sphericity</button>
-          <button type="button" class="chip" data-goal="Trace neurite outgrowth length, Sholl branching complexity, AND synaptic puncta density along neurites.">Neurite + Sholl</button>
+          <button type="button" class="chip" data-goal="How deep does the drug penetrate into 3D spheroids, and what is the 3D volume and sphericity?">3D Spheroid + 3D WS</button>
+          <button type="button" class="chip" data-goal="Measure brightfield scratch wound-healing closure, migration velocity, and label-free confluency over time.">Wound-Healing</button>
+          <button type="button" class="chip" data-goal="Quantify sensitized FRET efficiency and ratiometric Acceptor/Donor biosensor activation across treatments.">FRET Biosensor</button>
           <button type="button" class="chip" data-goal="Analyze multiplexed spatial tissue microenvironment: Ripley clustering and CD8 immune-to-tumor infiltration distance.">Spatial Biology</button>
-          <button type="button" class="chip" data-goal="Compute super-resolution Fourier Ring Correlation (FRC) resolution QC, chromatic shift alignment, AND DBSCAN nanoclustering.">Super-Res FRC + DBSCAN</button>
         </div>
 
         <details class="settings" id="settingsDrawer">
@@ -155,36 +157,37 @@
     </ol>
     <div class="progress-row">
       <div class="progress-track"><div class="progress-fill" id="progFill"></div></div>
-      <span class="progress-text" id="progText" role="status">Ready — point at a plate or .zarr store, drag a folder in, or pick any of the 14 built-in demos.</span>
+      <span class="progress-text" id="progText" role="status">Ready — point at a plate or .zarr store, drag a folder in, or pick any of the 16 built-in demos.</span>
     </div>
 
     <section class="welcome" id="welcomePanel">
       <div>
-        <h2>From conventional HCI to 3D, spatial biology, and super-resolution — 100% local.</h2>
-        <p>PhenoPilot HCI v4.0 unifies zero-install browser microscopy with a matching workstation CLI (<code>phenopilot</code>) and native OME-Zarr (NGFF v0.4) intake. Six closed-loop agents run A/B self-critique, train interactive Random Forest pixel classifiers from brushstrokes, evaluate sandboxed custom single-cell formulas, compute FRC resolution &amp; Ripley spatial infiltration, benchmark against Harmony/MetaXpress CSVs, and export SHA-256 audited Excel, HTML, and GraphPad Prism (<code>.pzfx</code>) deliverables.</p>
+        <h2>One autonomous workbench from conventional screening to 3D, 4D, FRET &amp; campaigns — 100% local.</h2>
+        <p>PhenoPilot HCI v5.0 brings core-facility and pharma discovery workflows straight to your browser and workstation CLI (<code>phenopilot</code>): 16 assay domains (including 3D EDT watershed, orthogonal XZ/YZ &amp; 4D track playback, brightfield wound-healing, sensitized FRET, neurite Sholl, spatial Ripley &amp; FRC), multi-channel/multi-class brushstroke RF &amp; object-level phenotype classification, single-cell lasso gating, Tukey B-score spatial correction, oncology GR50, Loewe/ZIP synergy, Broad Grit scores, locked-LUT publication figures with scale bars, multi-plate campaign pooling, ground-truth IoU/F1/PQ benchmarking, and Spotfire/Benchling/AnnData/Prism/Excel exports.</p>
         <div class="welcome-actions">
           <button type="button" class="gold" id="btnWelcomeDemo">Run γH2AX + Viability Demo (60w)</button>
           <button type="button" class="primary" id="btnWelcomeSpatial">Run Spatial Biology Demo</button>
+          <button type="button" id="btnWelcomeWound">Run Wound-Healing Demo</button>
           <button type="button" id="btnWelcomeMembrane">Run Dim CellBrite Demo</button>
           <button type="button" id="btnWelcomeDir">Choose Folder / .zarr</button>
         </div>
       </div>
       <div class="cap-list">
         <div class="cap-item">
-          <strong>Advanced Modalities Built In</strong>
-          <span>True 3D volumetric morphometry (sphericity &amp; lumen), 4D lineage tracking (migration speed &amp; mother→daughter trees), neurite Sholl branching, multiplexed spatial Ripley/infiltration, FRC resolution QC, DBSCAN, FRAP &amp; Ca²⁺ spikes.</span>
+          <strong>3D Orthogonal (XZ/YZ), 4D Playback &amp; 16 Modalities</strong>
+          <span>Interactive Z-slider with XZ/YZ cross-sections, 3D EDT nuclear watershed, 4D lineage track tails, sensitized FRET/FLIM phasor, scratch wound-healing, neurite Sholl, spatial Ripley &amp; FRC resolution QC.</span>
         </div>
         <div class="cap-item">
-          <strong>Interactive Brushstroke RF Classifier &amp; Promptable Click</strong>
-          <span>Paint foreground/background brushstrokes on any field to train a live 10-feature Random Forest pixel classifier, use geodesic prompt clicks, or mark missed/FP cells for active learning.</span>
+          <strong>Multi-Class Pixel RF, Object Phenotype Classifier &amp; Lasso Gating</strong>
+          <span>Paint up to 4 classes across all channels, train a single-cell Object Classifier (Healthy/Mitotic/Apoptotic), or drag a lasso gate on the single-cell embedding to highlight exact cells back on the image.</span>
         </div>
         <div class="cap-item">
-          <strong>Closed-Loop A/B Self-Critique &amp; Custom Formula Studio</strong>
-          <span>Automatically tests chromatic shifts, spectral bleed-through &amp; watershed hypotheses, lets you create custom single-cell readouts safely without code, and recommends next-plate power sizing &amp; EC50 follow-up doses.</span>
+          <strong>Campaign Scale: B-Score, GR50, Loewe/ZIP, Grit &amp; Pooled EC50</strong>
+          <span>Apply Tukey median-polish B-score spatial correction, compute T₀-adjusted GR50/GRmax, Loewe/ZIP synergy &amp; Broad Grit scores, and pool replicate plates in the Campaign Aggregator.</span>
         </div>
         <div class="cap-item">
-          <strong>Vendor Concordance, FAIR SHA-256 &amp; GraphPad Prism</strong>
-          <span>Upload any Harmony/MetaXpress/CellProfiler well CSV for instant Lin's CCC &amp; Bland–Altman concordance plots, save Lab Assay Skills across plates, and export <code>.pzfx</code>, <code>.xlsx</code>, CSVs, and HTML reports.</span>
+          <strong>Locked-LUT Publication Figures &amp; Ground-Truth IoU/F1/PQ</strong>
+          <span>Compare any two wells with identical locked LUT bounds and calibrated µm scale bars, benchmark against ground-truth masks (F1, IoU, Panoptic Quality), and export Prism, Excel, Spotfire/Benchling &amp; AnnData.</span>
         </div>
       </div>
     </section>
@@ -205,7 +208,9 @@
           <div class="export-bar">
             <button type="button" class="gold sm" data-export="report">Executive Report (HTML/PDF)</button>
             <button type="button" class="primary sm" data-export="xlsx">Excel (.xlsx)</button>
-            <button type="button" class="sm" data-export="prism">GraphPad Prism (.pzfx)</button>
+            <button type="button" class="sm" data-export="prism">Prism (.pzfx)</button>
+            <button type="button" class="sm" data-export="spotfire">Spotfire / Benchling CSV</button>
+            <button type="button" class="sm" data-export="anndata">AnnData JSON</button>
             <button type="button" class="sm" data-export="wells">Wells CSV</button>
             <button type="button" class="sm" data-export="cells">Cells CSV</button>
             <button type="button" class="sm" data-export="recipe">Save Recipe JSON</button>
@@ -217,10 +222,11 @@
 
       <nav class="tabs" role="tablist" aria-label="Analysis views">
         <button type="button" class="tab active" role="tab" data-tab="overview">Overview &amp; Plate</button>
-        <button type="button" class="tab" role="tab" data-tab="viewer">Microscopy Viewer, RF &amp; Active Learning</button>
-        <button type="button" class="tab" role="tab" data-tab="dose">Dose-Response, Concordance &amp; Table</button>
-        <button type="button" class="tab" role="tab" data-tab="pca">Phenotypic Map (PCA &amp; MoA)</button>
-        <button type="button" class="tab" role="tab" data-tab="agents">Review Queue, A/B Critique &amp; Trace</button>
+        <button type="button" class="tab" role="tab" data-tab="viewer">Microscopy Viewer, AI &amp; 3D/4D</button>
+        <button type="button" class="tab" role="tab" data-tab="dose">Pharmacology, Concordance &amp; Table</button>
+        <button type="button" class="tab" role="tab" data-tab="pca">Phenotypic Map &amp; Single-Cell Lasso</button>
+        <button type="button" class="tab" role="tab" data-tab="agents">Review Queue, A/B &amp; Trace</button>
+        <button type="button" class="tab" role="tab" data-tab="campaign">Campaign, Figures &amp; Benchmark</button>
       </nav>
 
       <!-- TAB 1: OVERVIEW -->
@@ -234,6 +240,7 @@
                   <label style="display:inline-flex;align-items:center;gap:6px">Readout:
                     <select id="plateReadout" aria-label="Plate heatmap readout"></select>
                   </label>
+                  <button type="button" class="sm" id="btnBScore" title="Tukey median-polish row/column spatial bias correction">B-Score Fix</button>
                 </div>
               </div>
               <div class="plate-wrap" id="plateGrid"></div>
@@ -293,18 +300,18 @@
             </div>
             <div class="card">
               <div class="card-head">
-                <h2>Ask the Analyst</h2>
-                <small id="qaMode">Deterministic grounded Q&amp;A</small>
+                <h2>Ask the Analyst &amp; Hypothesis Engine</h2>
+                <small id="qaMode">Grounded Q&amp;A + live Welch t-test comparisons</small>
               </div>
               <div class="chip-row" style="margin:0 0 10px">
-                <button type="button" class="chip" data-ask="Which hits are cytotoxic confounders?">Toxic confounders?</button>
-                <button type="button" class="chip" data-ask="Summarize the EC50 dose-response curves.">EC50 summary</button>
+                <button type="button" class="chip" data-ask="Compare area in solidity > 0.88 vs solidity <= 0.88">Compare cell subsets</button>
+                <button type="button" class="chip" data-ask="Filter non-edge wells with viability > 80%">Non-edge &gt;80% via</button>
                 <button type="button" class="chip" data-ask="What next experiment do you recommend?">Next experiment?</button>
-                <button type="button" class="chip" data-ask="Show the SHA-256 FAIR audit provenance.">Audit hash</button>
+                <button type="button" class="chip" data-ask="Show Grit and Mahalanobis scores.">Grit scores</button>
               </div>
               <div class="qa-log" id="qaLog" aria-live="polite"></div>
               <form class="qa-form" id="qaForm">
-                <input id="qaInput" type="text" maxlength="500" placeholder="Ask about hits, toxicity, synergy, MoA, EC50, power plan, or audit…">
+                <input id="qaInput" type="text" maxlength="500" placeholder="Ask about hits, EC50, Grit, or 'Compare ch2_spots in area > 120 vs area <= 120'…">
                 <button type="submit" class="primary sm">Ask</button>
               </form>
             </div>
@@ -312,7 +319,7 @@
         </div>
       </div>
 
-      <!-- TAB 2: MICROSCOPY VIEWER, RF & ACTIVE LEARNING -->
+      <!-- TAB 2: MICROSCOPY VIEWER, AI & 3D/4D -->
       <div class="panel" id="tab-viewer" hidden>
         <div class="grid-viewer">
           <div class="card stage-card">
@@ -328,6 +335,29 @@
             <div class="stage" id="viewerStage">
               <canvas id="viewerCanvas"></canvas>
             </div>
+            <!-- 3D Z-Slice Scrubber & Orthogonal XZ / YZ Cross-Sections -->
+            <div class="dim-bar" id="zBar" hidden>
+              <div class="inline-controls" style="justify-content:space-between;width:100%">
+                <label style="display:inline-flex;align-items:center;gap:8px;flex:1">3D Z-Plane: <strong id="zSliceVal">MIP</strong>
+                  <input id="zSliceSlider" type="range" min="-1" max="6" step="1" value="-1" style="max-width:220px">
+                </label>
+                <label class="tick"><input type="checkbox" id="optDepthMIP">Depth Color-Coded MIP</label>
+              </div>
+              <div class="ortho-row" id="orthoRow">
+                <div><small>XZ Orthogonal Cut</small><canvas id="orthoXZ" width="192" height="56"></canvas></div>
+                <div><small>YZ Orthogonal Cut</small><canvas id="orthoYZ" width="192" height="56"></canvas></div>
+              </div>
+            </div>
+            <!-- 4D Time-Lapse Scrubber & Lineage Track Overlay -->
+            <div class="dim-bar" id="tBar" hidden>
+              <div class="inline-controls" style="width:100%">
+                <button type="button" class="gold sm" id="tPlayBtn">Play 4D</button>
+                <label style="display:inline-flex;align-items:center;gap:8px;flex:1">Frame: <strong id="tSliderVal">T1</strong>
+                  <input id="tSlider" type="range" min="0" max="4" step="1" value="0" style="max-width:220px">
+                </label>
+                <label class="tick"><input type="checkbox" id="ovTracks" checked>4D Lineage Track Tails</label>
+              </div>
+            </div>
             <div class="ch-strip" id="channelStrip"></div>
             <div class="ch-strip" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border)">
               <label class="tick"><input type="checkbox" id="ovNuclei" checked>Nuclei outlines</label>
@@ -340,25 +370,35 @@
               <button type="button" class="sm danger" id="btnExWell">Exclude Well</button>
             </div>
 
-            <!-- Interactive Human-in-the-Loop Active Correction, Brushstroke RF & Promptable Click -->
+            <!-- Interactive AI Studio: Active Learning, Multi-Channel Multi-Class Pixel RF, Object Classifier & Prompt Click -->
             <div class="learn-bar">
               <div class="learn-bar-head">
-                <strong>Interactive AI Studio — Active Learning, Brushstroke Random Forest &amp; Prompt Click</strong>
-                <span id="learnCount" style="font-size:12px;font-weight:700">0 missed (+), 0 FP (−) · 0 FG / 0 BG strokes</span>
+                <strong>Interactive AI Studio — Pixel RF (Multi-Class), Object Phenotype Classifier &amp; Prompt Click</strong>
+                <span id="learnCount" style="font-size:12px;font-weight:700">0 marks · 0 pixel strokes · 0 object labels</span>
               </div>
               <div class="inline-controls">
                 <button type="button" class="sm active-tool" id="modeInspect">Inspect Cell</button>
                 <button type="button" class="sm" id="modeMissed">+ Missed Cell</button>
-                <button type="button" class="sm" id="modeFP">− False Positive</button>
-                <button type="button" class="sm" id="modePaintFG">Paint FG (RF)</button>
-                <button type="button" class="sm" id="modePaintBG">Paint BG (RF)</button>
+                <button type="button" class="sm" id="modeFP">− False Pos</button>
+                <button type="button" class="sm" id="modePaintFG">Paint Pixel Class</button>
+                <select id="rfClassSel" aria-label="Pixel RF class" style="width:auto;min-height:31px;font-size:12px">
+                  <option value="1">Class 1: Foreground / Nucleus</option>
+                  <option value="0">Class 0: Background</option>
+                  <option value="2">Class 2: Membrane / Body</option>
+                  <option value="3">Class 3: Puncta / Debris</option>
+                </select>
+                <label class="tick" style="font-size:12px"><input type="checkbox" id="rfMultiCh" checked>All Channels</label>
                 <button type="button" class="sm" id="modePrompt">Prompt Click</button>
               </div>
               <div class="inline-controls" style="margin-top:8px">
-                <button type="button" class="primary sm" id="btnLearn">Learn From Marks</button>
-                <button type="button" class="gold sm" id="btnTrainRF">Train RF Pixel Classifier</button>
+                <button type="button" class="primary sm" id="btnLearn">Learn Marks</button>
+                <button type="button" class="gold sm" id="btnTrainRF">Train Pixel RF</button>
                 <button type="button" class="primary sm" id="btnApplyRF" hidden>Apply RF to Plate</button>
-                <button type="button" class="sm" id="btnClearCorr">Clear All Marks</button>
+                <button type="button" class="sm" id="modeObj0">Label Healthy</button>
+                <button type="button" class="sm" id="modeObj1">Label Mitotic</button>
+                <button type="button" class="sm" id="modeObj2">Label Apoptotic</button>
+                <button type="button" class="gold sm" id="btnTrainObjRF">Train Object Classifier</button>
+                <button type="button" class="sm" id="btnClearCorr">Clear All</button>
               </div>
               <small id="learnMsg" style="display:block;margin-top:6px;font-size:12px"></small>
             </div>
@@ -417,13 +457,19 @@
         </div>
       </div>
 
-      <!-- TAB 3: DOSE-RESPONSE, CONCORDANCE & TABLE -->
+      <!-- TAB 3: PHARMACOLOGY, GR50, CONCORDANCE & TABLE -->
       <div class="panel" id="tab-dose" hidden>
         <div class="card">
           <div class="card-head">
-            <h2>4PL Dose-Response Pharmacology</h2>
-            <small>Residual bootstrap 95% CI &middot; refuses flat, extrapolated, or &gt;20× wide-CI curves</small>
+            <h2>4PL Dose-Response &amp; Oncology Growth-Rate (GR50 / GRmax)</h2>
+            <div class="inline-controls">
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px">T₀ baseline cells/field:
+                <input id="grT0Input" type="number" step="0.5" min="1" value="8" style="width:76px;min-height:31px">
+              </label>
+              <button type="button" class="primary sm" id="btnComputeGR">Compute GR50 / GRmax</button>
+            </div>
           </div>
+          <div id="grOut" style="margin-bottom:12px"></div>
           <div class="dose-grid" id="doseGrid"></div>
         </div>
         <div class="card">
@@ -451,12 +497,12 @@
         </div>
       </div>
 
-      <!-- TAB 4: PCA & MoA -->
+      <!-- TAB 4: PCA, GRIT SCORE & SINGLE-CELL LASSO GATING -->
       <div class="panel" id="tab-pca" hidden>
         <div class="grid-eq">
           <div class="card">
             <div class="card-head">
-              <h2>Phenotypic Space (PCA + K-Means MoA Clusters)</h2>
+              <h2>Well Phenotypic Space (PCA + K-Means MoA)</h2>
               <small>Click any well dot to open its microscopy field</small>
             </div>
             <div id="pcaChart"></div>
@@ -467,6 +513,26 @@
               <small>Mulberry = positive loading · Gold = negative loading</small>
             </div>
             <div id="loadingsChart"></div>
+          </div>
+        </div>
+        <div class="grid-eq">
+          <div class="card">
+            <div class="card-head">
+              <h2>Single-Cell Phenotypic Embedding &amp; Interactive Lasso Gate</h2>
+              <div class="inline-controls">
+                <button type="button" class="sm" id="btnClearLasso">Clear Gate</button>
+                <button type="button" class="primary sm" id="btnInspectGated" hidden>Inspect Gated Cells</button>
+              </div>
+            </div>
+            <canvas id="scEmbedCanvas" width="520" height="260" class="embed-canvas"></canvas>
+            <small id="lassoSummary" style="display:block;margin-top:6px">Drag a box across any subpopulation to gate single cells and highlight them on the microscopy viewer.</small>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <h2>Broad Institute Grit Score &amp; Mahalanobis Distance</h2>
+              <small>Phenotypic reproducibility &amp; activity vs negative controls</small>
+            </div>
+            <div id="gritTableBox"></div>
           </div>
         </div>
       </div>
@@ -496,37 +562,83 @@
           <ol class="trace-list" id="traceList"></ol>
         </div>
       </div>
+
+      <!-- TAB 6: CAMPAIGN AGGREGATOR, LOCKED-LUT FIGURE BUILDER & GROUND-TRUTH BENCHMARK -->
+      <div class="panel" id="tab-campaign" hidden>
+        <div class="card">
+          <div class="card-head">
+            <h2>Side-by-Side Locked-LUT Comparator &amp; Publication Figure Builder</h2>
+            <small>Identical channel min/max bounds across both wells + calibrated µm scale bar</small>
+          </div>
+          <div class="inline-controls" style="margin-bottom:10px">
+            <label style="display:inline-flex;align-items:center;gap:6px">Well A: <select id="compWellA"></select></label>
+            <label style="display:inline-flex;align-items:center;gap:6px">Well B: <select id="compWellB"></select></label>
+            <label style="display:inline-flex;align-items:center;gap:6px">Scale bar (µm): <input id="compScaleUm" type="number" min="5" max="500" value="25" style="width:74px;min-height:31px"></label>
+            <button type="button" class="primary sm" id="btnBuildFigure">Render Locked-LUT Figure</button>
+            <button type="button" class="gold sm" id="btnDownloadFig" hidden>Download PNG Figure</button>
+          </div>
+          <canvas id="pubFigCanvas" width="760" height="300" class="pub-canvas"></canvas>
+        </div>
+
+        <div class="grid-eq">
+          <div class="card">
+            <div class="card-head">
+              <h2>Multi-Plate Campaign Aggregator &amp; Pooled Replicate EC50</h2>
+              <div class="inline-controls">
+                <input id="campaignFiles" type="file" multiple accept=".json" style="max-width:210px">
+                <button type="button" class="gold sm" id="btnDemoCampaign">Load 3-Plate Demo</button>
+              </div>
+            </div>
+            <div id="campaignOut"><small>Load 2 or more saved <code>phenopilot-recipe.json</code> exports (or click "Load 3-Plate Demo") to inspect cross-plate Z′ drift and biological-replicate pooled pEC50 (mean ± SD).</small></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>Ground-Truth Mask Benchmarking (IoU / F1 / Panoptic Quality)</h2>
+              <div class="inline-controls">
+                <input id="gtMaskFile" type="file" accept=".tif,.tiff,.png" style="max-width:200px">
+                <button type="button" class="primary sm" id="btnSelfBench">Self-Consistency Check</button>
+              </div>
+            </div>
+            <div id="gtBenchOut"><small>Upload a manual ground-truth label mask TIFF/PNG matching the active microscopy field to compute exact Precision, Recall, F1, Mean IoU, Pixel Dice, and Panoptic Quality (PQ).</small></div>
+            <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);font-size:12px" id="webgpuStatus">Checking local WebGPU / Bridge GPU backend status…</div>
+          </div>
+        </div>
+      </div>
     </div>
   </main>
 
   <footer class="wrap">
-    <span>PhenoPilot HCI v4.0 &middot; Research Use Only &middot; Zero-install browser workbench + workstation CLI (<code>phenopilot</code>) &middot; Native TIFF, OME-TIFF, OME-Zarr (NGFF v0.4), PNG &amp; JPEG.</span>
+    <span>PhenoPilot HCI v5.0 &middot; Research Use Only &middot; Zero-install browser platform + workstation CLI (<code>phenopilot</code>) &middot; Native TIFF, OME-TIFF, OME-Zarr (NGFF v0.4), PNG &amp; JPEG (+ optional local <code>bridge.py</code> for .nd2/.czi/.lif &amp; Cellpose/StarDist).</span>
     <span><a href="https://github.com/kmpq949/Collaborative-apps-depot/tree/main/phenopilot-hci" target="_blank" rel="noopener">Source, Methods &amp; Validation</a> &middot; <a href="../index.html">Lab Apps Hub</a></span>
   </footer>
 
   <div id="tip" hidden></div>
 
-  <script defer src="js/tiff.js?v=4.0"></script>
-  <script defer src="js/imgio.js?v=4.0"></script>
-  <script defer src="js/zarr.js?v=4.0"></script>
-  <script defer src="js/layout.js?v=4.0"></script>
-  <script defer src="js/vision.js?v=4.0"></script>
-  <script defer src="js/stats.js?v=4.0"></script>
-  <script defer src="js/optics.js?v=4.0"></script>
-  <script defer src="js/membrane.js?v=4.0"></script>
-  <script defer src="js/classifier.js?v=4.0"></script>
-  <script defer src="js/advanced.js?v=4.0"></script>
-  <script defer src="js/spatial3d.js?v=4.0"></script>
-  <script defer src="js/single.js?v=4.0"></script>
-  <script defer src="js/autonomy.js?v=4.0"></script>
-  <script defer src="js/concordance.js?v=4.0"></script>
-  <script defer src="js/measure.js?v=4.0"></script>
-  <script defer src="js/agents.js?v=4.0"></script>
-  <script defer src="js/demo.js?v=4.0"></script>
-  <script defer src="js/sources.js?v=4.0"></script>
-  <script defer src="js/model.js?v=4.0"></script>
-  <script defer src="js/report.js?v=4.0"></script>
-  <script defer src="js/charts.js?v=4.0"></script>
-  <script defer src="js/app.js?v=4.0"></script>
+  <script defer src="js/tiff.js?v=5.0"></script>
+  <script defer src="js/imgio.js?v=5.0"></script>
+  <script defer src="js/zarr.js?v=5.0"></script>
+  <script defer src="js/layout.js?v=5.0"></script>
+  <script defer src="js/vision.js?v=5.0"></script>
+  <script defer src="js/stats.js?v=5.0"></script>
+  <script defer src="js/optics.js?v=5.0"></script>
+  <script defer src="js/membrane.js?v=5.0"></script>
+  <script defer src="js/classifier.js?v=5.0"></script>
+  <script defer src="js/advanced.js?v=5.0"></script>
+  <script defer src="js/spatial3d.js?v=5.0"></script>
+  <script defer src="js/microscopy5.js?v=5.0"></script>
+  <script defer src="js/phenoai.js?v=5.0"></script>
+  <script defer src="js/single.js?v=5.0"></script>
+  <script defer src="js/autonomy.js?v=5.0"></script>
+  <script defer src="js/campaign.js?v=5.0"></script>
+  <script defer src="js/concordance.js?v=5.0"></script>
+  <script defer src="js/measure.js?v=5.0"></script>
+  <script defer src="js/agents.js?v=5.0"></script>
+  <script defer src="js/demo.js?v=5.0"></script>
+  <script defer src="js/sources.js?v=5.0"></script>
+  <script defer src="js/model.js?v=5.0"></script>
+  <script defer src="js/report.js?v=5.0"></script>
+  <script defer src="js/charts.js?v=5.0"></script>
+  <script defer src="js/app.js?v=5.0"></script>
 </body>
 </html>

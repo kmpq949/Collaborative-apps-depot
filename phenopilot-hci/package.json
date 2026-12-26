@@ -1,7 +1,7 @@
 {
   "name": "phenopilot-hci",
-  "version": "4.0.0",
-  "description": "PhenoPilot HCI v4.0 — Autonomous conventional-to-advanced microscopy platform (browser + workstation CLI)",
+  "version": "5.0.0",
+  "description": "PhenoPilot HCI v5.0 — Autonomous conventional-to-advanced microscopy & campaign discovery platform (browser + workstation CLI)",
   "private": true,
   "bin": {
     "phenopilot": "bin/phenopilot.mjs"

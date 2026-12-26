@@ -99,7 +99,9 @@
     { id: 'neurite', name: 'Neurite outgrowth, Sholl & synapses (8w, 2D)' },
     { id: 'spatial', name: 'Multiplexed tissue spatial biology (8w, 2D)' },
     { id: 'superres', name: 'Super-res FRC resolution & DBSCAN (6w, 2D)' },
-    { id: 'functional', name: 'Functional FRAP & Ca²⁺ oscillations (6w × 10T)' }
+    { id: 'functional', name: 'Functional FRAP & Ca²⁺ oscillations (6w × 10T)' },
+    { id: 'wound', name: 'Brightfield scratch wound-healing & confluency (6w × 5T)' },
+    { id: 'fret', name: 'Sensitized FRET & ratiometric kinase biosensor (8w, 2D)' }
   ];
 
   async function dataset(id = 'ddr', onProgress) {
@@ -602,6 +604,75 @@
         await stepProg(i, arms.length);
       }
       return { id, title: 'Functional FRAP & Ca²⁺ Oscillations (6w × 10T)', entries, truth, plateMap, concUnit: 'µM', channelNames: { ch1: 'H2B-Ref', ch2: 'GCaMP-FRAP' }, goal: 'Quantify FRAP recovery mobile fraction and Ca2+ calcium oscillation spike kinetics across time.' };
+    }
+
+    // 15. BRIGHTFIELD SCRATCH / WOUND-HEALING MIGRATION & CONFLUENCY (6w × 5T)
+    if (id === 'wound') {
+      const arms = [
+        { well: 'A01', role: 'neg', compound: 'Vehicle (Fast Close)', conc: null, closeRate: 13.5 },
+        { well: 'A02', role: 'neg', compound: 'Vehicle (Fast Close)', conc: null, closeRate: 13.0 },
+        { well: 'A03', role: 'neg', compound: 'Vehicle (Fast Close)', conc: null, closeRate: 14.0 },
+        { well: 'B01', role: 'sample', compound: 'ROCKi (Partial)', conc: 1, closeRate: 7.0 },
+        { well: 'B02', role: 'pos', compound: 'Cytochalasin-D', conc: 5, closeRate: 1.5 },
+        { well: 'B03', role: 'pos', compound: 'Cytochalasin-D', conc: 5, closeRate: 1.2 }
+      ];
+      for (let i = 0; i < arms.length; i++) {
+        const a = arms[i], r = rng(17001 + i * 29);
+        for (let t = 0; t < 5; t++) {
+          const bf = new Float32Array(W * W).fill(36000);
+          const halfGap = Math.max(4, 52 - t * a.closeRate);
+          // Populate high-texture confluent cell monolayer outside the central vertical scratch
+          for (let y = 4; y < W - 4; y += 7) {
+            for (let x = 4; x < W - 4; x += 7) {
+              if (Math.abs(x - W / 2) < halfGap) continue;
+              const jx = x + (r() - 0.5) * 3, jy = y + (r() - 0.5) * 3;
+              addRing(bf, W, jx, jy, 3.2, 1.1, -13500);
+              addBlob(bf, W, jx, jy, 2.2, 2.2, 4200, 2.0);
+            }
+          }
+          const rr = String(Math.floor(i / 3) + 1).padStart(2, '0'), cc = String((i % 3) + 1).padStart(2, '0');
+          entries.push({ path: `Demo_Wound/r${rr}c${cc}f01p01-ch1sk${t + 1}.tiff`, data: PP.tiff.encode16(finish(bf, W, 0, 180, r), W, W) });
+        }
+        plateMap[a.well] = { role: a.role, compound: a.compound, conc: a.conc };
+        await stepProg(i, arms.length);
+      }
+      return { id, title: 'Brightfield Scratch Wound-Healing (6w × 5T)', entries, truth, plateMap, concUnit: 'µM', channelNames: { ch1: 'Brightfield' }, goal: 'Measure brightfield scratch wound-healing closure, migration velocity, and label-free confluency over time.' };
+    }
+
+    // 16. SENSITIZED FRET & RATIOMETRIC KINASE BIOSENSOR (8w)
+    if (id === 'fret') {
+      const arms = [
+        { well: 'A01', role: 'neg', compound: 'Basal (Low FRET)', conc: null, eff: 0.08 },
+        { well: 'A02', role: 'neg', compound: 'Basal (Low FRET)', conc: null, eff: 0.09 },
+        { well: 'A03', role: 'neg', compound: 'Basal (Low FRET)', conc: null, eff: 0.07 },
+        { well: 'A04', role: 'sample', compound: 'EGF-Stim', conc: 1, eff: 0.24 },
+        { well: 'B01', role: 'sample', compound: 'EGF-Stim', conc: 10, eff: 0.42 },
+        { well: 'B02', role: 'pos', compound: 'Active-Kinase', conc: 50, eff: 0.58 },
+        { well: 'B03', role: 'pos', compound: 'Active-Kinase', conc: 50, eff: 0.61 },
+        { well: 'B04', role: 'pos', compound: 'Active-Kinase', conc: 50, eff: 0.59 }
+      ];
+      for (let i = 0; i < arms.length; i++) {
+        const a = arms[i], r = rng(18001 + i * 31);
+        const dna = new Float32Array(W * W), donor = new Float32Array(W * W), acc = new Float32Array(W * W), fretCh = new Float32Array(W * W);
+        const cells = placeCells(15, 8.2, r);
+        for (const c of cells) {
+          addBlob(dna, W, c.x, c.y, c.rad, c.rad, 3500, 3.2);
+          const dSig = 3200 * (1 - 0.35 * a.eff);
+          const aSig = 2600;
+          // Sensitized FRET includes true energy transfer + 25% donor bleed + 8% acceptor cross-excitation
+          const fSig = dSig * (a.eff / Math.max(0.15, 1 - a.eff)) + 0.25 * dSig + 0.08 * aSig;
+          addBlob(donor, W, c.x, c.y, c.rad * 1.4, c.rad * 1.4, dSig, 2.3);
+          addBlob(acc, W, c.x, c.y, c.rad * 1.4, c.rad * 1.4, aSig, 2.3);
+          addBlob(fretCh, W, c.x, c.y, c.rad * 1.4, c.rad * 1.4, fSig, 2.3);
+        }
+        const rr = String(Math.floor(i / 4) + 1).padStart(2, '0'), cc = String((i % 4) + 1).padStart(2, '0');
+        [finish(dna, W, 200, 30, r), finish(donor, W, 190, 28, r), finish(acc, W, 190, 28, r), finish(fretCh, W, 190, 28, r)].forEach((im, k) => {
+          entries.push({ path: `Demo_FRET/r${rr}c${cc}f01p01-ch${k + 1}sk1.tiff`, data: PP.tiff.encode16(im, W, W) });
+        });
+        plateMap[a.well] = { role: a.role, compound: a.compound, conc: a.conc };
+        await stepProg(i, arms.length);
+      }
+      return { id, title: 'Sensitized FRET Kinase Biosensor (8w)', entries, truth, plateMap, concUnit: 'ng/mL', channelNames: { ch1: 'Hoechst 33342', ch2: 'CFP-Donor', ch3: 'YFP-Acceptor', ch4: 'FRET-Sensitized' }, goal: 'Quantify sensitized FRET efficiency and ratiometric Acceptor/Donor biosensor activation across treatments.' };
     }
 
     // 10. LIVE-CELL FATE TIME-LAPSE: DIVISIONS & DEATHS (9w × 5 frames)

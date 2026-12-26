@@ -116,6 +116,30 @@
       return raw;
     };
 
+    // === MODE A0: BRIGHTFIELD SCRATCH / WOUND-HEALING & CONFLUENCY ===
+    if (recipe.mode === 'wound' && PP.microscopy5) {
+      const bfRaw = getImg(recipe.segChannel);
+      const wnd = PP.microscopy5.analyzeWoundFrame(bfRaw, w, h, { pixelSize: recipe.pixelSize || 1 });
+      const focus = V.focusScore(bfRaw, w, h);
+      const maskLbl = new Int32Array(w * h);
+      for (let i = 0; i < maskLbl.length; i++) maskLbl[i] = wnd.cellMask[i] ? 1 : 0;
+      return {
+        n: Math.round(wnd.confluencyPct),
+        width: w, height: h,
+        cols: ['cx', 'cy', 'area'],
+        data: [Float32Array.from([w / 2]), Float32Array.from([h / 2]), Float32Array.from([wnd.woundAreaUm2])],
+        score: { total: 0.86, solidity: 0.9, count: 1 },
+        focus: focus.score,
+        tenengrad: focus.tenengrad,
+        cellMode: 'brightfield-wound',
+        coloc: {},
+        wound: { confluencyPct: wnd.confluencyPct, woundAreaUm2: wnd.woundAreaUm2, gapWidthUm: wnd.gapWidthUm },
+        labels: maskLbl,
+        cellLabels: maskLbl,
+        spotCoords: {}
+      };
+    }
+
     // === MODE A: BRIGHTFIELD LABEL-FREE ORGANOIDS ===
     if (recipe.mode === 'brightfield' && PP.advanced) {
       const bfRaw = getImg(recipe.segChannel);
@@ -145,7 +169,7 @@
       };
     }
 
-    // === MODE B: TRUE 3D SPHEROID PENETRATION + VOLUMETRIC MORPHOMETRY ===
+    // === MODE B: TRUE 3D SPHEROID PENETRATION + VOLUMETRIC MORPHOMETRY + 3D EDT WATERSHED ===
     if (recipe.mode === '3d' && zStacks && PP.advanced) {
       let stacksUse = zStacks;
       if (recipe.deconv && PP.optics && zStacks[recipe.segChannel]) {
@@ -161,6 +185,9 @@
         pixelSize: recipe.pixelSize || 1
       });
       const vol3D = PP.spatial3d ? PP.spatial3d.segment3DVolumetric(stacksUse[recipe.segChannel], w, h, {
+        pixelSize: recipe.pixelSize || 1, zStep: recipe.zStep || 5
+      }) : null;
+      const ws3D = PP.microscopy5 ? PP.microscopy5.segment3DNucleiWatershed(stacksUse[recipe.segChannel], w, h, {
         pixelSize: recipe.pixelSize || 1, zStep: recipe.zStep || 5
       }) : null;
       const focus = V.focusScore(getImg(recipe.segChannel), w, h);
@@ -185,6 +212,7 @@
           halfPenDepthUm: sph.halfPenDepthUm,
           coreToRimRatio: sph.coreToRimRatio,
           nuc3D: sph.nuc3D,
+          nuc3DWatershed: ws3D ? ws3D.count : sph.nuc3D,
           zStep: sph.zStep,
           sphericity3D: vol3D ? vol3D.meanSphericity : 0,
           lumenFrac: vol3D ? vol3D.lumenFrac : 0,
@@ -196,14 +224,16 @@
       };
     }
 
-    // === MODE C: STANDARD 2D FLUORESCENCE / RF CLASSIFIER / MEMBRANE / ORGANELLE / NEURITE / SPATIAL / SUPERRES ===
+    // === MODE C: STANDARD 2D FLUORESCENCE / RF CLASSIFIER / MEMBRANE / ORGANELLE / NEURITE / SPATIAL / SUPERRES / FRET ===
     const segRaw = getImg(recipe.segChannel);
     const bodyRaw = recipe.bodyChannel ? getImg(recipe.bodyChannel) : null;
     const memRaw = recipe.membraneChannel ? getImg(recipe.membraneChannel) : null;
     let seg;
     if (recipe.rfModel && PP.classifier) {
-      const bank = PP.classifier.extractFeatureBank(segRaw, w, h);
-      const pred = PP.classifier.predictRandomForest(bank, recipe.rfModel, 1, 0.5);
+      const bank = (recipe.rfModel.multiChannel && PP.phenoai)
+        ? PP.phenoai.extractMultiChannelFeatures(workImgs, chList, w, h)
+        : PP.classifier.extractFeatureBank(segRaw, w, h);
+      const pred = PP.classifier.predictRandomForest(bank, recipe.rfModel, recipe.rfModel.targetClass || 1, 0.5);
       seg = { labels: pred.labels, count: pred.count };
     } else {
       seg = V.segmentNuclei(segRaw, w, h, recipe.seg);
@@ -383,6 +413,17 @@
       superres = { resolutionPx: frc.resolutionPx, resolutionNm: frc.resolutionNm, clusterCount: db.clusterCount, clusteredPct: db.clusteredPct, meanClusterSize: db.meanClusterSize };
     }
 
+    // Optional Sensitized FRET & Ratiometric Biosensor quantification
+    let fret = null;
+    if (recipe.fret && recipe.fret.donorChannel && recipe.fret.acceptorChannel && PP.microscopy5) {
+      const dIm = getImg(recipe.fret.donorChannel), aIm = getImg(recipe.fret.acceptorChannel);
+      const fIm = recipe.fret.fretChannel ? getImg(recipe.fret.fretChannel) : null;
+      if (dIm && aIm) {
+        const fr = PP.microscopy5.analyzeFRETRatio(dIm, aIm, fIm, w, h);
+        fret = { meanFRET: fr.meanFRET, medianFRET: fr.medianFRET, meanRatio: fr.meanRatio, medianRatio: fr.medianRatio, validPixels: fr.validPixels };
+      }
+    }
+
     // Mean field intensity of target/seg channel (for FRAP recovery & Ca2+ functional spike kinetics)
     const funcCh = recipe.targetChannel || recipe.segChannel;
     const funcIm = getImg(funcCh);
@@ -396,7 +437,7 @@
       score, focus: focus.score, tenengrad: focus.tenengrad,
       cellMode: cells.mode, coloc,
       membraneCompleteness: memInfo ? memInfo.meanCompleteness : null,
-      organelle, adc, neurite, spatial, superres, fieldMean,
+      organelle, adc, neurite, spatial, superres, fret, fieldMean,
       spotCountTotal: Object.values(spotCoords).reduce((s, a) => s + a.length, 0),
       labels: seg.labels,
       cellLabels: cells.labels,
@@ -469,6 +510,7 @@
           membraneCompleteness: res.membraneCompleteness,
           organelle: res.organelle, adc: res.adc,
           neurite: res.neurite || null, spatial: res.spatial || null, superres: res.superres || null,
+          fret: res.fret || null, wound: res.wound || null,
           fieldMean: res.fieldMean ?? 0,
           spheroid: res.spheroid || null, organoid: res.organoid || null,
           rescued, rescueNote: res.rescueNote || null,

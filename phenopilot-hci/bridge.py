@@ -25,7 +25,7 @@ from urllib.parse import parse_qs, urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ALLOWED_EXT = re.compile(
-    r"(\.(tiff?|png|jpe?g|zattrs|zarray|zgroup|zmetadata)|index(\.idx)?\.xml|(plate.?map|layout|metadata).*\.(csv|tsv|txt)|\.zarr/.*)$",
+    r"(\.(tiff?|png|jpe?g|nd2|czi|lif|zattrs|zarray|zgroup|zmetadata)|index(\.idx)?\.xml|(plate.?map|layout|metadata).*\.(csv|tsv|txt)|\.zarr/.*)$",
     re.I,
 )
 MAX_FILES = 200_000
@@ -46,6 +46,77 @@ def detect_optional_backends():
         name: {"available": importlib.util.find_spec(name) is not None, "description": desc}
         for name, desc in pkgs.items()
     }
+
+
+def decode_vendor_plane(abs_path, t=0, c=0, z=0):
+    """Stream a single 2D plane from proprietary .nd2/.czi/.lif using whichever local Python reader is installed."""
+    import base64
+    backends = detect_optional_backends()
+    if backends["bioio"]["available"]:
+        from bioio import BioImage
+        img = BioImage(abs_path)
+        arr = img.get_image_data("YX", T=t, C=c, Z=z).astype("float32")
+        return {
+            "width": int(arr.shape[1]),
+            "height": int(arr.shape[0]),
+            "dtype": "float32",
+            "shape": list(img.shape),
+            "channelNames": list(img.channel_names or []),
+            "dataBase64": base64.b64encode(arr.tobytes()).decode("ascii"),
+            "backend": "bioio",
+        }
+    if abs_path.lower().endswith(".nd2") and backends["nd2"]["available"]:
+        import nd2
+        with nd2.ND2File(abs_path) as f:
+            arr = f.asarray()
+            while arr.ndim > 2:
+                arr = arr[0]
+            arr = arr.astype("float32")
+            return {
+                "width": int(arr.shape[1]),
+                "height": int(arr.shape[0]),
+                "dtype": "float32",
+                "dataBase64": base64.b64encode(arr.tobytes()).decode("ascii"),
+                "backend": "nd2",
+            }
+    return None
+
+
+def run_external_segmentation(img_f32, width, height, model_name="cellpose", diameter=None):
+    """Run optional local Cellpose or StarDist instance segmentation when installed."""
+    import base64
+    backends = detect_optional_backends()
+    if model_name == "cellpose" and backends["cellpose"]["available"]:
+        import numpy as np
+        from cellpose import models
+        arr = np.frombuffer(img_f32, dtype=np.float32).reshape((height, width))
+        m = models.Cellpose(model_type="nuclei")
+        masks, _, _, _ = m.eval(arr, diameter=diameter, channels=[0, 0])
+        masks_i32 = masks.astype(np.int32)
+        return {
+            "backend": "cellpose",
+            "count": int(masks_i32.max()),
+            "width": width,
+            "height": height,
+            "labelsBase64": base64.b64encode(masks_i32.tobytes()).decode("ascii"),
+        }
+    if model_name == "stardist" and backends["stardist"]["available"]:
+        import numpy as np
+        from stardist.models import StarDist2D
+        arr = np.frombuffer(img_f32, dtype=np.float32).reshape((height, width))
+        lo, hi = np.percentile(arr, [1, 99.8])
+        norm = np.clip((arr - lo) / max(1e-6, hi - lo), 0, 1)
+        m = StarDist2D.from_pretrained("2D_versatile_fluo")
+        masks, _ = m.predict_instances(norm)
+        masks_i32 = masks.astype(np.int32)
+        return {
+            "backend": "stardist",
+            "count": int(masks_i32.max()),
+            "width": width,
+            "height": height,
+            "labelsBase64": base64.b64encode(masks_i32.tobytes()).decode("ascii"),
+        }
+    return None
 
 
 class AccessDenied(Exception):
@@ -117,6 +188,19 @@ class SafeStore:
                 break
         return {"files": sorted(files), "truncated": truncated}
 
+    def resolve_safe_file(self, location, rel_path):
+        if "\x00" in rel_path or rel_path.startswith("/") or ".." in rel_path.split("/"):
+            raise AccessDenied("Invalid relative path.")
+        if not ALLOWED_EXT.search(rel_path):
+            raise AccessDenied("File extension not permitted.")
+        base = self.validate_folder(location)
+        target = os.path.realpath(os.path.join(base, rel_path))
+        if not (target == base or target.startswith(base.rstrip(os.sep) + os.sep)):
+            raise AccessDenied("Path escapes allowlisted root.")
+        if not os.path.isfile(target):
+            raise FileNotFoundError(rel_path)
+        return target
+
     def read_file(self, location, rel_path):
         if "\x00" in rel_path or rel_path.startswith("/") or ".." in rel_path.split("/"):
             raise AccessDenied("Invalid relative path.")
@@ -127,12 +211,7 @@ class SafeStore:
             key = f"{prefix.rstrip('/')}/{rel_path}" if prefix else rel_path
             obj = self.s3.get_object(Bucket=bucket, Key=key)
             return obj["Body"].read(), mimetypes.guess_type(rel_path)[0] or "application/octet-stream"
-        base = self.validate_folder(location)
-        target = os.path.realpath(os.path.join(base, rel_path))
-        if not (target == base or target.startswith(base.rstrip(os.sep) + os.sep)):
-            raise AccessDenied("Path escapes allowlisted root.")
-        if not os.path.isfile(target):
-            raise FileNotFoundError(rel_path)
+        target = self.resolve_safe_file(location, rel_path)
         with open(target, "rb") as fh:
             return fh.read(), mimetypes.guess_type(target)[0] or "application/octet-stream"
 
@@ -167,7 +246,7 @@ def make_handler(store, llm_model=None):
                     if parsed.path == "/api/status":
                         return self._json(200, {
                             "ok": True,
-                            "version": "4.0.0",
+                            "version": "5.0.0",
                             "roots": store.roots,
                             "buckets": store.buckets,
                             "model": llm_model,
@@ -207,16 +286,28 @@ def make_handler(store, llm_model=None):
                     self._check_origin()
                     if self.headers.get("X-PP") != "1":
                         raise AccessDenied("Missing X-PP header.")
-                    backends = detect_optional_backends()
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if length > 32_000_000:
+                        raise AccessDenied("Payload exceeds 32 MB limit.")
+                    body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
                     if parsed.path == "/api/convert":
-                        if not any(backends[k]["available"] for k in ("bioio", "nd2", "aicspylibczi", "readlif")):
+                        target = store.resolve_safe_file(str(body.get("location", "")), str(body.get("path", "")))
+                        res = decode_vendor_plane(target, int(body.get("t", 0)), int(body.get("c", 0)), int(body.get("z", 0)))
+                        if res is None:
                             return self._json(501, {"error": "No vendor reader installed. Install bioio (pip install bioio bioio-czi bioio-nd2 bioio-lif) to stream proprietary formats."})
-                        return self._json(200, {"ok": True, "backends": backends})
-                    if not (backends["cellpose"]["available"] or backends["stardist"]["available"]):
+                        return self._json(200, {"ok": True, **res})
+                    import base64
+                    raw_b = base64.b64decode(body.get("dataBase64", ""))
+                    res = run_external_segmentation(raw_b, int(body.get("width", 0)), int(body.get("height", 0)), str(body.get("model", "cellpose")), body.get("diameter"))
+                    if res is None:
                         return self._json(501, {"error": "No local GPU model installed. Install cellpose or stardist (pip install cellpose stardist) for external deep segmentation."})
-                    return self._json(200, {"ok": True, "backends": backends})
+                    return self._json(200, {"ok": True, **res})
                 except AccessDenied as exc:
                     return self._json(403, {"error": str(exc)})
+                except FileNotFoundError:
+                    return self._json(404, {"error": "File not found"})
+                except Exception as exc:
+                    return self._json(500, {"error": str(exc)})
             if parsed.path != "/api/ask":
                 return self._json(404, {"error": "Endpoint not found"})
             try:

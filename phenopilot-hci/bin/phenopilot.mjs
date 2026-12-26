@@ -18,8 +18,8 @@ const require = createRequire(import.meta.url);
 
 for (const mod of [
   'tiff', 'imgio', 'zarr', 'layout', 'vision', 'stats', 'optics', 'membrane',
-  'classifier', 'advanced', 'spatial3d', 'single', 'autonomy', 'concordance',
-  'measure', 'agents', 'model', 'report', 'charts'
+  'classifier', 'advanced', 'spatial3d', 'microscopy5', 'phenoai', 'single',
+  'autonomy', 'campaign', 'concordance', 'measure', 'agents', 'model', 'report', 'charts'
 ]) {
   require(path.join(root, 'js', mod + '.js'));
 }
@@ -47,7 +47,11 @@ Options:
   --unmix                 Enable automatic NNLS cross-channel spectral unmixing
   --deconv <light|standard|strong>  Enable optional 2D/3D RL deconvolution
   --deconv-spots          Also deconvolve spot channels (opt-in)
+  --bscore                Compute Tukey median-polish B-score spatial bias correction
+  --gr-t0 <cells>         Compute division-rate-independent oncology GR50/GRmax from T0 cell count
   --custom <Name=expr>    Evaluate a sandboxed single-cell formula across the plate (repeatable)
+  --spotfire              Also export Spotfire/Benchling assay registration CSV
+  --anndata               Also export AnnData-compatible single-cell JSON
   --pause                 Pause after Planner tournament to review & approve before full plate
   --cells                 Also export single-cell phenopilot-cells.csv
   --json                  Print summary JSON to stdout
@@ -111,6 +115,10 @@ async function main() {
     else if (a === '--flatfield') opt.useFlatField = true;
     else if (a === '--denoise') opt.denoise = true;
     else if (a === '--unmix') opt.unmix = true;
+    else if (a === '--bscore') opt.bscore = true;
+    else if (a === '--gr-t0') opt.grT0 = Number(next());
+    else if (a === '--spotfire') opt.spotfire = true;
+    else if (a === '--anndata') opt.anndata = true;
     else if (a === '--deconv') opt.deconv = { strength: next() || 'standard', spots: false };
     else if (a === '--deconv-spots') { opt.deconv = opt.deconv || { strength: 'standard' }; opt.deconv.spots = true; }
     else if (a === '--custom') {
@@ -182,11 +190,20 @@ async function main() {
     deconv: opt.deconv, customMetrics: opt.customMetrics, recipe
   });
 
+  if (opt.bscore && PP.campaign) PP.campaign.computeBScore(st, st.summary.primary);
+  if (opt.grT0 && PP.campaign) st.summary.grMetrics = PP.campaign.computeGRMetrics(st, opt.grT0);
+
   await fs.mkdir(opt.out, { recursive: true });
   await fs.writeFile(path.join(opt.out, 'phenopilot-wells.csv'), PP.report.wellsCSV(st), 'utf8');
   await fs.writeFile(path.join(opt.out, 'phenopilot-results.xlsx'), PP.report.workbookXLSX(st));
   await fs.writeFile(path.join(opt.out, 'phenopilot-prism.pzfx'), PP.concordance.buildPrismPZFX(st), 'utf8');
   await fs.writeFile(path.join(opt.out, 'phenopilot-recipe.json'), PP.report.recipeJSON(st), 'utf8');
+  if (opt.spotfire && PP.phenoai) {
+    await fs.writeFile(path.join(opt.out, 'phenopilot-spotfire-benchling.csv'), PP.phenoai.buildSpotfireBenchlingCSV(st), 'utf8');
+  }
+  if (opt.anndata && PP.phenoai) {
+    await fs.writeFile(path.join(opt.out, 'phenopilot-anndata.json'), PP.phenoai.buildAnndataJSON(st), 'utf8');
+  }
   const svgs = [
     { title: 'Plate Heatmap', html: PP.charts.plateSVG(st, st.summary.primary) },
     { title: 'Efficacy vs. Viability Quadrant', html: PP.charts.quadrantSVG(st, false) },
